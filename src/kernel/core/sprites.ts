@@ -129,7 +129,7 @@ function displayNameOf(account: AccountData) {
 const sweepGapMs = 750
 
 function missingCostsMessage(seasons: Array<string>) {
-  return `Could not read the ${seasons.map(spriteSeasonLabel).join(', ')} catalogue`
+  return `Could not read the ${seasons.map(spriteSeasonLabel).join(', ')} ${seasons.length === 1 ? 'catalogue' : 'catalogues'}`
 }
 
 /**
@@ -525,7 +525,7 @@ export class Sprites {
       // season moving only costs that season's costs, and is logged.
       const isCurrent = module.season === spriteData.currentSeason
       // A probe that timed out or errored proves nothing; let a later read retry.
-      let inconclusive = false
+      let inconclusive: unknown = null
 
       for (let step = 1; step <= versionProbeSteps; step++) {
         const version = current + step
@@ -558,7 +558,7 @@ export class Sprites {
           return data
         } catch (probeError) {
           if (isRetryable(probeError)) {
-            inconclusive = true
+            inconclusive = probeError
           }
 
           RuntimeLog.info(
@@ -568,10 +568,12 @@ export class Sprites {
         }
       }
 
-      if (inconclusive) {
+      if (inconclusive !== null) {
         Sprites.probedModules.delete(module.id)
 
-        throw error
+        // The retryable error, not the 404: the season is not known to be
+        // gone, so it is warned about and the partial catalogue not cached.
+        throw inconclusive
       }
 
       RuntimeLog.info(

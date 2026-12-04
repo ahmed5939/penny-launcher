@@ -56,6 +56,11 @@ export function RecoveryTab({
   if (!plan) {
     return (
       <div role={isLoading ? 'status' : undefined}>
+        {!isLoading && errorMessage && (
+          <Callout title="Could not read the sprite collection" tone="warning">
+            {errorMessage}
+          </Callout>
+        )}
         <EmptyState
           description={
             isLoading
@@ -73,18 +78,21 @@ export function RecoveryTab({
   const knownCount = plan.lost.length - plan.unknownCostCount
   const lastAffordable = plan.affordableCount - 1
 
+  const lostLabel = plan.lost.length === 1
+    ? '1 lost sprite'
+    : `${plan.lost.length.toLocaleString()} lost sprites`
   const headline =
     plan.lost.length === 0
       ? 'Every sprite this account has encountered is secured.'
       : plan.dust === null
-        ? `The inventory did not report a Sprite Dust balance, so how many of your ${plan.lost.length.toLocaleString()} lost sprites it covers is unavailable.`
+        ? `The inventory did not report a Sprite Dust balance, so how many of your ${lostLabel} it covers is unavailable.`
         : knownCount === 0
           ? plan.lost.length === 1
             ? 'No summon cost is listed for your lost sprite, so whether your Sprite Dust covers it is unknown.'
             : `No summon cost is listed for your ${plan.lost.length.toLocaleString()} lost sprites, so what your Sprite Dust covers is unknown.`
           : plan.unknownCostCount > 0
             ? `You can bring back ${plan.affordableCount.toLocaleString()} of the ${knownCount.toLocaleString()} lost ${knownCount === 1 ? 'sprite' : 'sprites'} with a listed cost; ${plan.unknownCostCount.toLocaleString()} more ${plan.unknownCostCount === 1 ? 'has' : 'have'} no cost listed.`
-            : `You can bring back ${plan.affordableCount.toLocaleString()} of ${plan.lost.length.toLocaleString()} lost sprites with your Sprite Dust.`
+            : `You can bring back ${plan.affordableCount.toLocaleString()} of ${lostLabel} with your Sprite Dust.`
 
   return (
     <>
