@@ -186,8 +186,7 @@ export function AllAccountsTab() {
           title="Summon costs are unavailable"
           tone="warning"
         >
-          Could not read Epic’s sprite catalogue ({catalogueError}). Ownership is
-          still accurate; try Refresh for costs.
+          {catalogueError}. Ownership is still accurate; try Refresh for costs.
         </Callout>
       )}
 

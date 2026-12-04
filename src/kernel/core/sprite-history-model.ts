@@ -333,8 +333,8 @@ export function diffSnapshots(
   // that did not report this time) are not comparable; not a change.
   if (
     previous.seasons &&
-    previous.equippedSeason !== undefined &&
-    previous.equippedSeason === (next.equippedSeason ?? null) &&
+    previous.equippedSeason != null &&
+    previous.equippedSeason === next.equippedSeason &&
     next.equippedRelicId &&
     relicKey(next.equippedRelicId) !== equippedBefore
   ) {
@@ -379,15 +379,31 @@ export function carryForward(
   const vanished = Object.entries(previous.relics).filter(
     ([relicId]) => !present.has(relicKey(relicId))
   )
+  // An equip state from an older season's module than the last one is a
+  // read where the newer module did not report; keep the newer answer.
+  const keepEquip =
+    previous.equippedSeason !== undefined &&
+    next.equippedSeason !== undefined &&
+    seasonRank(next.equippedSeason) < seasonRank(previous.equippedSeason)
 
-  if (vanished.length === 0) {
+  if (vanished.length === 0 && !keepEquip) {
     return next
   }
 
   return {
     ...next,
+    ...(keepEquip
+      ? {
+          equippedRelicId: previous.equippedRelicId,
+          equippedSeason: previous.equippedSeason,
+        }
+      : {}),
     relics: { ...Object.fromEntries(vanished), ...next.relics },
   }
+}
+
+function seasonRank(season: string | null | undefined) {
+  return spriteModules.findIndex((module) => module.season === season)
 }
 
 /**

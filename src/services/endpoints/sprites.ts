@@ -90,8 +90,13 @@ export async function getSpriteInventory({
         (response) => response?.data.inventory ?? []
       ),
       requestedModuleIds: spriteModules.map((module) => module.id),
+      // 404, or an answer with nothing in it: the season holds nothing.
       emptyModuleIds: spriteModules
-        .filter((_, index) => responses[index] === null)
+        .filter(
+          (_, index) =>
+            responses[index] === null ||
+            responses[index].data.inventory?.length === 0
+        )
         .map((module) => module.id),
     } satisfies SpriteInventoryResponse,
   }

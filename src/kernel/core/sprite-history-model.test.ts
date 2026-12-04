@@ -307,6 +307,22 @@ describe('diffSnapshots', () => {
     expect(diffSnapshots(before, after).changes).toEqual([])
   })
 
+  it('keeps a newer season\'s equip through a read where that module did not report', () => {
+    const coinPile = snapshot({}, { equipped: 'CoinPile_Variant_A' })
+    let file = withBaseline(coinPile)
+    file = recordSnapshot(file, 'main', {
+      ...coinPile, equippedRelicId: 'Spitfire_Variation_A', equippedSeason: 'c7s3',
+    }, t1).file
+    const { events } = recordSnapshot(file, 'main', {
+      ...coinPile, equippedRelicId: 'Compass_Variant_A',
+    }, new Date('2026-09-01T11:00:00Z'))
+
+    expect(file.accounts.main.snapshot.equippedRelicId).toBe('CoinPile_Variant_A')
+    expect(events.map((event) => [event.kind, event.relicId, event.previousRelicId])).toEqual([
+      ['equipped', 'Compass_Variant_A', 'CoinPile_Variant_A'],
+    ])
+  })
+
   it('reads the season fields back from the file', () => {
     const file = normaliseSpriteHistory({
       ...emptySpriteHistory(),
@@ -318,6 +334,7 @@ describe('diffSnapshots', () => {
             dustSeason: 'c7ms',
             seasons: ['c7s3', 7, 'c7ms'],
             equippedRelicId: null,
+            equippedSeason: 'c7ms',
             relics: { CoinPile_Variant_A: { ...owned(), season: 'c7ms' } },
           },
         },
@@ -327,6 +344,7 @@ describe('diffSnapshots', () => {
     expect(file.accounts.main.snapshot).toMatchObject({
       dustSeason: 'c7ms',
       seasons: ['c7s3', 'c7ms'],
+      equippedSeason: 'c7ms',
       relics: { CoinPile_Variant_A: { season: 'c7ms' } },
     })
   })

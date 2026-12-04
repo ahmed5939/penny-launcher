@@ -23,7 +23,8 @@ describe('seasonal sprite reads', () => {
       .toEqual(spriteModules.map((m) => `${m.id}:*`))
     expect(response.data.inventory).toEqual(seasonalInventory.inventory)
     expect(response.data.requestedModuleIds).toEqual(spriteModules.map((m) => m.id))
-    expect(response.data.emptyModuleIds).toEqual([])
+    // The fixture account has nothing in Ch. 7 S4; an empty answer is empty.
+    expect(response.data.emptyModuleIds).toEqual([spriteModules[1].id])
   })
 
   it('reads a season that answers 404 as empty and keeps the other seasons', async () => {
@@ -36,7 +37,7 @@ describe('seasonal sprite reads', () => {
       } }
     })
     const response = await getSpriteInventory({ accountId: 'test-account', accessToken: 'test-eos' })
-    expect(response.data.emptyModuleIds).toEqual([spriteModules[0].id])
+    expect(response.data.emptyModuleIds).toEqual([spriteModules[0].id, spriteModules[1].id])
     expect(response.data.inventory).toEqual(
       seasonalInventory.inventory.filter((m) => m.moduleId !== spriteModules[0].id))
   })

@@ -129,7 +129,19 @@ function displayNameOf(account: AccountData) {
 const sweepGapMs = 750
 
 function missingCostsMessage(seasons: Array<string>) {
-  return `${seasons.map(spriteSeasonLabel).join(', ')} summon costs are unavailable — try Refresh.`
+  return `Could not read the ${seasons.map(spriteSeasonLabel).join(', ')} catalogue`
+}
+
+/**
+ * A timeout, auth failure, 429 or 5xx may pass; any other 4xx is Epic's
+ * answer about that version and will not.
+ */
+function isRetryable(error: unknown) {
+  const status = statusOf(error)
+
+  return (
+    !status || status === 401 || status === 403 || status === 429 || status >= 500
+  )
 }
 
 /** How many versions past a module's configured one the 404 probe tries. */
@@ -208,7 +220,7 @@ export class Sprites {
         Sprites.getCatalog(accessToken, refresh)
           .then(({ data, missingSeasons }) => {
             if (missingSeasons.length > 0) {
-              problems.push(`Catalogue: ${missingCostsMessage(missingSeasons)}`)
+              problems.push(`${missingCostsMessage(missingSeasons)} — try Refresh.`)
             }
 
             return data
@@ -348,7 +360,7 @@ export class Sprites {
               })
               .catch((error: unknown) => {
                 RuntimeLog.error('caught:core/sprites.ts (catalog)', error)
-                catalogueError = errorMessage(error)
+                catalogueError = `Could not read Epic’s sprite catalogue (${errorMessage(error)})`
 
                 return null
               })
@@ -452,7 +464,12 @@ export class Sprites {
     results.forEach((result, index) => {
       if (result.status === 'rejected') {
         failures.push(result.reason)
-        missingSeasons.push(spriteModules[index].season)
+
+        // A catalogue Epic retired stays gone; that is logged, not a warning
+        // that Refresh could never clear (the current season has its banner).
+        if (isRetryable(result.reason)) {
+          missingSeasons.push(spriteModules[index].season)
+        }
         RuntimeLog.info(
           'core/sprites.ts (catalog)',
           `${spriteModules[index].season} catalogue: ${errorMessage(result.reason)}`
@@ -540,11 +557,7 @@ export class Sprites {
 
           return data
         } catch (probeError) {
-          // 4xx says the version is not there; only a timeout, 429 or 5xx
-          // says nothing.
-          const status = statusOf(probeError)
-
-          if (!status || status === 429 || status >= 500) {
+          if (isRetryable(probeError)) {
             inconclusive = true
           }
 

@@ -446,7 +446,7 @@ describe('Sprites.request', () => {
 
     const payload = mock.send.mock.calls[0][1]
     expect(payload.errorMessage).toBe(
-      'Catalogue: Treasure Hunters summon costs are unavailable — try Refresh.'
+      'Could not read the Treasure Hunters catalogue — try Refresh.'
     )
     const water = payload.collection.families.find(
       (family: { family: string }) => family.family === 'Water'
@@ -478,6 +478,20 @@ describe('Sprites.request', () => {
     expect(requested).toEqual([`${moved.catalogVersion}`, `${moved.catalogVersion + 1}`])
     // An older season moving is logged, not bannered.
     expect(SpriteHistory.setCatalogueVersion).not.toHaveBeenCalled()
+  })
+
+  it('does not warn about a season whose catalogue Epic answers 4xx for', async () => {
+    mock.getSpriteCatalog.mockImplementation(
+      async ({ moduleId }: { moduleId: string }) => {
+        if (moduleId === spriteModules[0].id) throw { response: { status: 404 } }
+        return { data: moduleId === spriteModules[2].id ? catalog : {} }
+      }
+    )
+    mock.getSpriteInventory.mockResolvedValue({ data: inventory })
+
+    await Sprites.request(account, true)
+
+    expect(mock.send.mock.calls[0][1].errorMessage).toBeUndefined()
   })
 
   it('probes newer versions of only the season whose catalogue moved', async () => {

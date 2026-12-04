@@ -10,6 +10,7 @@ import spriteData from '../../data/sprites.json'
 import { spriteSeasonOptions } from '../../config/fortnite/sprite-modules'
 
 import {
+  Callout,
   EmptyState,
   FilterBar,
   Segmented,
@@ -38,9 +39,11 @@ const pageSize = 25
  */
 export function RecoveryTab({
   collection,
+  errorMessage,
   isLoading,
 }: {
   collection: SpriteCollection | null
+  errorMessage?: string | null
   isLoading: boolean
 }) {
   const [season, setSeason] = useState(spriteData.currentSeason)
@@ -76,13 +79,20 @@ export function RecoveryTab({
       : plan.dust === null
         ? `The inventory did not report a Sprite Dust balance, so how many of your ${plan.lost.length.toLocaleString()} lost sprites it covers is unavailable.`
         : knownCount === 0
-          ? `No summon cost is listed for your ${plan.lost.length.toLocaleString()} lost sprites, so what your Sprite Dust covers is unknown.`
+          ? plan.lost.length === 1
+            ? 'No summon cost is listed for your lost sprite, so whether your Sprite Dust covers it is unknown.'
+            : `No summon cost is listed for your ${plan.lost.length.toLocaleString()} lost sprites, so what your Sprite Dust covers is unknown.`
           : plan.unknownCostCount > 0
-            ? `You can bring back ${plan.affordableCount.toLocaleString()} of the ${knownCount.toLocaleString()} lost sprites with a listed cost; ${plan.unknownCostCount.toLocaleString()} more have no cost listed.`
+            ? `You can bring back ${plan.affordableCount.toLocaleString()} of the ${knownCount.toLocaleString()} lost ${knownCount === 1 ? 'sprite' : 'sprites'} with a listed cost; ${plan.unknownCostCount.toLocaleString()} more ${plan.unknownCostCount === 1 ? 'has' : 'have'} no cost listed.`
             : `You can bring back ${plan.affordableCount.toLocaleString()} of ${plan.lost.length.toLocaleString()} lost sprites with your Sprite Dust.`
 
   return (
     <>
+      {errorMessage && (
+        <Callout title="Some of this plan is incomplete" tone="warning">
+          {errorMessage}
+        </Callout>
+      )}
       <FilterBar>
         <Segmented
           label="Recovery season"
@@ -169,8 +179,9 @@ export function RecoveryTab({
                     position={index + 1}
                     step={step}
                   />
+                  {/* Only between priced rows: an unpriced one may still be affordable. */}
                   {index === lastAffordable &&
-                    index < plan.lost.length - 1 && <RunsOut />}
+                    index < knownCount - 1 && <RunsOut />}
                 </Fragment>
               )
             })}
