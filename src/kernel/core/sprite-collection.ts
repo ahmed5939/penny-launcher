@@ -118,6 +118,11 @@ export type SpriteCollection = {
   spriteDust: number | null
   /** Seasonal currencies cannot be spent on another season's sprites. */
   spriteDustBySeason?: Record<string, number | null>
+  /**
+   * The season `spriteDust` belongs to; null when it is the module-less
+   * total an older read reported. History only compares like with like.
+   */
+  spriteDustSeason?: string | null
   equippedRelicId: string | null
 }
 
@@ -288,7 +293,10 @@ export function buildSpriteCollection(
   const counts = new Map<string, number>()
   const entitlements = new Map<string, SpriteEntitlement>()
   const inventoryRelicIds = new Map<string, string>()
+  /** Where the backend placed a relic, for families the data file lacks. */
+  const liveSeasons = new Map<string, string>()
   let equippedRelicId: string | null = null
+  let currentSeasonEquip: string | null | undefined
   let extractionPoints: number | null = null
   const spriteDustBySeason: Record<string, number | null> = {}
   for (const id of inventory?.requestedModuleIds ?? []) {
@@ -310,6 +318,7 @@ export function buildSpriteCollection(
 
       counts.set(key, Math.max(counts.get(key) ?? 0, count ?? 0))
       inventoryRelicIds.set(key, relicId)
+      if (season) liveSeasons.set(key, season)
     })
 
     Object.entries(module.entitlementMetadata ?? {}).forEach(
@@ -320,19 +329,29 @@ export function buildSpriteCollection(
           const key = stateKey(relicId)
           entitlements.set(key, parsed)
           inventoryRelicIds.set(key, relicId)
+          if (season && !liveSeasons.has(key)) liveSeasons.set(key, season)
         }
       }
     )
 
     const metadata = parseJson<SpriteModuleMetadata>(module.metadata)
+    const equipped =
+      metadata?.EquippedVariant && metadata.EquippedVariant !== 'None'
+        ? metadata.EquippedVariant
+        : null
 
-    if (
-      metadata?.EquippedVariant &&
-      metadata.EquippedVariant !== 'None'
-    ) {
-      equippedRelicId = metadata.EquippedVariant
+    // The current season's module says what is equipped now, `None`
+    // included; an older module keeps whatever was equipped back then.
+    if (metadata && season === spriteData.currentSeason) {
+      currentSeasonEquip = equipped
+    } else if (equipped) {
+      equippedRelicId = equipped
     }
   })
+
+  if (currentSeasonEquip !== undefined) {
+    equippedRelicId = currentSeasonEquip
+  }
 
   const equippedKey = equippedRelicId ? stateKey(equippedRelicId) : null
 
@@ -352,6 +371,10 @@ export function buildSpriteCollection(
     }
 
     const { family, variant } = parseRelicId(relicId)
+
+    if (entry?._season && !liveSeasons.has(stateKey(relicId))) {
+      liveSeasons.set(stateKey(relicId), entry._season)
+    }
 
     spine.set(stateKey(relicId), {
       relicId,
@@ -418,7 +441,7 @@ export function buildSpriteCollection(
       variant,
       variantLabel: variantLabel(variant),
       rarity: known?.rarity ?? 'common',
-      season: known?.season ?? null,
+      season: known?.season ?? liveSeasons.get(key) ?? null,
       ability: known?.ability ?? null,
       iconFile: known?.icons[variant] ?? known?.icons.base ?? null,
       summonCost: entry.summonCost,
@@ -482,6 +505,9 @@ export function buildSpriteCollection(
     spriteDust: spriteData.currentSeason in spriteDustBySeason
       ? spriteDustBySeason[spriteData.currentSeason]
       : extractionPoints,
+    spriteDustSeason: spriteData.currentSeason in spriteDustBySeason
+      ? spriteData.currentSeason
+      : null,
     spriteDustBySeason,
     equippedRelicId,
   }

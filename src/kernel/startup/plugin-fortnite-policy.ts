@@ -70,9 +70,13 @@ export const pluginMCPPolicy: Record<string, Policy> = {
     [operation, passthrough('Spends money, gives items to another account, refunds, or changes store settings. Penny asks every time.')])),
 }
 
+/** Never forwarded, declared or not: Penny dropped the in-game Admin Panel (lobby hack) codes. */
+const blockedOperations = new Set(['ExecuteTerminalCommand'])
+
 export function getPluginMCPPolicy(operation: string): Policy {
   // The pattern also rules out paths, URLs and prototype keys such as `__proto__`.
   if (!PLUGIN_MCP_OPERATION_PATTERN.test(operation)) throw new Error('Unsupported MCP operation name.')
+  if (blockedOperations.has(operation)) throw new Error(`${operation} is not available to plugins.`)
   if (Object.hasOwn(pluginMCPPolicy, operation)) return pluginMCPPolicy[operation]
   return { profiles: PLUGIN_FORTNITE_PROFILES, body: anyBody, description: 'A game profile command Penny has no description for. The body is sent unchanged.', write: true, known: false }
 }

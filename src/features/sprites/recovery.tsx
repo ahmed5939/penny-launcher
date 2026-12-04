@@ -7,6 +7,7 @@ import { Ghost, Sparkles } from 'lucide-react'
 import { planSpriteRecovery } from '../../kernel/core/sprite-plan'
 import { selectSpriteSeason } from '../../kernel/core/sprite-collection'
 import spriteData from '../../data/sprites.json'
+import { spriteSeasonOptions } from '../../config/fortnite/sprite-modules'
 
 import {
   EmptyState,
@@ -82,11 +83,7 @@ export function RecoveryTab({
         <Segmented
           label="Recovery season"
           onChange={(next) => { setSeason(next); setPage(0) }}
-          options={[
-            { label: 'Treasure Hunters', value: spriteData.currentSeason },
-            { label: 'Ch. 7 S4', value: 'c7s4' },
-            { label: 'Ch. 7 S3', value: 'c7s3' },
-          ]}
+          options={spriteSeasonOptions}
           value={season}
         />
       </FilterBar>

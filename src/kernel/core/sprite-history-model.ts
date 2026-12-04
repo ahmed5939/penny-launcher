@@ -6,7 +6,14 @@ import type {
 
 import spriteData from '../../data/sprites.json'
 
+import { spriteModules } from '../../config/fortnite/sprite-modules'
 import { parseRelicId, prettifyFamily, variantLabel } from './sprite-collection'
+
+/**
+ * Snapshots saved before seasonal reads covered only the original module,
+ * and their Dust was that module's balance.
+ */
+const legacySeason = spriteModules[0].season
 
 /**
  * The sprite collection over time.
@@ -26,11 +33,17 @@ export type SpriteRelicState = {
   status: 'owned' | 'lost'
   xp: number | null
   mastered: boolean
+  /** The relic's season, when known. */
+  season?: string | null
 }
 
 /** One read of one account. Relics never secured are left out. */
 export type SpriteSnapshot = {
   dust: number | null
+  /** The season `dust` was counted in; absent on legacy snapshots. */
+  dustSeason?: string | null
+  /** Seasons the read covered; absent on legacy snapshots. */
+  seasons?: Array<string>
   equippedRelicId: string | null
   relics: Record<string, SpriteRelicState>
 }
@@ -231,12 +244,15 @@ export function snapshotFromCollection(
         status: entry.status,
         xp: entry.xp,
         mastered: entry.mastered,
+        season: entry.season,
       }
     })
   })
 
   return {
     dust: collection.spriteDust,
+    dustSeason: collection.spriteDustSeason ?? null,
+    seasons: Object.keys(collection.spriteDustBySeason ?? {}),
     equippedRelicId: collection.equippedRelicId,
     relics,
   }
@@ -264,6 +280,10 @@ function byKey(snapshot: SpriteSnapshot) {
  * reported: that is what a partial or reset inventory looks like, and a
  * false "lost" alert is worse than a missed one. Only an owned relic that
  * reads as lost is a loss.
+ *
+ * A season the previous read did not cover is a baseline, not news: its
+ * relics were held all along, only never asked about. Dust is compared only
+ * when both reads counted the same season's balance.
  */
 export function diffSnapshots(
   previous: SpriteSnapshot,
@@ -271,9 +291,14 @@ export function diffSnapshots(
 ): { changes: Array<SpriteChange>; dustDelta: number | null } {
   const before = byKey(previous)
   const changes: Array<SpriteChange> = []
+  const covered = new Set(previous.seasons ?? [legacySeason])
 
   byKey(next).forEach(({ relicId, state }, key) => {
     const prior = before.get(key)?.state
+
+    if (!prior && state.season && !covered.has(state.season)) {
+      return
+    }
 
     if (state.status === 'owned' && prior?.status !== 'owned') {
       changes.push({
@@ -314,7 +339,9 @@ export function diffSnapshots(
   return {
     changes,
     dustDelta:
-      previous.dust !== null && next.dust !== null
+      previous.dust !== null &&
+      next.dust !== null &&
+      (previous.dustSeason ?? legacySeason) === (next.dustSeason ?? legacySeason)
         ? next.dust - previous.dust
         : null,
   }
@@ -579,12 +606,23 @@ function readSnapshot(value: unknown): SpriteSnapshot | null {
         status: state.status,
         xp: numberOrNull(state.xp),
         mastered: state.mastered === true,
+        ...(typeof state.season === 'string' ? { season: state.season } : {}),
       }
     }
   })
 
+  const seasons = Array.isArray(value.seasons)
+    ? value.seasons.filter(
+        (season): season is string => typeof season === 'string'
+      )
+    : undefined
+
   return {
     dust: numberOrNull(value.dust),
+    ...(typeof value.dustSeason === 'string'
+      ? { dustSeason: value.dustSeason }
+      : {}),
+    ...(seasons ? { seasons } : {}),
     equippedRelicId: stringOrNull(value.equippedRelicId),
     relics,
   }

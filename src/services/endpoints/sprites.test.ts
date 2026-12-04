@@ -8,15 +8,13 @@ vi.mock('../config/base-game', () => ({ baseGameService: { get: mock.catalog } }
 vi.mock('../config/sprites', async () => ({
   spriteInventoryService: { get: mock.inventory },
   spriteModules: (await import('../../config/fortnite/sprite-modules')).spriteModules,
-  spriteModuleId: '70329e8f-f377-4a73-90cf-76b7ace87a07',
-  spriteModuleVersion: '13',
 }))
 
 beforeEach(() => { mock.inventory.mockReset(); mock.catalog.mockReset() })
 
 describe('seasonal sprite reads', () => {
   it('requests every seasonal module explicitly and preserves all returned ownership', async () => {
-    mock.inventory.mockImplementation((_url, config) => ({ data: {
+    mock.inventory.mockImplementation(async (_url, config) => ({ data: {
       inventory: seasonalInventory.inventory.filter((m) => config.params.moduleFilters === `${m.moduleId}:*`),
     } }))
     const response = await getSpriteInventory({ accountId: 'test-account', accessToken: 'test-eos' })
@@ -25,10 +23,26 @@ describe('seasonal sprite reads', () => {
       .toEqual(spriteModules.map((m) => `${m.id}:*`))
     expect(response.data.inventory).toEqual(seasonalInventory.inventory)
     expect(response.data.requestedModuleIds).toEqual(spriteModules.map((m) => m.id))
+    expect(response.data.emptyModuleIds).toEqual([])
+  })
+
+  it('reads a season that answers 404 as empty and keeps the other seasons', async () => {
+    mock.inventory.mockImplementation(async (_url, config) => {
+      if (config.params.moduleFilters.startsWith(spriteModules[0].id)) {
+        throw { response: { status: 404 } }
+      }
+      return { data: {
+        inventory: seasonalInventory.inventory.filter((m) => config.params.moduleFilters === `${m.moduleId}:*`),
+      } }
+    })
+    const response = await getSpriteInventory({ accountId: 'test-account', accessToken: 'test-eos' })
+    expect(response.data.emptyModuleIds).toEqual([spriteModules[0].id])
+    expect(response.data.inventory).toEqual(
+      seasonalInventory.inventory.filter((m) => m.moduleId !== spriteModules[0].id))
   })
 
   it('reports a failed current-season read instead of returning all current sprites as missing', async () => {
-    mock.inventory.mockImplementation((_url, config) => {
+    mock.inventory.mockImplementation(async (_url, config) => {
       if (config.params.moduleFilters.startsWith(spriteModules[2].id)) throw new Error('Current season unavailable')
       return { data: { inventory: [] } }
     })
@@ -42,14 +56,11 @@ describe('seasonal sprite reads', () => {
       .rejects.toThrow('unreadable sprite inventory')
   })
 
-  it('merges seasonal summon costs rather than only reading the original catalogue', async () => {
-    mock.catalog.mockImplementation((url: string) => ({ data: url.includes(spriteModules[2].id)
-      ? { CoinPile_Variant_LiquidGold: { attributes: { summonCost: 1000 } } }
-      : { Spitfire_Variation_A: { attributes: { summonCost: 100 } } },
-    }))
-    const response = await getSpriteCatalog({ accessToken: 'test-game' })
-    expect(mock.catalog.mock.calls.map(([url]) => url)).toEqual(spriteModules.map((m) =>
-      `/extractablerelics/${m.id}/${m.catalogVersion}/getBackendCatalog/`))
-    expect(Object.keys(response.data)).toEqual(['Spitfire_Variation_A', 'CoinPile_Variant_LiquidGold'])
+  it('reads one season\'s catalogue at the version asked for', async () => {
+    mock.catalog.mockResolvedValue({ data: { CoinPile_Variant_LiquidGold: { attributes: { summonCost: 1000 } } } })
+    const response = await getSpriteCatalog({ accessToken: 'test-game', moduleId: spriteModules[2].id, version: 3 })
+    expect(mock.catalog.mock.calls.map(([url]) => url)).toEqual([
+      `/extractablerelics/${spriteModules[2].id}/3/getBackendCatalog/`])
+    expect(Object.keys(response.data)).toEqual(['CoinPile_Variant_LiquidGold'])
   })
 })

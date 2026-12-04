@@ -252,6 +252,68 @@ describe('recordSnapshot', () => {
 })
 
 describe('diffSnapshots', () => {
+  it('treats a season the previous read never covered as a baseline', () => {
+    // A snapshot saved before seasonal reads: one module, its own Dust.
+    const legacy = snapshot({ Water_Variant_A: owned() }, { dust: 400 })
+    const seasonal: SpriteSnapshot = {
+      dust: 9000,
+      dustSeason: 'c7ms',
+      seasons: ['c7s3', 'c7s4', 'c7ms'],
+      equippedRelicId: null,
+      relics: {
+        Water_Variant_A: owned(),
+        Water_Variant_Gold: { ...owned(), season: 'c7s3' },
+        Klombo_Variant_A: { ...owned(), season: 'c7s4' },
+        CoinPile_Variant_A: { ...owned(10, true), season: 'c7ms' },
+      },
+    }
+
+    const first = diffSnapshots(legacy, seasonal)
+
+    expect(first.changes.map((change) => change.relicId)).toEqual([
+      'Water_Variant_Gold',
+    ])
+    expect(first.dustDelta).toBeNull()
+
+    const later = diffSnapshots(seasonal, {
+      ...seasonal,
+      dust: 8000,
+      relics: {
+        ...seasonal.relics,
+        Klombo_Variant_Gold: { ...owned(), season: 'c7s4' },
+      },
+    })
+
+    expect(later.changes.map((change) => change.relicId)).toEqual([
+      'Klombo_Variant_Gold',
+    ])
+    expect(later.dustDelta).toBe(-1000)
+  })
+
+  it('reads the season fields back from the file', () => {
+    const file = normaliseSpriteHistory({
+      ...emptySpriteHistory(),
+      accounts: {
+        main: {
+          updatedAt: t0.toISOString(),
+          snapshot: {
+            dust: 1,
+            dustSeason: 'c7ms',
+            seasons: ['c7s3', 7, 'c7ms'],
+            equippedRelicId: null,
+            relics: { CoinPile_Variant_A: { ...owned(), season: 'c7ms' } },
+          },
+        },
+      },
+    })
+
+    expect(file.accounts.main.snapshot).toMatchObject({
+      dustSeason: 'c7ms',
+      seasons: ['c7s3', 'c7ms'],
+      relics: { CoinPile_Variant_A: { season: 'c7ms' } },
+    })
+  })
+
   it('does not call a relic missing from the read lost', () => {
     const { changes } = diffSnapshots(
       snapshot({ Water_Variant_A: owned() }),

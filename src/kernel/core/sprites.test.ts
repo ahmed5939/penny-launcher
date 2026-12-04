@@ -9,6 +9,7 @@ import {
   variantLabel,
 } from './sprite-collection'
 import { Sprites } from './sprites'
+import { spriteModules } from '../../config/fortnite/sprite-modules'
 
 const mock = vi.hoisted(() => ({
   send: vi.fn(),
@@ -44,9 +45,11 @@ vi.mock('../../services/endpoints/sprites', () => ({
   getSpriteCatalog: mock.getSpriteCatalog,
   getSpriteInventory: mock.getSpriteInventory,
 }))
-vi.mock('../../services/config/sprites', () => ({
+vi.mock('../../services/config/sprites', async () => ({
+  spriteModules: (await import('../../config/fortnite/sprite-modules'))
+    .spriteModules,
+  spriteModuleId: '70329e8f-f377-4a73-90cf-76b7ace87a07',
   spriteModuleVersion: '13',
-  spriteModuleVersionCandidates: [14, 15, 16, 17],
 }))
 
 const data = {
@@ -409,17 +412,86 @@ describe('Sprites.request', () => {
     expect(mock.record).not.toHaveBeenCalled()
   })
 
-  it('does not turn a missing seasonal inventory endpoint into all-unowned sprites', async () => {
+  it('keeps every season a read answered when another season held nothing', async () => {
     mock.getSpriteCatalog.mockResolvedValue({ data: catalog })
-    mock.getSpriteInventory.mockRejectedValue({ response: { status: 404 } })
+    mock.getSpriteInventory.mockResolvedValue({
+      data: { ...inventory, emptyModuleIds: [spriteModules[1].id] },
+    })
 
     await Sprites.request(account, true)
 
-    expect(mock.send.mock.calls[0][1]).toMatchObject({
-      collection: null,
-      errorMessage: 'Collection: Sprite inventory is unavailable (404). Try Refresh.',
-    })
-    expect(mock.record).not.toHaveBeenCalled()
+    const payload = mock.send.mock.calls[0][1]
+    expect(payload.errorMessage).toBeUndefined()
+    expect(payload.collection.ownedVariants).toBe(3)
+    expect(mock.record).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the other seasons\' summon costs when one season\'s catalogue fails', async () => {
+    mock.getSpriteCatalog.mockImplementation(
+      async ({ moduleId }: { moduleId: string }) => {
+        if (moduleId === spriteModules[2].id) {
+          throw new Error('Season catalogue is down')
+        }
+
+        return {
+          data: moduleId === spriteModules[0].id ? catalog : {},
+        }
+      }
+    )
+    mock.getSpriteInventory.mockResolvedValue({ data: inventory })
+
+    await Sprites.request(account, true)
+
+    const payload = mock.send.mock.calls[0][1]
+    expect(payload.errorMessage).toBeUndefined()
+    const water = payload.collection.families.find(
+      (family: { family: string }) => family.family === 'Water'
+    )
+    expect(water.variants[0].summonCost).toBe(100)
+  })
+
+  it('probes newer versions of only the season whose catalogue moved', async () => {
+    const moved = spriteModules[2]
+    const requested: Array<string> = []
+
+    mock.getSpriteCatalog.mockImplementation(
+      async ({ moduleId, version }: { moduleId: string; version: number }) => {
+        requested.push(`${moduleId}@${version}`)
+
+        if (moduleId === moved.id && version === moved.catalogVersion) {
+          throw { response: { status: 404 } }
+        }
+
+        if (moduleId === moved.id && version !== moved.catalogVersion + 2) {
+          throw { response: { status: 404 } }
+        }
+
+        return {
+          data:
+            moduleId === moved.id
+              ? { CoinPile_Variant_A: { attributes: { summonCost: 500 } } }
+              : {},
+        }
+      }
+    )
+    mock.getSpriteInventory.mockResolvedValue({ data: inventory })
+
+    await Sprites.request(account, true)
+
+    expect(requested.filter((id) => id.startsWith(moved.id))).toEqual([
+      `${moved.id}@${moved.catalogVersion}`,
+      `${moved.id}@${moved.catalogVersion + 1}`,
+      `${moved.id}@${moved.catalogVersion + 2}`,
+    ])
+    expect(
+      requested.filter((id) => id.startsWith(spriteModules[0].id))
+    ).toEqual([`${spriteModules[0].id}@13`])
+
+    mock.send.mockClear()
+    requested.length = 0
+    await Sprites.request(account, true)
+
+    expect(requested).toContain(`${moved.id}@${moved.catalogVersion + 2}`)
   })
 
   it('keeps the collection when only the catalogue cannot be read', async () => {

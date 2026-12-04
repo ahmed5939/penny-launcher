@@ -19,6 +19,10 @@ it('accepts any well-formed operation name and rejects paths, URLs and prototype
     expect(() => getPluginMCPPolicy(operation)).toThrow('Unsupported')
   }
 })
+it('refuses the removed lobby-hack command instead of passing it through', () => {
+  expect(() => getPluginMCPPolicy('ExecuteTerminalCommand')).toThrow('not available to plugins')
+  expect(pluginMCPCatalog().map((entry) => entry.operation)).not.toContain('ExecuteTerminalCommand')
+})
 it('checks the fields it knows and passes the rest through', () => {
   expect(getPluginMCPPolicy('SetPinnedQuests').body.parse({ pinnedQuestIds: ['a'], client_request_id: 'x' })).toEqual({ pinnedQuestIds: ['a'], client_request_id: 'x' })
   expect(() => getPluginMCPPolicy('SetPinnedQuests').body.parse({ pinnedQuestIds: 'a' })).toThrow()

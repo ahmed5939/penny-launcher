@@ -41,7 +41,7 @@ export function RouteComponent() {
         icon={Ticket}
         section={t('account-management.title')}
         title={t('account-management.options.redeem-codes')}
-        description="Redeem your codes on your active account."
+        description="Redeem your codes on every account in the title-bar scope."
       />
       <Content />
     </div>
@@ -49,7 +49,7 @@ export function RouteComponent() {
 }
 
 /**
- * Confirm the active account before spending codes (§7).
+ * Confirm the accounts before spending codes (§7).
  */
 function Content() {
   const { t } = useTranslation(['account-management', 'general'])
@@ -60,7 +60,7 @@ function Content() {
     isDisabledForm,
     isLoading,
     notifications,
-    selectedAccount,
+    targetAccounts,
 
     handleClearForm,
     handleRedeem,
@@ -69,11 +69,13 @@ function Content() {
   const [armed, setArmed] = useState(false)
 
   const codeCount = useMemo(() => parseRedeemCodes(codes).length, [codes])
-  const accountName = selectedAccount ? parseCustomDisplayName(selectedAccount) : ''
-  const accountKey = selectedAccount?.accountId
-  const isConfirming = armed && !!selectedAccount
+  const accountNames = targetAccounts.map((account) => parseCustomDisplayName(account))
+  const accountKey = targetAccounts.map((account) => account.accountId).join()
+  const confirmTarget =
+    accountNames.length === 1 ? accountNames[0] : `${accountNames.length} accounts`
+  const isConfirming = armed && targetAccounts.length > 0
 
-  /* A different account or codes is a new question, so start over. */
+  /* Different accounts or codes are a new question, so start over. */
   useEffect(() => {
     setArmed(false)
   }, [accountKey, codes])
@@ -152,26 +154,32 @@ function Content() {
           <PanelBody className="flex-1 space-y-5">
             <StatRow className="gap-x-8 [&>*]:min-w-0 [&>*]:flex-1">
               <StatTile label="Unique codes" value={codeCount} tone={codeCount > 0 ? 'primary' : 'default'} />
-              <StatTile label="Account" value={selectedAccount ? 1 : 0} />
+              <StatTile label={targetAccounts.length === 1 ? 'Account' : 'Accounts'} value={targetAccounts.length} />
             </StatRow>
             <div className="space-y-2.5">
-              <p className="text-xs text-muted-foreground">Active account</p>
-              {selectedAccount ? (
-                <Chip className="max-w-full bg-surface/80 px-2 py-1 text-foreground">
-                  <span className="truncate" title={accountName}>{accountName}</span>
-                </Chip>
+              <p className="text-xs text-muted-foreground">
+                {targetAccounts.length > 1 ? 'Accounts in scope' : 'Active account'}
+              </p>
+              {accountNames.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {accountNames.map((name, index) => (
+                    <Chip className="max-w-full bg-surface/80 px-2 py-1 text-foreground" key={targetAccounts[index].accountId}>
+                      <span className="truncate" title={name}>{name}</span>
+                    </Chip>
+                  ))}
+                </div>
               ) : (
-                <Callout title="Choose an account" tone="info">Select an active account in the title bar to get started.</Callout>
+                <Callout title="Choose an account" tone="info">Select accounts in the title bar to get started.</Callout>
               )}
             </div>
             {isConfirming ? (
               <div role="status">
                 <Callout title="Confirm your redemption" tone="warning">
-                  Redeem these codes on <span className="break-words font-medium text-foreground">{accountName}</span>? Press confirm to continue.
+                  Redeem these codes on <span className="break-words font-medium text-foreground">{confirmTarget}</span>? Press confirm to continue.
                 </Callout>
               </div>
             ) : (
-              <p className="text-xs leading-relaxed text-muted-foreground">Codes are redeemed on this account only, even when multiple accounts are in scope.</p>
+              <p className="text-xs leading-relaxed text-muted-foreground">Codes are redeemed on every account in the title-bar scope, in rail order.</p>
             )}
           </PanelBody>
           <PanelFooter className="flex-col items-stretch">
@@ -197,7 +205,7 @@ function Content() {
                 </>
               ) : isConfirming ? (
                 t('redeem-codes.form.confirm-button', {
-                  count: 1,
+                  count: targetAccounts.length,
                 })
               ) : (
                 <>
@@ -231,7 +239,7 @@ function Content() {
             className="border-0 bg-transparent py-8"
             icon={Ticket}
             title="Your results will appear here"
-            description="Add your codes and redeem to see the status for your account."
+            description="Add your codes and redeem to see the status for each account."
           />
         )}
       </Panel>

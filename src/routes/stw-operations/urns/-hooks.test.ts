@@ -178,4 +178,19 @@ describe('Auto-Pin quest loading', () => {
     expect(api.requestQuests).toHaveBeenCalledTimes(2)
     expect(render().questLists.A.status).toBe('loading')
   })
+
+  it('ignores the first request\'s late reply after the account is removed and re-added', async () => {
+    const api = stubApi()
+    data.selected = { A: [] }
+    render().handleRemoveAccount('A')()
+    render().onSelectItem('A')
+    render()
+    expect(api.requestQuests).toHaveBeenCalledTimes(2)
+
+    const respond = api.responseQuests.mock.calls[0][0]
+    await respond({ ...payload, errorMessage: 'Stale failure' })
+    expect(render().questLists.A.status).toBe('loading')
+    await respond(payload)
+    expect(render().questLists.A.status).toBe('ready')
+  })
 })

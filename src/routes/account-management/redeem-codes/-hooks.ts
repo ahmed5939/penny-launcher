@@ -2,7 +2,7 @@ import type { ChangeEventHandler } from 'react'
 
 import { useEffect } from 'react'
 
-import { usePrimaryAccount } from '../../../hooks/accounts/scope'
+import { useScopedAccounts } from '../../../hooks/accounts/scope'
 
 import {
   listenForRedeemCodes,
@@ -27,17 +27,18 @@ export function useRedeemCodesData() {
     redeemCodesSetInitialResponse,
     redeemCodesUpdateCodes,
   } = useGetRedeemCodesActions()
-  const selectedAccount = usePrimaryAccount()
+  // Every account in the title-bar scope; one in single-account mode.
+  const targetAccounts = useScopedAccounts()
 
   const newNotifications = Object.values(notifications)
-  // Keep a pending redemption locked even if the active account changes.
+  // Keep a pending redemption locked even if the scope changes.
   const isLoading = newNotifications.some((item) =>
     Object.values(item.codes).some(
       (code) => code.status === RedeemCodesStatus.LOADING
     )
   )
   const isDisabledForm =
-    !selectedAccount ||
+    targetAccounts.length === 0 ||
     isLoading ||
     parseRedeemCodes(codes).length === 0
   const isClearDisabled =
@@ -46,7 +47,7 @@ export function useRedeemCodesData() {
   useEffect(listenForRedeemCodes, [])
 
   const handleRedeem = () => {
-    if (isDisabledForm || !selectedAccount) {
+    if (isDisabledForm) {
       return
     }
 
@@ -63,8 +64,6 @@ export function useRedeemCodesData() {
       {} as Record<string, RedeemCodesCodeData>
     )
 
-    // Redeem always targets the active account, including in multi-account mode.
-    const targetAccounts = [selectedAccount]
     redeemCodesSetInitialResponse(targetAccounts, codeRecord)
 
     window.electronAPI.redeemCodes(targetAccounts, currentCodes)
@@ -84,7 +83,7 @@ export function useRedeemCodesData() {
     isClearDisabled,
     isDisabledForm,
     isLoading,
-    selectedAccount,
+    targetAccounts,
     notifications: newNotifications,
 
     handleClearForm,

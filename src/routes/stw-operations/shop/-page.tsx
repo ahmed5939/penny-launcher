@@ -35,8 +35,7 @@ import {
 } from './-hooks'
 import { ShopCatalog } from './-catalog'
 import { CurrencyGlyph, LlamaShelf, StoreTile } from './-shelves'
-
-const goldId = 'AccountResource:eventcurrency_scaling'
+import { shopWallet } from './-presentation'
 
 const viewOptions: Array<SegmentedOption<ShopView>> = [
   { label: 'Account shop', value: 'account' },
@@ -159,8 +158,10 @@ function AccountShop({
   const msUntilRefresh = entry.expiration
     ? Date.parse(entry.expiration) - now
     : 0
-  const gold = entry.currencies.find(
-    (currency) => currency.templateId.toLowerCase() === goldId.toLowerCase(),
+  const wallet = shopWallet(section)
+  const balance = entry.currencies.find(
+    (currency) =>
+      currency.templateId.toLowerCase() === wallet.templateId.toLowerCase(),
   )
 
   return (
@@ -208,20 +209,20 @@ function AccountShop({
           )}
           <span
             className="flex items-center gap-2.5 rounded-lg bg-muted/50 px-3 py-2"
-            aria-label={`Gold balance: ${gold ? gold.quantity.toLocaleString() : 'unavailable'}`}
+            aria-label={`${wallet.label} balance: ${balance ? balance.quantity.toLocaleString() : 'unavailable'}`}
           >
             <CurrencyGlyph
               className="size-8"
               records={records}
-              templateId={goldId}
-              title="Gold"
+              templateId={wallet.templateId}
+              title={wallet.label}
             />
             <span className="flex flex-col">
               <span className="text-2xs font-medium text-muted-foreground">
-                Gold
+                {wallet.label}
               </span>
               <span className="figure text-title font-bold leading-tight">
-                {gold ? gold.quantity.toLocaleString() : '—'}
+                {balance ? balance.quantity.toLocaleString() : '—'}
               </span>
             </span>
           </span>

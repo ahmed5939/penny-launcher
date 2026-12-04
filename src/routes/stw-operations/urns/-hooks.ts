@@ -32,7 +32,14 @@ export function useData() {
   const { accountsArray, accountList } = useGetAccounts()
   const accountListRef = useRef(accountList)
   accountListRef.current = accountList
+  /** Accounts this page has asked about and still shows. */
   const requestedAccounts = useRef(new Set<string>())
+  /**
+   * Requests still in flight per account. Replies carry only an account id,
+   * so while a newer request is pending an older reply is not the answer —
+   * this survives removal so a re-added account skips the stale reply too.
+   */
+  const pendingRequests = useRef(new Map<string, number>())
   const { selectedAccounts } = useGetAutoPinUrnData()
   const { addAccount, removeAccount, updateAccount } =
     useGetAutoPinUrnActions()
@@ -48,6 +55,10 @@ export function useData() {
       if (!account || (!retry && requestedAccounts.current.has(accountId))) return
 
       requestedAccounts.current.add(accountId)
+      pendingRequests.current.set(
+        accountId,
+        (pendingRequests.current.get(accountId) ?? 0) + 1
+      )
       setAvailableQuests((current) => ({
         ...current,
         [accountId]: { status: 'loading' },
@@ -101,7 +112,15 @@ export function useData() {
 
   useEffect(() => {
     const listener = window.electronAPI.responseQuests(async (response) => {
-      if (!requestedAccounts.current.has(response.accountId)) return
+      const pending = pendingRequests.current.get(response.accountId) ?? 0
+
+      if (pending > 0) {
+        pendingRequests.current.set(response.accountId, pending - 1)
+      }
+
+      if (pending > 1 || !requestedAccounts.current.has(response.accountId)) {
+        return
+      }
 
       setAvailableQuests((current) => ({
         ...current,

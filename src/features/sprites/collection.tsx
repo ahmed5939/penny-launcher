@@ -12,6 +12,7 @@ import { Coins, Ghost, Sparkles, Star } from 'lucide-react'
 import { spriteIconUrl } from '../../sprite-images'
 import { describeRelic } from '../../kernel/core/sprite-history-model'
 import spriteData from '../../data/sprites.json'
+import { spriteSeasonLabel, spriteSeasonOptions } from '../../config/fortnite/sprite-modules'
 import { selectSpriteSeason } from '../../kernel/core/sprite-collection'
 
 import {
@@ -41,11 +42,6 @@ const ownershipOptions: Array<SegmentedOption<Ownership>> = [
   { label: 'Missing', value: 'missing' },
 ]
 
-const seasonLabels: Record<string, string> = {
-  c7s3: 'Ch. 7 S3',
-  c7s4: 'Ch. 7 S4',
-  c7ms: 'Treasure Hunters',
-}
 
 const keyOf = (entry: Pick<SpriteEntry, 'family' | 'variant'>) =>
   `${entry.family}::${entry.variant}`
@@ -178,7 +174,9 @@ export function CollectionTab({
           hint={
             dust === null
               ? 'Unavailable — the inventory did not say'
-              : season === 'all' ? 'Treasure Hunters balance' : 'This season’s balance'
+              : season === 'all'
+                ? `${spriteSeasonLabel(spriteData.currentSeason)} balance`
+                : 'This season’s balance'
           }
           icon={Coins}
           label="Sprite Dust"
@@ -208,9 +206,7 @@ export function CollectionTab({
             label="Season"
             onChange={setSeason}
             options={[
-              { label: seasonLabels[spriteData.currentSeason], value: spriteData.currentSeason },
-              { label: 'Ch. 7 S4', value: 'c7s4' },
-              { label: 'Ch. 7 S3', value: 'c7s3' },
+              ...spriteSeasonOptions,
               { label: 'All seasons', value: 'all' },
             ]}
             value={season}
@@ -337,7 +333,7 @@ function SpriteFamilyCard({
 }) {
   const total = family.variants.length
   const season = family.season
-    ? (seasonLabels[family.season] ?? family.season)
+    ? spriteSeasonLabel(family.season)
     : null
   const hasNew = family.variants.some((sprite) => newKeys.has(keyOf(sprite)))
 

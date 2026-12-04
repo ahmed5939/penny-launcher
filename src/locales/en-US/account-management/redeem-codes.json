@@ -1,12 +1,13 @@
 {
-  "description": "Redeem codes on each selected accounts.",
+  "description": "Redeem codes on each selected account.",
   "form": {
     "input": {
       "placeholder": "Set codes to redeem (use newline)."
     },
     "redeem-button": "Redeem codes",
     "redeeming-button": "Redeeming…",
-    "confirm-button": "Confirm — redeems on {{count}} accounts",
+    "confirm-button_one": "Confirm — redeems on {{count}} account",
+    "confirm-button_other": "Confirm — redeems on {{count}} accounts",
     "clear-button": "Clear"
   }
 }

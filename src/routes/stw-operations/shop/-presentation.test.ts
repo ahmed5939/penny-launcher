@@ -4,7 +4,7 @@ import type {
 } from '../../../kernel/core/item-database'
 import type { ShopOffer } from '../../../kernel/core/shop'
 import { describe, expect, it } from 'vitest'
-import { shopOfferPresentation } from './-presentation'
+import { shopOfferPresentation, shopWallet } from './-presentation'
 
 const token = 'Token:accountinventorybonus'
 const loadout = 'CampaignHeroLoadout:purchaseabledefaultloadout'
@@ -92,5 +92,12 @@ describe('Shop upgrade presentation', () => {
     expect(shopOfferPresentation(offer(token), records).name).toBe(
       'Armory Slot from game data',
     )
+  })
+})
+
+describe('shop wallet', () => {
+  it('shows X-Ray Tickets on the llama tab and Gold on the item tab', () => {
+    expect(shopWallet('llamas')).toMatchObject({ templateId: 'AccountResource:currency_xrayllama', label: 'X-Ray Tickets' })
+    expect(shopWallet('items')).toMatchObject({ templateId: 'AccountResource:eventcurrency_scaling', label: 'Gold' })
   })
 })

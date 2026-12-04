@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import data from '../../data/sprites.json'
 import { buildSpriteCollection, parseRelicId, selectSpriteSeason, variantLabel } from './sprite-collection'
 import seasonalInventory from './__fixtures__/sprite-season-inventory.json'
+import { spriteModules } from '../../config/fortnite/sprite-modules'
 import type { SpriteInventoryResponse } from '../../types/services/sprites'
 
 describe('current sprite catalogue', () => {
@@ -24,6 +25,36 @@ describe('current sprite catalogue', () => {
     expect(selectSpriteSeason(collection, 'c7s4').spriteDust).toBeNull()
     expect(collection.spriteDust).toBe(12345)
     expect(collection.ownedVariants).toBe(59)
+  })
+
+  it('takes the equipped sprite from the current season, where None means nothing', () => {
+    // The fixture's old module still names its starter; the current one says None.
+    const collection = buildSpriteCollection({}, seasonalInventory as unknown as SpriteInventoryResponse)
+    expect(collection.equippedRelicId).toBeNull()
+
+    const current = spriteModules.find((m) => m.season === data.currentSeason)!
+    const older = spriteModules.find((m) => m.season !== data.currentSeason)!
+    expect(buildSpriteCollection({}, { inventory: [
+      { moduleId: older.id, metadata: '{"EquippedVariant":"Spitfire_Variation_A"}' },
+      { moduleId: current.id, metadata: '{"EquippedVariant":"CoinPile_Variant_A"}' },
+    ] }).equippedRelicId).toBe('CoinPile_Variant_A')
+    expect(buildSpriteCollection({}, { inventory: [
+      { moduleId: older.id, metadata: '{"EquippedVariant":"Spitfire_Variation_A"}' },
+    ] }).equippedRelicId).toBe('Spitfire_Variation_A')
+  })
+
+  it('files a sprite the bundled data lacks under the season that returned it', () => {
+    const current = spriteModules.find((m) => m.season === data.currentSeason)!
+    const collection = buildSpriteCollection({
+      Unreleased_Variant_A: { attributes: { summonCost: 300 }, _season: 'c7s4' },
+    }, { inventory: [{
+      moduleId: current.id,
+      counts: { Brandnew_Variant_A: 2 },
+    }] })
+    expect(selectSpriteSeason(collection, data.currentSeason).families
+      .map((f) => f.family)).toContain('Brandnew')
+    expect(selectSpriteSeason(collection, 'c7s4').families
+      .map((f) => f.family)).toEqual(expect.arrayContaining(['Unreleased']))
   })
 
   it('lists the 17 Treasure Hunters sprites and all 59 released forms', () => {

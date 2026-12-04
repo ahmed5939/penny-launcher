@@ -2,6 +2,7 @@ import { createInstance } from 'i18next'
 import { describe, expect, it } from 'vitest'
 
 import enHome from './en-US/home.json'
+import enRedeem from './en-US/account-management/redeem-codes.json'
 import esHome from './es-419/home.json'
 import itHome from './it-IT/home.json'
 import plHome from './pl-PL/home.json'
@@ -71,4 +72,13 @@ describe('mission count plurals in the real locale files', () => {
       }
     }
   )
+})
+
+describe('redeem confirm plurals', () => {
+  it('says "1 account", not "1 accounts"', async () => {
+    const t = await alertsTranslator('en-US', enRedeem)
+
+    expect(t('form.confirm-button', { count: 1 })).toBe('Confirm — redeems on 1 account')
+    expect(t('form.confirm-button', { count: 3 })).toBe('Confirm — redeems on 3 accounts')
+  })
 })

@@ -4,46 +4,46 @@ import type {
 } from '../../types/services/sprites'
 
 import { baseGameService } from '../config/base-game'
-import {
-  spriteInventoryService,
-  spriteModules,
-  spriteModuleId,
-  spriteModuleVersion,
-} from '../config/sprites'
+import { spriteInventoryService, spriteModules } from '../config/sprites'
 
 /**
- * Seasonal catalogues, with summoning costs. An ordinary eg1 token.
+ * One season's catalogue, with summoning costs. An ordinary eg1 token.
  *
- * The trailing slash is deliberate — it is how the client requests it.
- * `version` overrides the original module when its configured version moves.
+ * Each season is its own module with its own schema version, so each is
+ * read on its own: one season moving or retiring must not cost the others
+ * their summon costs. The trailing slash is deliberate — it is how the
+ * client requests it.
  */
-export async function getSpriteCatalog({
+export function getSpriteCatalog({
   accessToken,
-  version = spriteModuleVersion,
+  moduleId,
+  version,
 }: {
   accessToken: string
-  version?: number | string
+  moduleId: string
+  version: number | string
 }) {
-  const responses = await Promise.all(
-    spriteModules.map((module) =>
-      baseGameService.get<SpriteCatalogResponse>(
-        `/extractablerelics/${module.id}/${module.id === spriteModuleId ? version : module.catalogVersion}/getBackendCatalog/`,
-        { headers: { Authorization: `bearer ${accessToken}` } }
-      )
-    )
+  return baseGameService.get<SpriteCatalogResponse>(
+    `/extractablerelics/${moduleId}/${version}/getBackendCatalog/`,
+    { headers: { Authorization: `bearer ${accessToken}` } }
   )
+}
 
-  return {
-    ...responses[0],
-    data: Object.assign({}, ...responses.map((response) => response.data)) as SpriteCatalogResponse,
-  }
+function statusOf(error: unknown) {
+  return (error as { response?: { status?: number } } | null)?.response
+    ?.status
 }
 
 /**
- * The account's relic collection.
+ * The account's relic collection, across every seasonal module.
  *
  * An EOS token, not eg1 — see `eosToken` in `kernel/core/locker.ts` — and,
  * as with the locker, the gateway wants the scheme spelled `Bearer`.
+ *
+ * A 404 for one module is that season's answer — the account holds nothing
+ * there — so it reads as an empty module and the other seasons still count.
+ * Any other failure, or a body without an inventory, fails the whole read:
+ * guessing "empty" there would show owned sprites as missing.
  */
 export async function getSpriteInventory({
   accessToken,
@@ -54,27 +54,45 @@ export async function getSpriteInventory({
 }) {
   const responses = await Promise.all(
     spriteModules.map((module) =>
-      spriteInventoryService.get<SpriteInventoryResponse>(
-        `/account/${accountId}/workspace/default/linkMode/live/inventory`,
-        {
-          params: { moduleFilters: `${module.id}:*`, includeMetadata: true },
-          headers: { Authorization: `Bearer ${accessToken}` },
-        }
-      )
+      spriteInventoryService
+        .get<SpriteInventoryResponse>(
+          `/account/${accountId}/workspace/default/linkMode/live/inventory`,
+          {
+            params: { moduleFilters: `${module.id}:*`, includeMetadata: true },
+            headers: { Authorization: `Bearer ${accessToken}` },
+          }
+        )
+        .catch((error: unknown) => {
+          if (statusOf(error) === 404) {
+            return null
+          }
+
+          throw error
+        })
     )
   )
 
-  // Do not convert a failed seasonal request into an empty collection. That
-  // would label owned sprites as missing. Let the caller show the read error.
-  if (responses.some((response) => !Array.isArray(response.data?.inventory))) {
+  if (
+    responses.some(
+      (response) => response && !Array.isArray(response.data?.inventory)
+    )
+  ) {
     throw new Error('Epic returned an unreadable sprite inventory')
   }
+
+  const answered = responses.find((response) => response !== null)
+
   return {
-    ...responses[0],
     data: {
-      ...responses[0].data,
-      inventory: responses.flatMap((response) => response.data.inventory ?? []),
+      ...answered?.data,
+      accountId,
+      inventory: responses.flatMap(
+        (response) => response?.data.inventory ?? []
+      ),
       requestedModuleIds: spriteModules.map((module) => module.id),
-    },
+      emptyModuleIds: spriteModules
+        .filter((_, index) => responses[index] === null)
+        .map((module) => module.id),
+    } satisfies SpriteInventoryResponse,
   }
 }

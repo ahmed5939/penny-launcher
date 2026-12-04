@@ -17,6 +17,17 @@ if (response.status !== 200 || !response.data?.length) {
   throw new Error('Expected a non-empty sprite API response')
 }
 
+// Ownership is read per seasonal module. Advancing the current season before
+// its module is configured would show every new sprite as missing.
+const toSeason = (value) => value.toLowerCase().replace(/^ch/, 'c')
+const currentSeason = response.data.find((s) => s.currentSeason)?.season
+if (!currentSeason) throw new Error('The sprite API marked no season as current')
+const modulesSource = await readFile(path.resolve('src/config/fortnite/sprite-modules.ts'), 'utf8')
+const configuredSeasons = [...modulesSource.matchAll(/season: '([a-z0-9]+)'/g)].map((m) => m[1])
+if (!configuredSeasons.includes(toSeason(currentSeason))) {
+  throw new Error(`Season ${toSeason(currentSeason)} has no module in src/config/fortnite/sprite-modules.ts; add its Magpie module id first`)
+}
+
 const dataPath = path.resolve('src/data/sprites.json')
 const previous = JSON.parse(await readFile(dataPath, 'utf8'))
 const families = {}
@@ -54,6 +65,7 @@ for (const sprite of response.data) {
   }
   for (const entry of variants) {
     const variant = normalize(entry.variant)
+    if (!/^[a-z0-9]+$/.test(variant)) throw new Error(`Invalid variant: ${family} ${entry.variant}`)
     const filename = old?.icons[variant] ?? `${family.toLowerCase()}_${variant}.webp`
     known.icons[variant] = filename
     known.relicIds[variant] = entry.mappingId
@@ -87,7 +99,7 @@ const output = {
   _comment: 'Display metadata extracted from Fortnite game files via FN API. Epic game-service catalogue and magpie inventory remain authoritative for live costs and account state. Refresh with node scripts/update-sprites.mjs. Disabled historical seasons are retained; disabled current forms are excluded.',
   _source: sourceUrl,
   _updatedAt: response.hotfixAppliedAt,
-  currentSeason: response.data.find((s) => s.currentSeason)?.season.toLowerCase().replace(/^ch/, 'c'),
+  currentSeason: toSeason(currentSeason),
   families: Object.fromEntries(Object.entries(families).sort(([a], [b]) => a.localeCompare(b))),
 }
 await writeFile(dataPath, `${JSON.stringify(output, null, 2)}\n`)
