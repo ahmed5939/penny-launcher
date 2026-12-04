@@ -1,6 +1,6 @@
 import type { AccountData } from '../../types/accounts'
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   buildSpriteCollection,
@@ -494,46 +494,74 @@ describe('Sprites.request', () => {
     expect(mock.send.mock.calls[0][1].errorMessage).toBeUndefined()
   })
 
-  it('warns and does not cache when the moved season\'s probe could not finish', async () => {
+  describe('when the moved season\'s probe cannot finish', () => {
     const moved = spriteModules[2]
-    let probeDown = true
-    let calls = 0
-    // Start with no cached catalogue from earlier tests.
-    ;(Sprites as unknown as { catalog: unknown }).catalog = null
-
-    mock.getSpriteCatalog.mockImplementation(
-      async ({ moduleId, version }: { moduleId: string; version: number }) => {
-        calls++
-        if (moduleId !== moved.id) return { data: moduleId === spriteModules[0].id ? catalog : {} }
-        if (version === moved.catalogVersion) throw { response: { status: 404 } }
-        if (probeDown) throw new Error('timeout')
-        return { data: { CoinPile_Variant_A: { attributes: { summonCost: 500 } } } }
-      }
-    )
-    mock.getSpriteInventory.mockResolvedValue({ data: inventory })
-
-    await Sprites.request(account, true)
-    expect(mock.send.mock.calls[0][1].errorMessage).toBe(
-      'Could not read the Treasure Hunters catalogue — try Refresh.'
-    )
-
-    // Not cached: an ordinary read (not Refresh) asks again and the probe finds it.
-    probeDown = false
-    calls = 0
-    mock.send.mockClear()
-    await Sprites.request(account, false)
-    expect(calls).toBeGreaterThan(0)
-    expect(mock.send.mock.calls[0][1].errorMessage).toBeUndefined()
-
-    // Session state: put the season back for the tests that follow.
     const state = Sprites as unknown as {
       catalog: unknown
       catalogVersions: Map<string, number>
       probedModules: Set<string>
     }
-    state.catalog = null
-    state.catalogVersions.set(moved.id, moved.catalogVersion)
-    state.probedModules.delete(moved.id)
+    let probeDown = true
+    let calls = 0
+
+    beforeEach(() => {
+      state.catalog = null
+      probeDown = true
+      calls = 0
+      mock.getSpriteCatalog.mockImplementation(
+        async ({ moduleId, version }: { moduleId: string; version: number }) => {
+          calls++
+          if (moduleId !== moved.id) return { data: moduleId === spriteModules[0].id ? catalog : {} }
+          if (version === moved.catalogVersion) throw { response: { status: 404 } }
+          if (probeDown) throw new Error('timeout')
+          return { data: { CoinPile_Variant_A: { attributes: { summonCost: 500 } } } }
+        }
+      )
+      mock.getSpriteInventory.mockResolvedValue({ data: inventory })
+    })
+
+    // Session state: put the season back for the tests that follow.
+    afterEach(() => {
+      state.catalog = null
+      state.catalogVersions.set(moved.id, moved.catalogVersion)
+      state.probedModules.delete(moved.id)
+    })
+
+    it('warns, does not cache, and a later ordinary read finds the moved version', async () => {
+      await Sprites.request(account, true)
+      expect(mock.send.mock.calls[0][1].errorMessage).toBe(
+        'Could not read the Treasure Hunters catalogue — try Refresh.'
+      )
+
+      probeDown = false
+      calls = 0
+      mock.send.mockClear()
+      await Sprites.request(account, false)
+      expect(calls).toBeGreaterThan(0)
+      expect(mock.send.mock.calls[0][1].errorMessage).toBeUndefined()
+    })
+
+    it('shares one probe between overlapping reads, so neither caches a partial catalogue', async () => {
+      await Promise.all([Sprites.request(account, false), Sprites.request(account, false)])
+
+      // Both reads warn; neither treats the in-flight probe as a retirement.
+      for (const [, payload] of mock.send.mock.calls) {
+        expect(payload.errorMessage).toContain(
+          'Could not read the Treasure Hunters catalogue — try Refresh.'
+        )
+      }
+      expect(mock.send).toHaveBeenCalledTimes(2)
+      // One probe of the moved season, not two.
+      const probes = mock.getSpriteCatalog.mock.calls.filter(
+        ([{ moduleId, version }]) => moduleId === moved.id && version !== moved.catalogVersion
+      )
+      expect(probes).toHaveLength(4)
+
+      probeDown = false
+      calls = 0
+      await Sprites.request(account, false)
+      expect(calls).toBeGreaterThan(0)
+    })
   })
 
   it('probes newer versions of only the season whose catalogue moved', async () => {

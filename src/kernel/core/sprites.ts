@@ -190,6 +190,9 @@ export class Sprites {
   /** The 404 probe runs at most once per module per launch. */
   private static probedModules = new Set<string>()
 
+  /** Probes in flight, so overlapping reads wait on the same one. */
+  private static probes = new Map<string, Promise<SpriteCatalogResponse>>()
+
   /** The sweep in progress, with what it has sent so far. */
   private static sweep: { sent: Array<SpritesAllPayload> } | null = null
 
@@ -503,7 +506,7 @@ export class Sprites {
   private static async fetchModuleCatalog(
     accessToken: string,
     module: SpriteModule
-  ) {
+  ): Promise<SpriteCatalogResponse> {
     const current = Sprites.catalogVersions.get(module.id) ?? module.catalogVersion
 
     try {
@@ -515,81 +518,115 @@ export class Sprites {
 
       return response.data ?? {}
     } catch (error) {
-      if (statusOf(error) !== 404 || Sprites.probedModules.has(module.id)) {
+      if (statusOf(error) !== 404) {
         throw error
       }
 
-      Sprites.probedModules.add(module.id)
+      // Overlapping reads share one probe, its answer and its failure alike.
+      const running = Sprites.probes.get(module.id)
 
-      // The banner is about the season players are collecting now; an older
-      // season moving only costs that season's costs, and is logged.
-      const isCurrent = module.season === spriteData.currentSeason
-      // A probe that timed out or errored proves nothing; let a later read retry.
-      let inconclusive: unknown = null
+      if (running) {
+        return running
+      }
 
-      for (let step = 1; step <= versionProbeSteps; step++) {
-        const version = current + step
+      // A probe that finished while this read was waiting moved the version.
+      if ((Sprites.catalogVersions.get(module.id) ?? current) !== current) {
+        return Sprites.fetchModuleCatalog(accessToken, module)
+      }
 
-        try {
-          const response = await getSpriteCatalog({
-            accessToken,
-            moduleId: module.id,
+      if (Sprites.probedModules.has(module.id)) {
+        throw error
+      }
+
+      const probe = Sprites.probeModule(accessToken, module, current, error)
+
+      Sprites.probes.set(module.id, probe)
+
+      try {
+        return await probe
+      } finally {
+        Sprites.probes.delete(module.id)
+      }
+    }
+  }
+
+  /** The 404 probe itself; see `fetchModuleCatalog`. */
+  private static async probeModule(
+    accessToken: string,
+    module: SpriteModule,
+    current: number,
+    error: unknown
+  ): Promise<SpriteCatalogResponse> {
+    Sprites.probedModules.add(module.id)
+
+    // The banner is about the season players are collecting now; an older
+    // season moving only costs that season's costs, and is logged.
+    const isCurrent = module.season === spriteData.currentSeason
+    // A probe that timed out or errored proves nothing; let a later read retry.
+    let inconclusive: unknown = null
+
+    for (let step = 1; step <= versionProbeSteps; step++) {
+      const version = current + step
+
+      try {
+        const response = await getSpriteCatalog({
+          accessToken,
+          moduleId: module.id,
+          version,
+        })
+        const data = response.data ?? {}
+
+        if (Object.keys(data).length === 0) {
+          continue
+        }
+
+        Sprites.catalogVersions.set(module.id, version)
+        RuntimeLog.info(
+          'core/sprites.ts (catalog)',
+          `${module.season} version ${current} answered 404; following version ${version} for this session`
+        )
+
+        if (isCurrent) {
+          SpriteHistory.setCatalogueVersion(
             version,
-          })
-          const data = response.data ?? {}
-
-          if (Object.keys(data).length === 0) {
-            continue
-          }
-
-          Sprites.catalogVersions.set(module.id, version)
-          RuntimeLog.info(
-            'core/sprites.ts (catalog)',
-            `${module.season} version ${current} answered 404; following version ${version} for this session`
-          )
-
-          if (isCurrent) {
-            SpriteHistory.setCatalogueVersion(
-              version,
-              `Epic moved the sprite catalogue to version ${version}; Penny is following it.`
-            )
-          }
-
-          return data
-        } catch (probeError) {
-          if (isRetryable(probeError)) {
-            inconclusive = probeError
-          }
-
-          RuntimeLog.info(
-            'core/sprites.ts (catalog)',
-            `${module.season} version ${version} probe: ${errorMessage(probeError)}`
+            `Epic moved the sprite catalogue to version ${version}; Penny is following it.`
           )
         }
-      }
 
-      if (inconclusive !== null) {
-        Sprites.probedModules.delete(module.id)
+        return data
+      } catch (probeError) {
+        if (isRetryable(probeError)) {
+          inconclusive = probeError
+        }
 
-        // The retryable error, not the 404: the season is not known to be
-        // gone, so it is warned about and the partial catalogue not cached.
-        throw inconclusive
-      }
-
-      RuntimeLog.info(
-        'core/sprites.ts (catalog)',
-        `${module.season} version ${current} answered 404 and no later version answered`
-      )
-
-      if (isCurrent) {
-        SpriteHistory.setCatalogueVersion(
-          current,
-          'Epic moved the sprite catalogue and Penny could not find the new one, so summon costs are unavailable until Penny updates.'
+        RuntimeLog.info(
+          'core/sprites.ts (catalog)',
+          `${module.season} version ${version} probe: ${errorMessage(probeError)}`
         )
       }
-
-      throw error
     }
+
+    if (inconclusive !== null) {
+      Sprites.probedModules.delete(module.id)
+
+      // The retryable error, not the 404: the season is not known to be
+      // gone, so it is warned about and the partial catalogue not cached.
+      throw inconclusive
+    }
+
+    RuntimeLog.info(
+      'core/sprites.ts (catalog)',
+      `${module.season} version ${current} answered 404 and no later version answered`
+    )
+
+    if (isCurrent) {
+      SpriteHistory.setCatalogueVersion(
+        current,
+        'Epic moved the sprite catalogue and Penny could not find the new one, so summon costs are unavailable until Penny updates.'
+      )
+    }
+
+    throw error
   }
 
   /**
