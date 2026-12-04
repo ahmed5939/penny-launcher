@@ -15,6 +15,7 @@ import { MainWindow } from '../startup/windows/main'
 import { RuntimeLog } from '../runtime-log'
 import { Authentication } from './authentication'
 import { buildSpriteCollection } from './sprite-collection'
+import spriteData from '../../data/sprites.json'
 import { SpriteHistory } from './sprite-history'
 
 import {
@@ -396,10 +397,15 @@ export class Sprites {
     if (Object.keys(data).length > 0) {
 
       // Private entries are unreleased; they become news when they ship.
+      const listed = Object.entries(data).filter(([, entry]) => !entry?._private)
+
       await SpriteHistory.observeCatalogue(
-        Object.entries(data)
-          .filter(([, entry]) => !entry?._private)
-          .map(([relicId]) => relicId)
+        listed.map(([relicId]) => relicId),
+        Object.fromEntries(
+          listed.flatMap(([relicId, entry]) =>
+            entry._season ? [[relicId, entry._season]] : []
+          )
+        )
       ).catch((error: unknown) => {
         RuntimeLog.error('caught:core/sprites.ts (catalogue history)', error)
       })
@@ -478,7 +484,11 @@ export class Sprites {
 
       Sprites.probedModules.add(module.id)
 
-      const isOriginal = module.id === spriteModuleId
+      // The banner is about the season players are collecting now; an older
+      // season moving only costs that season's costs, and is logged.
+      const isCurrent = module.season === spriteData.currentSeason
+      // A probe that timed out or errored proves nothing; let a later read retry.
+      let inconclusive = false
 
       for (let step = 1; step <= versionProbeSteps; step++) {
         const version = current + step
@@ -501,7 +511,7 @@ export class Sprites {
             `${module.season} version ${current} answered 404; following version ${version} for this session`
           )
 
-          if (isOriginal) {
+          if (isCurrent) {
             SpriteHistory.setCatalogueVersion(
               version,
               `Epic moved the sprite catalogue to version ${version}; Penny is following it.`
@@ -510,6 +520,10 @@ export class Sprites {
 
           return data
         } catch (probeError) {
+          if (statusOf(probeError) !== 404) {
+            inconclusive = true
+          }
+
           RuntimeLog.info(
             'core/sprites.ts (catalog)',
             `${module.season} version ${version} probe: ${errorMessage(probeError)}`
@@ -517,12 +531,18 @@ export class Sprites {
         }
       }
 
+      if (inconclusive) {
+        Sprites.probedModules.delete(module.id)
+
+        throw error
+      }
+
       RuntimeLog.info(
         'core/sprites.ts (catalog)',
         `${module.season} version ${current} answered 404 and no later version answered`
       )
 
-      if (isOriginal) {
+      if (isCurrent) {
         SpriteHistory.setCatalogueVersion(
           current,
           'Epic moved the sprite catalogue and Penny could not find the new one, so summon costs are unavailable until Penny updates.'

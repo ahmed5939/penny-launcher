@@ -1181,9 +1181,12 @@ process.on('uncaughtExceptionMonitor', (error) => {
 
     secureIpcOn(
       ElectronAPIEventKeys.QuestsRequest,
-      async (_, account: AccountData) => {
+      async (_, account: AccountData, requestId?: unknown) => {
         const { Quests } = await features.quests()
-        await Quests.request(account)
+        await Quests.request(
+          account,
+          typeof requestId === 'string' ? requestId : undefined
+        )
       }
     )
 

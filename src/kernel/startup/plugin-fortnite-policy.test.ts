@@ -21,6 +21,7 @@ it('accepts any well-formed operation name and rejects paths, URLs and prototype
 })
 it('refuses the removed lobby-hack command instead of passing it through', () => {
   expect(() => getPluginMCPPolicy('ExecuteTerminalCommand')).toThrow('not available to plugins')
+  expect(() => getPluginMCPPolicy('ExecuteTerminalcommand')).toThrow('not available to plugins')
   expect(pluginMCPCatalog().map((entry) => entry.operation)).not.toContain('ExecuteTerminalCommand')
 })
 it('checks the fields it knows and passes the rest through', () => {

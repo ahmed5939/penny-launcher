@@ -209,7 +209,7 @@ function AccountShop({
           )}
           <span
             className="flex items-center gap-2.5 rounded-lg bg-muted/50 px-3 py-2"
-            aria-label={`${wallet.label} balance: ${balance ? balance.quantity.toLocaleString() : 'unavailable'}`}
+            aria-label={`${wallet.label} balance: ${(balance?.quantity ?? 0).toLocaleString()}`}
           >
             <CurrencyGlyph
               className="size-8"
@@ -222,7 +222,7 @@ function AccountShop({
                 {wallet.label}
               </span>
               <span className="figure text-title font-bold leading-tight">
-                {balance ? balance.quantity.toLocaleString() : '—'}
+                {(balance?.quantity ?? 0).toLocaleString()}
               </span>
             </span>
           </span>

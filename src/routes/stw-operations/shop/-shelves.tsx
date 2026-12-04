@@ -365,7 +365,8 @@ export function StoreTile({
 }) {
   const { handlePurchase, purchasingOfferId } = actions
   const grants = offer.preroll ?? offer.itemGrants
-  const subject = grants[0]
+  // Describe the same item the art and name show (`shopOfferPresentation`).
+  const subject = offer.itemGrants[0] ?? offer.preroll?.[0]
   const presentation = shopOfferPresentation(offer, records)
   const art = presentation.art
   const name = presentation.name.replace(/^\d+\s*x\s+/i, '')

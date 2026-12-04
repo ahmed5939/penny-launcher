@@ -27,6 +27,17 @@ describe('current sprite catalogue', () => {
     expect(collection.ownedVariants).toBe(59)
   })
 
+  it('counts a season that answered 404 as holding no Dust, not an unknown balance', () => {
+    const current = spriteModules.find((m) => m.season === data.currentSeason)!
+    const collection = buildSpriteCollection({}, {
+      inventory: [],
+      requestedModuleIds: spriteModules.map((m) => m.id),
+      emptyModuleIds: [current.id],
+    })
+    expect(collection.spriteDust).toBe(0)
+    expect(collection.spriteDustSeason).toBe(data.currentSeason)
+  })
+
   it('takes the equipped sprite from the current season, where None means nothing', () => {
     // The fixture's old module still names its starter; the current one says None.
     const collection = buildSpriteCollection({}, seasonalInventory as unknown as SpriteInventoryResponse)
@@ -41,6 +52,12 @@ describe('current sprite catalogue', () => {
     expect(buildSpriteCollection({}, { inventory: [
       { moduleId: older.id, metadata: '{"EquippedVariant":"Spitfire_Variation_A"}' },
     ] }).equippedRelicId).toBe('Spitfire_Variation_A')
+    // A newer season's explicit None is an unequip, even without current metadata.
+    expect(buildSpriteCollection({}, { inventory: [
+      { moduleId: spriteModules[0].id, metadata: '{"EquippedVariant":"Spitfire_Variation_A"}' },
+      { moduleId: spriteModules[1].id, metadata: '{"EquippedVariant":"None"}' },
+      { moduleId: current.id, counts: {} },
+    ] }).equippedRelicId).toBeNull()
   })
 
   it('files a sprite the bundled data lacks under the season that returned it', () => {

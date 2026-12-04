@@ -82,6 +82,8 @@ export type SpriteWatchSettings = {
 
 export type SpriteCatalogueRecord = {
   knownRelicIds: Array<string>
+  /** Seasons whose catalogue has been read; absent on legacy records. */
+  seasons?: Array<string>
   /** ISO time a relic first appeared; null for the ones there before tracking began. */
   firstSeen: Record<string, string | null>
 }
@@ -263,6 +265,11 @@ export type SpriteChange = Pick<
   'kind' | 'relicId' | 'previousRelicId'
 >
 
+/** Absent on a legacy snapshot (the original season); null when unknown. */
+function dustSeasonOf(snapshot: SpriteSnapshot) {
+  return snapshot.dustSeason === undefined ? legacySeason : snapshot.dustSeason
+}
+
 function byKey(snapshot: SpriteSnapshot) {
   const map = new Map<string, { relicId: string; state: SpriteRelicState }>()
 
@@ -319,7 +326,9 @@ export function diffSnapshots(
     ? relicKey(previous.equippedRelicId)
     : null
 
+  // A legacy snapshot read the equip from another module; not a change.
   if (
+    previous.seasons &&
     next.equippedRelicId &&
     relicKey(next.equippedRelicId) !== equippedBefore
   ) {
@@ -341,7 +350,8 @@ export function diffSnapshots(
     dustDelta:
       previous.dust !== null &&
       next.dust !== null &&
-      (previous.dustSeason ?? legacySeason) === (next.dustSeason ?? legacySeason)
+      dustSeasonOf(previous) !== null &&
+      dustSeasonOf(previous) === dustSeasonOf(next)
         ? next.dust - previous.dust
         : null,
   }
@@ -434,7 +444,9 @@ export function recordSnapshot(
 export function observeCatalogue(
   record: SpriteCatalogueRecord,
   relicIds: Array<string>,
-  now = new Date()
+  now = new Date(),
+  /** Relic id → the season whose catalogue listed it. */
+  relicSeasons: Record<string, string> = {}
 ): SpriteCatalogueRecord {
   const ids = [
     ...new Set(relicIds.filter((id) => !id.startsWith('Currency_'))),
@@ -445,20 +457,33 @@ export function observeCatalogue(
   }
 
   const baseline = record.knownRelicIds.length === 0
+  // A season read for the first time is a baseline too, like a first read.
+  const covered = new Set(
+    record.seasons ?? (baseline ? [] : [legacySeason])
+  )
+  const seasons = [
+    ...new Set([...covered, ...ids.flatMap((id) => relicSeasons[id] ?? [])]),
+  ].sort()
   const knownKeys = new Set(record.knownRelicIds.map(relicKey))
   const fresh = ids.filter((id) => !knownKeys.has(relicKey(id)))
+  const seasonsChanged =
+    seasons.length !== (record.seasons ?? []).length
 
-  if (fresh.length === 0) {
+  if (fresh.length === 0 && !seasonsChanged) {
     return record
   }
 
-  const stamp = baseline ? null : now.toISOString()
+  const stampOf = (id: string) =>
+    baseline || (relicSeasons[id] && !covered.has(relicSeasons[id]))
+      ? null
+      : now.toISOString()
 
   return {
     knownRelicIds: [...record.knownRelicIds, ...fresh].sort(),
+    seasons,
     firstSeen: {
       ...record.firstSeen,
-      ...Object.fromEntries(fresh.map((id) => [id, stamp])),
+      ...Object.fromEntries(fresh.map((id) => [id, stampOf(id)])),
     },
   }
 }
@@ -619,7 +644,7 @@ function readSnapshot(value: unknown): SpriteSnapshot | null {
 
   return {
     dust: numberOrNull(value.dust),
-    ...(typeof value.dustSeason === 'string'
+    ...(typeof value.dustSeason === 'string' || value.dustSeason === null
       ? { dustSeason: value.dustSeason }
       : {}),
     ...(seasons ? { seasons } : {}),
@@ -682,8 +707,15 @@ export function normaliseSpriteHistory(raw: unknown): SpriteHistoryFile {
       ? raw.catalogue.firstSeen
       : {}
 
+    const seasons = Array.isArray(raw.catalogue.seasons)
+      ? raw.catalogue.seasons.filter(
+          (season): season is string => typeof season === 'string'
+        )
+      : undefined
+
     file.catalogue = {
       knownRelicIds: known,
+      ...(seasons ? { seasons } : {}),
       firstSeen: Object.fromEntries(
         known.map((id) => [id, stringOrNull(firstSeen[id])])
       ),

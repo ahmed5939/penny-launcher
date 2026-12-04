@@ -179,7 +179,7 @@ function Content() {
                 </Callout>
               </div>
             ) : (
-              <p className="text-xs leading-relaxed text-muted-foreground">Codes are redeemed on every account in the title-bar scope, in rail order.</p>
+              <p className="text-xs leading-relaxed text-muted-foreground">Codes are redeemed on every account in the title-bar scope.</p>
             )}
           </PanelBody>
           <PanelFooter className="flex-col items-stretch">

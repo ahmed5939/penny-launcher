@@ -80,6 +80,13 @@ const payload: QuestsPayload = {
   quests: [{ itemId: 'quest', templateId: 'Quest:daily_test', state: 'Active', pinned: false, objectives: [] }],
 }
 
+/** The reply to the n-th quest request, carrying its request id. */
+function reply(api: ReturnType<typeof stubApi>, n: number, extra: Partial<QuestsPayload> = {}) {
+  return api.responseQuests.mock.calls[0][0]({
+    ...payload, requestId: api.requestQuests.mock.calls[n][1] as string, ...extra,
+  })
+}
+
 function render() {
   hooks.slot = 0
   const result = useData()
@@ -124,7 +131,7 @@ describe('Auto-Pin quest loading', () => {
     data.accounts = { A: { ...account, accessToken: 'refreshed' } }
     render()
     expect(api.requestQuests).toHaveBeenCalledTimes(1)
-    await api.responseQuests.mock.calls[0][0](payload)
+    await reply(api, 0)
     expect(render().questLists.A.status).toBe('ready')
 
     data.accounts = { A: { ...account, displayName: 'Renamed' } }
@@ -146,7 +153,7 @@ describe('Auto-Pin quest loading', () => {
     expect(api.requestQuests).not.toHaveBeenCalled()
     data.accounts = { A: account }
     render()
-    expect(api.requestQuests).toHaveBeenCalledWith(account)
+    expect(api.requestQuests).toHaveBeenCalledWith(account, expect.any(String))
     expect(api.autoPinUrnsRequestData).toHaveBeenCalledTimes(1)
   })
 
@@ -154,15 +161,15 @@ describe('Auto-Pin quest loading', () => {
     const api = stubApi()
     data.selected = { A: [] }
     render()
-    await api.responseQuests.mock.calls[0][0]({ ...payload, errorMessage: 'Offline' })
+    await reply(api, 0, { errorMessage: 'Offline' })
     data.accounts = { A: { ...account, accessToken: 'latest' } }
     const result = render()
     expect(result.questLists.A).toEqual({ status: 'error', message: 'Offline' })
     expect(api.requestQuests).toHaveBeenCalledTimes(1)
     result.retry('A')
-    expect(api.requestQuests).toHaveBeenLastCalledWith(data.accounts.A)
+    expect(api.requestQuests).toHaveBeenLastCalledWith(data.accounts.A, expect.any(String))
     expect(render().questLists.A.status).toBe('loading')
-    await api.responseQuests.mock.calls[0][0](payload)
+    await reply(api, 1)
     expect(render().questLists.A.status).toBe('ready')
     expect(api.requestQuests).toHaveBeenCalledTimes(2)
   })
@@ -171,7 +178,7 @@ describe('Auto-Pin quest loading', () => {
     const api = stubApi()
     data.selected = { A: [] }
     render().handleRemoveAccount('A')()
-    await api.responseQuests.mock.calls[0][0](payload)
+    await reply(api, 0)
     expect(render().questLists.A).toBeUndefined()
     render().onSelectItem('A')
     render()
@@ -179,7 +186,7 @@ describe('Auto-Pin quest loading', () => {
     expect(render().questLists.A.status).toBe('loading')
   })
 
-  it('ignores the first request\'s late reply after the account is removed and re-added', async () => {
+  it('takes only the newest request\'s reply after a remove and re-add, in either order', async () => {
     const api = stubApi()
     data.selected = { A: [] }
     render().handleRemoveAccount('A')()
@@ -187,10 +194,18 @@ describe('Auto-Pin quest loading', () => {
     render()
     expect(api.requestQuests).toHaveBeenCalledTimes(2)
 
-    const respond = api.responseQuests.mock.calls[0][0]
-    await respond({ ...payload, errorMessage: 'Stale failure' })
-    expect(render().questLists.A.status).toBe('loading')
-    await respond(payload)
+    // The new request answers first; the old one fails afterwards.
+    await reply(api, 1)
     expect(render().questLists.A.status).toBe('ready')
+    await reply(api, 0, { errorMessage: 'Stale failure' })
+    expect(render().questLists.A.status).toBe('ready')
+  })
+
+  it('ignores replies to requests another page made', async () => {
+    const api = stubApi()
+    data.selected = { A: [] }
+    render()
+    await api.responseQuests.mock.calls[0][0]({ ...payload, errorMessage: 'Not ours' })
+    expect(render().questLists.A.status).toBe('loading')
   })
 })

@@ -35,11 +35,11 @@ export function useData() {
   /** Accounts this page has asked about and still shows. */
   const requestedAccounts = useRef(new Set<string>())
   /**
-   * Requests still in flight per account. Replies carry only an account id,
-   * so while a newer request is pending an older reply is not the answer —
-   * this survives removal so a re-added account skips the stale reply too.
+   * The latest request per account. Only its reply is the answer: an older
+   * one (from before a retry or a remove and re-add) or another page's
+   * request on the shared channel is ignored, in whatever order they land.
    */
-  const pendingRequests = useRef(new Map<string, number>())
+  const latestRequest = useRef(new Map<string, string>())
   const { selectedAccounts } = useGetAutoPinUrnData()
   const { addAccount, removeAccount, updateAccount } =
     useGetAutoPinUrnActions()
@@ -54,16 +54,15 @@ export function useData() {
 
       if (!account || (!retry && requestedAccounts.current.has(accountId))) return
 
+      const requestId = crypto.randomUUID()
+
       requestedAccounts.current.add(accountId)
-      pendingRequests.current.set(
-        accountId,
-        (pendingRequests.current.get(accountId) ?? 0) + 1
-      )
+      latestRequest.current.set(accountId, requestId)
       setAvailableQuests((current) => ({
         ...current,
         [accountId]: { status: 'loading' },
       }))
-      window.electronAPI.requestQuests(account)
+      window.electronAPI.requestQuests(account, requestId)
     },
     []
   )
@@ -112,13 +111,11 @@ export function useData() {
 
   useEffect(() => {
     const listener = window.electronAPI.responseQuests(async (response) => {
-      const pending = pendingRequests.current.get(response.accountId) ?? 0
-
-      if (pending > 0) {
-        pendingRequests.current.set(response.accountId, pending - 1)
-      }
-
-      if (pending > 1 || !requestedAccounts.current.has(response.accountId)) {
+      if (
+        !requestedAccounts.current.has(response.accountId) ||
+        !response.requestId ||
+        response.requestId !== latestRequest.current.get(response.accountId)
+      ) {
         return
       }
 
@@ -165,6 +162,7 @@ export function useData() {
 
   const handleRemoveAccount = (accountId: string) => () => {
     requestedAccounts.current.delete(accountId)
+    latestRequest.current.delete(accountId)
     setAvailableQuests((current) => {
       const next = { ...current }
       delete next[accountId]

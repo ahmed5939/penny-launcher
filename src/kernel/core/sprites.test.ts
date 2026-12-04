@@ -9,6 +9,7 @@ import {
   variantLabel,
 } from './sprite-collection'
 import { Sprites } from './sprites'
+import { SpriteHistory } from './sprite-history'
 import { spriteModules } from '../../config/fortnite/sprite-modules'
 
 const mock = vi.hoisted(() => ({
@@ -396,6 +397,7 @@ describe('Sprites.request', () => {
     mock.record.mockClear()
     mock.getSpriteCatalog.mockReset()
     mock.getSpriteInventory.mockReset()
+    vi.mocked(SpriteHistory.setCatalogueVersion).mockClear()
   })
 
   it('sends no collection when the inventory cannot be read', async () => {
@@ -450,6 +452,32 @@ describe('Sprites.request', () => {
     expect(water.variants[0].summonCost).toBe(100)
   })
 
+  it('probes again on a later read when a probe failed for another reason', async () => {
+    const moved = spriteModules[1]
+    let probeDown = true
+    const requested: Array<string> = []
+
+    mock.getSpriteCatalog.mockImplementation(
+      async ({ moduleId, version }: { moduleId: string; version: number }) => {
+        if (moduleId !== moved.id) return { data: {} }
+        requested.push(`${version}`)
+        if (version === moved.catalogVersion) throw { response: { status: 404 } }
+        if (probeDown) throw new Error('timeout')
+        return { data: { Klombo_Variant_A: { attributes: { summonCost: 2000 } } } }
+      }
+    )
+    mock.getSpriteInventory.mockResolvedValue({ data: inventory })
+
+    await Sprites.request(account, true)
+    probeDown = false
+    requested.length = 0
+    await Sprites.request(account, true)
+
+    expect(requested).toEqual([`${moved.catalogVersion}`, `${moved.catalogVersion + 1}`])
+    // An older season moving is logged, not bannered.
+    expect(SpriteHistory.setCatalogueVersion).not.toHaveBeenCalled()
+  })
+
   it('probes newer versions of only the season whose catalogue moved', async () => {
     const moved = spriteModules[2]
     const requested: Array<string> = []
@@ -492,6 +520,9 @@ describe('Sprites.request', () => {
     await Sprites.request(account, true)
 
     expect(requested).toContain(`${moved.id}@${moved.catalogVersion + 2}`)
+    expect(SpriteHistory.setCatalogueVersion).toHaveBeenCalledWith(
+      moved.catalogVersion + 2, expect.stringContaining('moved')
+    )
   })
 
   it('keeps the collection when only the catalogue cannot be read', async () => {

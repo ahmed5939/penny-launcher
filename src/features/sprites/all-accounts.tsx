@@ -173,7 +173,7 @@ export function AllAccountsTab() {
             totals.dust === null
               ? 'No account reported a balance'
               : totals.dustUnknown > 0
-                ? `${totals.dustUnknown.toLocaleString()} ${totals.dustUnknown === 1 ? 'account' : 'accounts'} did not report a balance`
+                ? `${spriteSeasonLabel(spriteData.currentSeason)} balance; ${totals.dustUnknown.toLocaleString()} ${totals.dustUnknown === 1 ? 'account' : 'accounts'} did not report`
                 : `${spriteSeasonLabel(spriteData.currentSeason)} balance, every account counted`
           }
           label="Sprite Dust across accounts"

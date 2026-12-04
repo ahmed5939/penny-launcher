@@ -296,12 +296,18 @@ export function buildSpriteCollection(
   /** Where the backend placed a relic, for families the data file lacks. */
   const liveSeasons = new Map<string, string>()
   let equippedRelicId: string | null = null
-  let currentSeasonEquip: string | null | undefined
+  /** The newest season module that reported its equip state decides it. */
+  let equipRank = -Infinity
   let extractionPoints: number | null = null
   const spriteDustBySeason: Record<string, number | null> = {}
   for (const id of inventory?.requestedModuleIds ?? []) {
     const module = spriteModules.find((module) => module.id === id)
     if (module) spriteDustBySeason[module.season] = null
+  }
+  // A season that answered 404 holds nothing, its Dust included.
+  for (const id of inventory?.emptyModuleIds ?? []) {
+    const module = spriteModules.find((module) => module.id === id)
+    if (module) spriteDustBySeason[module.season] = 0
   }
 
   inventory?.inventory?.forEach((module) => {
@@ -340,18 +346,15 @@ export function buildSpriteCollection(
         ? metadata.EquippedVariant
         : null
 
-    // The current season's module says what is equipped now, `None`
-    // included; an older module keeps whatever was equipped back then.
-    if (metadata && season === spriteData.currentSeason) {
-      currentSeasonEquip = equipped
-    } else if (equipped) {
+    // A newer season's `None` is an unequip; an older module still names
+    // whatever was equipped back then.
+    const rank = spriteModules.findIndex((known) => known.id === module.moduleId)
+
+    if (metadata && rank >= equipRank) {
+      equipRank = rank
       equippedRelicId = equipped
     }
   })
-
-  if (currentSeasonEquip !== undefined) {
-    equippedRelicId = currentSeasonEquip
-  }
 
   const equippedKey = equippedRelicId ? stateKey(equippedRelicId) : null
 

@@ -50,7 +50,7 @@ function snapshot(
   relics: Record<string, SpriteRelicState>,
   { dust = 500, equipped = null }: { dust?: number | null; equipped?: string | null } = {}
 ): SpriteSnapshot {
-  return { dust, equippedRelicId: equipped, relics }
+  return { dust, equippedRelicId: equipped, relics, seasons: ['c7s3', 'c7s4', 'c7ms'] }
 }
 
 const t0 = new Date('2026-09-01T10:00:00Z')
@@ -254,7 +254,11 @@ describe('recordSnapshot', () => {
 describe('diffSnapshots', () => {
   it('treats a season the previous read never covered as a baseline', () => {
     // A snapshot saved before seasonal reads: one module, its own Dust.
-    const legacy = snapshot({ Water_Variant_A: owned() }, { dust: 400 })
+    const legacy: SpriteSnapshot = {
+      dust: 400,
+      equippedRelicId: 'Water_Variant_A',
+      relics: { Water_Variant_A: owned() },
+    }
     const seasonal: SpriteSnapshot = {
       dust: 9000,
       dustSeason: 'c7ms',
@@ -270,10 +274,15 @@ describe('diffSnapshots', () => {
 
     const first = diffSnapshots(legacy, seasonal)
 
+    // Only the legacy season's new catch; no equip change read off another module.
     expect(first.changes.map((change) => change.relicId)).toEqual([
       'Water_Variant_Gold',
     ])
     expect(first.dustDelta).toBeNull()
+    expect(
+      diffSnapshots(legacy, { ...seasonal, equippedRelicId: 'CoinPile_Variant_A' })
+        .changes.some((change) => change.kind === 'equipped')
+    ).toBe(false)
 
     const later = diffSnapshots(seasonal, {
       ...seasonal,
@@ -325,6 +334,40 @@ describe('diffSnapshots', () => {
 })
 
 describe('catalogue tracking', () => {
+  it('takes a season\'s first catalogue read as a baseline, including on a legacy record', () => {
+    // A record from before seasonal reads only ever saw the original season.
+    const legacy = { knownRelicIds: ['Water_Variant_A'], firstSeen: { Water_Variant_A: null } }
+    const upgraded = observeCatalogue(
+      legacy,
+      ['Water_Variant_A', 'Water_Variant_Gold', 'Klombo_Variant_A', 'CoinPile_Variant_A'],
+      t1,
+      { Water_Variant_Gold: 'c7s3', Klombo_Variant_A: 'c7s4', CoinPile_Variant_A: 'c7ms' }
+    )
+
+    expect(upgraded.firstSeen).toMatchObject({
+      Water_Variant_Gold: t1.toISOString(),
+      Klombo_Variant_A: null,
+      CoinPile_Variant_A: null,
+    })
+    expect(upgraded.seasons).toEqual(['c7ms', 'c7s3', 'c7s4'])
+
+    // A partial first read: the season that failed is a baseline when it lands.
+    const partial = observeCatalogue(
+      { knownRelicIds: [], firstSeen: {} },
+      ['Water_Variant_A'],
+      t0,
+      { Water_Variant_A: 'c7s3' }
+    )
+    const later = observeCatalogue(
+      partial,
+      ['Water_Variant_A', 'CoinPile_Variant_A'],
+      t1,
+      { Water_Variant_A: 'c7s3', CoinPile_Variant_A: 'c7ms' }
+    )
+
+    expect(later.firstSeen.CoinPile_Variant_A).toBeNull()
+  })
+
   it('takes the first catalogue read as a baseline with no dates', () => {
     const record = observeCatalogue(
       { knownRelicIds: [], firstSeen: {} },
