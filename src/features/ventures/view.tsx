@@ -255,7 +255,7 @@ function QuestRow({ quest, records }: { quest: VentureQuest; records: Records })
       <ItemIcon className={cn(quest.state === 'not-started' && 'opacity-50 grayscale')} records={records} size="small" templateId={quest.templateId} />
       <div className="min-w-0 flex-1">
         <p className={cn('truncate text-ui font-medium leading-tight', quest.state === 'not-started' && 'text-muted-foreground')} title={record?.name ?? `${chainName} quest ${quest.step}`}>{record?.name ?? `${chainName} quest ${quest.step}`}</p>
-        <p className="truncate text-xs text-muted-foreground" title={objective}>
+        <p className="truncate text-xs text-muted-foreground" title={objective ?? undefined}>
           {chainName} <span className="figure">{quest.step}</span>{objective && <> · {objective}</>}
         </p>
       </div>

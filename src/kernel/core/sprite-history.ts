@@ -11,7 +11,8 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import { ElectronAPIEventKeys } from '../../config/constants/main-process'
-import { spriteModuleVersion } from '../../services/config/sprites'
+import spriteData from '../../data/sprites.json'
+import { spriteModules } from '../../config/fortnite/sprite-modules'
 
 import { AccountsManager } from '../startup/accounts'
 import { DataDirectory } from '../startup/data-directory'
@@ -69,7 +70,9 @@ export class SpriteHistory {
    * configured one. Session state, not file state: the probe is redone on
    * every launch so an app update that follows Epic clears the note.
    */
-  private static catalogueVersion = Number(spriteModuleVersion)
+  private static catalogueVersion: number =
+    spriteModules.find((module) => module.season === spriteData.currentSeason)
+      ?.catalogVersion ?? 0
   private static versionNote: string | null = null
 
   private static get filePath() {
@@ -115,9 +118,17 @@ export class SpriteHistory {
   }
 
   /** Fold a fresh catalogue read in; a no-op unless a relic is new. */
-  static async observeCatalogue(relicIds: Array<string>) {
+  static async observeCatalogue(
+    relicIds: Array<string>,
+    relicSeasons: Record<string, string> = {}
+  ) {
     await SpriteHistory.mutate((file) => {
-      const catalogue = observeCatalogue(file.catalogue, relicIds)
+      const catalogue = observeCatalogue(
+        file.catalogue,
+        relicIds,
+        new Date(),
+        relicSeasons
+      )
 
       return catalogue === file.catalogue ? file : { ...file, catalogue }
     })

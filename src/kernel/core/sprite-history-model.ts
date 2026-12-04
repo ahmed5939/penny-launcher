@@ -6,7 +6,14 @@ import type {
 
 import spriteData from '../../data/sprites.json'
 
+import { spriteModules } from '../../config/fortnite/sprite-modules'
 import { parseRelicId, prettifyFamily, variantLabel } from './sprite-collection'
+
+/**
+ * Snapshots saved before seasonal reads covered only the original module,
+ * and their Dust was that module's balance.
+ */
+const legacySeason = spriteModules[0].season
 
 /**
  * The sprite collection over time.
@@ -26,12 +33,20 @@ export type SpriteRelicState = {
   status: 'owned' | 'lost'
   xp: number | null
   mastered: boolean
+  /** The relic's season, when known. */
+  season?: string | null
 }
 
 /** One read of one account. Relics never secured are left out. */
 export type SpriteSnapshot = {
   dust: number | null
+  /** The season `dust` was counted in; absent on legacy snapshots. */
+  dustSeason?: string | null
+  /** Seasons the read covered; absent on legacy snapshots. */
+  seasons?: Array<string>
   equippedRelicId: string | null
+  /** The season module the equip state came from; absent on legacy snapshots. */
+  equippedSeason?: string | null
   relics: Record<string, SpriteRelicState>
 }
 
@@ -69,6 +84,8 @@ export type SpriteWatchSettings = {
 
 export type SpriteCatalogueRecord = {
   knownRelicIds: Array<string>
+  /** Seasons whose catalogue has been read; absent on legacy records. */
+  seasons?: Array<string>
   /** ISO time a relic first appeared; null for the ones there before tracking began. */
   firstSeen: Record<string, string | null>
 }
@@ -231,13 +248,17 @@ export function snapshotFromCollection(
         status: entry.status,
         xp: entry.xp,
         mastered: entry.mastered,
+        season: entry.season,
       }
     })
   })
 
   return {
     dust: collection.spriteDust,
+    dustSeason: collection.spriteDustSeason ?? null,
+    seasons: Object.keys(collection.spriteDustBySeason ?? {}),
     equippedRelicId: collection.equippedRelicId,
+    equippedSeason: collection.equippedSeason ?? null,
     relics,
   }
 }
@@ -246,6 +267,11 @@ export type SpriteChange = Pick<
   SpriteEvent,
   'kind' | 'relicId' | 'previousRelicId'
 >
+
+/** Absent on a legacy snapshot (the original season); null when unknown. */
+function dustSeasonOf(snapshot: SpriteSnapshot) {
+  return snapshot.dustSeason === undefined ? legacySeason : snapshot.dustSeason
+}
 
 function byKey(snapshot: SpriteSnapshot) {
   const map = new Map<string, { relicId: string; state: SpriteRelicState }>()
@@ -264,6 +290,10 @@ function byKey(snapshot: SpriteSnapshot) {
  * reported: that is what a partial or reset inventory looks like, and a
  * false "lost" alert is worse than a missed one. Only an owned relic that
  * reads as lost is a loss.
+ *
+ * A season the previous read did not cover is a baseline, not news: its
+ * relics were held all along, only never asked about. Dust is compared only
+ * when both reads counted the same season's balance.
  */
 export function diffSnapshots(
   previous: SpriteSnapshot,
@@ -271,9 +301,14 @@ export function diffSnapshots(
 ): { changes: Array<SpriteChange>; dustDelta: number | null } {
   const before = byKey(previous)
   const changes: Array<SpriteChange> = []
+  const covered = new Set(previous.seasons ?? [legacySeason])
 
   byKey(next).forEach(({ relicId, state }, key) => {
     const prior = before.get(key)?.state
+
+    if (!prior && state.season && !covered.has(state.season)) {
+      return
+    }
 
     if (state.status === 'owned' && prior?.status !== 'owned') {
       changes.push({
@@ -294,7 +329,12 @@ export function diffSnapshots(
     ? relicKey(previous.equippedRelicId)
     : null
 
+  // Equip states from different modules (a legacy snapshot, or a season
+  // that did not report this time) are not comparable; not a change.
   if (
+    previous.seasons &&
+    previous.equippedSeason != null &&
+    previous.equippedSeason === next.equippedSeason &&
     next.equippedRelicId &&
     relicKey(next.equippedRelicId) !== equippedBefore
   ) {
@@ -314,7 +354,10 @@ export function diffSnapshots(
   return {
     changes,
     dustDelta:
-      previous.dust !== null && next.dust !== null
+      previous.dust !== null &&
+      next.dust !== null &&
+      dustSeasonOf(previous) !== null &&
+      dustSeasonOf(previous) === dustSeasonOf(next)
         ? next.dust - previous.dust
         : null,
   }
@@ -336,15 +379,31 @@ export function carryForward(
   const vanished = Object.entries(previous.relics).filter(
     ([relicId]) => !present.has(relicKey(relicId))
   )
+  // An equip state from an older season's module than the last one is a
+  // read where the newer module did not report; keep the newer answer.
+  const keepEquip =
+    previous.equippedSeason !== undefined &&
+    next.equippedSeason !== undefined &&
+    seasonRank(next.equippedSeason) < seasonRank(previous.equippedSeason)
 
-  if (vanished.length === 0) {
+  if (vanished.length === 0 && !keepEquip) {
     return next
   }
 
   return {
     ...next,
+    ...(keepEquip
+      ? {
+          equippedRelicId: previous.equippedRelicId,
+          equippedSeason: previous.equippedSeason,
+        }
+      : {}),
     relics: { ...Object.fromEntries(vanished), ...next.relics },
   }
+}
+
+function seasonRank(season: string | null | undefined) {
+  return spriteModules.findIndex((module) => module.season === season)
 }
 
 /**
@@ -407,7 +466,9 @@ export function recordSnapshot(
 export function observeCatalogue(
   record: SpriteCatalogueRecord,
   relicIds: Array<string>,
-  now = new Date()
+  now = new Date(),
+  /** Relic id → the season whose catalogue listed it. */
+  relicSeasons: Record<string, string> = {}
 ): SpriteCatalogueRecord {
   const ids = [
     ...new Set(relicIds.filter((id) => !id.startsWith('Currency_'))),
@@ -418,20 +479,33 @@ export function observeCatalogue(
   }
 
   const baseline = record.knownRelicIds.length === 0
+  // A season read for the first time is a baseline too, like a first read.
+  const covered = new Set(
+    record.seasons ?? (baseline ? [] : [legacySeason])
+  )
+  const seasons = [
+    ...new Set([...covered, ...ids.flatMap((id) => relicSeasons[id] ?? [])]),
+  ].sort()
   const knownKeys = new Set(record.knownRelicIds.map(relicKey))
   const fresh = ids.filter((id) => !knownKeys.has(relicKey(id)))
+  const seasonsChanged =
+    seasons.length !== (record.seasons ?? []).length
 
-  if (fresh.length === 0) {
+  if (fresh.length === 0 && !seasonsChanged) {
     return record
   }
 
-  const stamp = baseline ? null : now.toISOString()
+  const stampOf = (id: string) =>
+    baseline || (relicSeasons[id] && !covered.has(relicSeasons[id]))
+      ? null
+      : now.toISOString()
 
   return {
     knownRelicIds: [...record.knownRelicIds, ...fresh].sort(),
+    seasons,
     firstSeen: {
       ...record.firstSeen,
-      ...Object.fromEntries(fresh.map((id) => [id, stamp])),
+      ...Object.fromEntries(fresh.map((id) => [id, stampOf(id)])),
     },
   }
 }
@@ -579,12 +653,26 @@ function readSnapshot(value: unknown): SpriteSnapshot | null {
         status: state.status,
         xp: numberOrNull(state.xp),
         mastered: state.mastered === true,
+        ...(typeof state.season === 'string' ? { season: state.season } : {}),
       }
     }
   })
 
+  const seasons = Array.isArray(value.seasons)
+    ? value.seasons.filter(
+        (season): season is string => typeof season === 'string'
+      )
+    : undefined
+
   return {
     dust: numberOrNull(value.dust),
+    ...(typeof value.dustSeason === 'string' || value.dustSeason === null
+      ? { dustSeason: value.dustSeason }
+      : {}),
+    ...(seasons ? { seasons } : {}),
+    ...(typeof value.equippedSeason === 'string' || value.equippedSeason === null
+      ? { equippedSeason: value.equippedSeason }
+      : {}),
     equippedRelicId: stringOrNull(value.equippedRelicId),
     relics,
   }
@@ -644,8 +732,15 @@ export function normaliseSpriteHistory(raw: unknown): SpriteHistoryFile {
       ? raw.catalogue.firstSeen
       : {}
 
+    const seasons = Array.isArray(raw.catalogue.seasons)
+      ? raw.catalogue.seasons.filter(
+          (season): season is string => typeof season === 'string'
+        )
+      : undefined
+
     file.catalogue = {
       knownRelicIds: known,
+      ...(seasons ? { seasons } : {}),
       firstSeen: Object.fromEntries(
         known.map((id) => [id, stringOrNull(firstSeen[id])])
       ),

@@ -1,7 +1,6 @@
 import dayjs from 'dayjs'
 import { Coins } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import Masonry from 'react-responsive-masonry'
 
 import { GoToTop } from '../../../components/go-to-top'
 import { Skeleton } from '../../../components/ui/skeleton'
@@ -115,17 +114,14 @@ export function RouteComponent() {
             total={vbucksSummary}
           />
 
-          <Masonry
-            columnsCount={data.length === 1 ? 1 : data.length === 2 ? 2 : 3}
-            gutter="0.75rem"
-          >
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] items-start gap-3">
             {data.map((item) => (
               <AccountWallet
                 data={item}
                 key={item.accountId}
               />
             ))}
-          </Masonry>
+          </div>
         </>
       ) : isLoading ? (
         <div
@@ -201,7 +197,7 @@ function AccountWallet({ data }: { data: VBucksInformationData }) {
   const bundles = breakdown ? bundleCounts(breakdown.purchaseHistory) : []
 
   return (
-    <Panel>
+    <Panel className="min-w-0 w-full">
       <header className="flex items-center gap-3 px-4 pb-3 pt-4">
         <img
           alt=""

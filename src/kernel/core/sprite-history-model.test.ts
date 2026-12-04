@@ -50,7 +50,7 @@ function snapshot(
   relics: Record<string, SpriteRelicState>,
   { dust = 500, equipped = null }: { dust?: number | null; equipped?: string | null } = {}
 ): SpriteSnapshot {
-  return { dust, equippedRelicId: equipped, relics }
+  return { dust, equippedRelicId: equipped, equippedSeason: 'c7ms', relics, seasons: ['c7s3', 'c7s4', 'c7ms'] }
 }
 
 const t0 = new Date('2026-09-01T10:00:00Z')
@@ -252,6 +252,103 @@ describe('recordSnapshot', () => {
 })
 
 describe('diffSnapshots', () => {
+  it('treats a season the previous read never covered as a baseline', () => {
+    // A snapshot saved before seasonal reads: one module, its own Dust.
+    const legacy: SpriteSnapshot = {
+      dust: 400,
+      equippedRelicId: 'Water_Variant_A',
+      relics: { Water_Variant_A: owned() },
+    }
+    const seasonal: SpriteSnapshot = {
+      dust: 9000,
+      dustSeason: 'c7ms',
+      seasons: ['c7s3', 'c7s4', 'c7ms'],
+      equippedRelicId: null,
+      relics: {
+        Water_Variant_A: owned(),
+        Water_Variant_Gold: { ...owned(), season: 'c7s3' },
+        Klombo_Variant_A: { ...owned(), season: 'c7s4' },
+        CoinPile_Variant_A: { ...owned(10, true), season: 'c7ms' },
+      },
+    }
+
+    const first = diffSnapshots(legacy, seasonal)
+
+    // Only the legacy season's new catch; no equip change read off another module.
+    expect(first.changes.map((change) => change.relicId)).toEqual([
+      'Water_Variant_Gold',
+    ])
+    expect(first.dustDelta).toBeNull()
+    expect(
+      diffSnapshots(legacy, { ...seasonal, equippedRelicId: 'CoinPile_Variant_A' })
+        .changes.some((change) => change.kind === 'equipped')
+    ).toBe(false)
+
+    const later = diffSnapshots(seasonal, {
+      ...seasonal,
+      dust: 8000,
+      relics: {
+        ...seasonal.relics,
+        Klombo_Variant_Gold: { ...owned(), season: 'c7s4' },
+      },
+    })
+
+    expect(later.changes.map((change) => change.relicId)).toEqual([
+      'Klombo_Variant_Gold',
+    ])
+    expect(later.dustDelta).toBe(-1000)
+  })
+
+  it('does not call an equip read from another season\'s module a change', () => {
+    const before = snapshot({}, { equipped: 'CoinPile_Variant_A' })
+    // The current season did not report this time; an older module named its own.
+    const after = { ...before, equippedRelicId: 'Spitfire_Variation_A', equippedSeason: 'c7s3' }
+
+    expect(diffSnapshots(before, after).changes).toEqual([])
+  })
+
+  it('keeps a newer season\'s equip through a read where that module did not report', () => {
+    const coinPile = snapshot({}, { equipped: 'CoinPile_Variant_A' })
+    let file = withBaseline(coinPile)
+    file = recordSnapshot(file, 'main', {
+      ...coinPile, equippedRelicId: 'Spitfire_Variation_A', equippedSeason: 'c7s3',
+    }, t1).file
+    const { events } = recordSnapshot(file, 'main', {
+      ...coinPile, equippedRelicId: 'Compass_Variant_A',
+    }, new Date('2026-09-01T11:00:00Z'))
+
+    expect(file.accounts.main.snapshot.equippedRelicId).toBe('CoinPile_Variant_A')
+    expect(events.map((event) => [event.kind, event.relicId, event.previousRelicId])).toEqual([
+      ['equipped', 'Compass_Variant_A', 'CoinPile_Variant_A'],
+    ])
+  })
+
+  it('reads the season fields back from the file', () => {
+    const file = normaliseSpriteHistory({
+      ...emptySpriteHistory(),
+      accounts: {
+        main: {
+          updatedAt: t0.toISOString(),
+          snapshot: {
+            dust: 1,
+            dustSeason: 'c7ms',
+            seasons: ['c7s3', 7, 'c7ms'],
+            equippedRelicId: null,
+            equippedSeason: 'c7ms',
+            relics: { CoinPile_Variant_A: { ...owned(), season: 'c7ms' } },
+          },
+        },
+      },
+    })
+
+    expect(file.accounts.main.snapshot).toMatchObject({
+      dustSeason: 'c7ms',
+      seasons: ['c7s3', 'c7ms'],
+      equippedSeason: 'c7ms',
+      relics: { CoinPile_Variant_A: { season: 'c7ms' } },
+    })
+  })
+
   it('does not call a relic missing from the read lost', () => {
     const { changes } = diffSnapshots(
       snapshot({ Water_Variant_A: owned() }),
@@ -263,6 +360,40 @@ describe('diffSnapshots', () => {
 })
 
 describe('catalogue tracking', () => {
+  it('takes a season\'s first catalogue read as a baseline, including on a legacy record', () => {
+    // A record from before seasonal reads only ever saw the original season.
+    const legacy = { knownRelicIds: ['Water_Variant_A'], firstSeen: { Water_Variant_A: null } }
+    const upgraded = observeCatalogue(
+      legacy,
+      ['Water_Variant_A', 'Water_Variant_Gold', 'Klombo_Variant_A', 'CoinPile_Variant_A'],
+      t1,
+      { Water_Variant_Gold: 'c7s3', Klombo_Variant_A: 'c7s4', CoinPile_Variant_A: 'c7ms' }
+    )
+
+    expect(upgraded.firstSeen).toMatchObject({
+      Water_Variant_Gold: t1.toISOString(),
+      Klombo_Variant_A: null,
+      CoinPile_Variant_A: null,
+    })
+    expect(upgraded.seasons).toEqual(['c7ms', 'c7s3', 'c7s4'])
+
+    // A partial first read: the season that failed is a baseline when it lands.
+    const partial = observeCatalogue(
+      { knownRelicIds: [], firstSeen: {} },
+      ['Water_Variant_A'],
+      t0,
+      { Water_Variant_A: 'c7s3' }
+    )
+    const later = observeCatalogue(
+      partial,
+      ['Water_Variant_A', 'CoinPile_Variant_A'],
+      t1,
+      { Water_Variant_A: 'c7s3', CoinPile_Variant_A: 'c7ms' }
+    )
+
+    expect(later.firstSeen.CoinPile_Variant_A).toBeNull()
+  })
+
   it('takes the first catalogue read as a baseline with no dates', () => {
     const record = observeCatalogue(
       { knownRelicIds: [], firstSeen: {} },

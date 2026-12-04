@@ -135,6 +135,7 @@ export function SpritesPage() {
           {account ? (
             <RecoveryTab
               collection={collection}
+              errorMessage={errorMessage}
               isLoading={isLoading}
               key={account.accountId}
             />

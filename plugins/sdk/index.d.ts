@@ -23,7 +23,7 @@ export type GameProfile = {
   items: Record<string, { templateId: string; quantity: number; attributes: Record<string, unknown>; [field: string]: unknown }>
   stats: { attributes: Record<string, unknown> }
 }
-/** Epic's reply with the same redaction: profileChanges, notifications (e.g. terminalCommandResult) and multiUpdate. */
+/** Epic's reply with the same redaction: profileChanges, notifications and multiUpdate. */
 export type MCPCommandResponse = {
   profileRevision?: number; profileId?: string; profileChangesBaseRevision?: number; profileCommandRevision?: number
   serverTime?: string; responseVersion?: number

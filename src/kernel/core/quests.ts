@@ -31,6 +31,8 @@ export type QuestEntry = {
 
 export type QuestsPayload = {
   accountId: string
+  /** Echoed from the request that produced this reply, when it sent one. */
+  requestId?: string
   errorMessage?: string
   quests: Array<QuestEntry>
   /** How many daily rerolls the account has banked. */
@@ -43,13 +45,13 @@ export type QuestsPinNotification = {
 }
 
 export class Quests {
-  static async request(account: AccountData) {
+  static async request(account: AccountData, requestId?: string) {
     try {
       const payload = await Quests.getQuests(account)
 
       MainWindow.instance.webContents.send(
         ElectronAPIEventKeys.QuestsResponse,
-        payload
+        { ...payload, requestId }
       )
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -62,6 +64,7 @@ export class Quests {
             error?.response?.data?.errorMessage ?? 'Unknown Error',
           quests: [],
           rerolls: 0,
+          requestId,
         } as QuestsPayload
       )
     }

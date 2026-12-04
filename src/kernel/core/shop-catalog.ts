@@ -2,6 +2,7 @@ import type {
   PennyDBShopOfferRaw,
   PennyDBShopResponse,
 } from '../../services/endpoints/pennydb'
+import { isInternalShopTitle } from '../../lib/shop-presentation'
 
 /**
  * Public catalog from PennyDB. Read-only: purchase still goes through
@@ -89,10 +90,7 @@ function labelForCurrency(currency: string) {
 function displayNameForCatalogOffer(offer: PennyDBShopOfferRaw) {
   const title = offer.title?.trim() ?? ''
   const name = offer.name?.trim() ?? ''
-  const hasInternalTitle =
-    title.includes('[VIRTUAL]') ||
-    title.includes('GameItem:') ||
-    title.includes('AccountResource:')
+  const hasInternalTitle = isInternalShopTitle(title)
 
   if (title && !hasInternalTitle) {
     return title

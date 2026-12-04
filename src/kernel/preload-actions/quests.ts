@@ -6,8 +6,9 @@ import { ipcRenderer } from 'electron'
 
 import { ElectronAPIEventKeys } from '../../config/constants/main-process'
 
-export function requestQuests(account: AccountData) {
-  ipcRenderer.send(ElectronAPIEventKeys.QuestsRequest, account)
+/** `requestId` is echoed on the response, so a caller can match its own reply. */
+export function requestQuests(account: AccountData, requestId?: string) {
+  ipcRenderer.send(ElectronAPIEventKeys.QuestsRequest, account, requestId)
 }
 
 /** `pinnedQuestIds` is the complete set to end up with, not a delta. */

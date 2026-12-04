@@ -15,6 +15,8 @@
  */
 export type SpriteCatalogEntry = {
   _private?: boolean
+  /** Added by Penny: the season whose catalogue listed this relic. */
+  _season?: string
   templateId?: string
   attributes?: {
     bIsStarter?: boolean
@@ -42,6 +44,10 @@ export type SpriteInventoryModule = {
 }
 
 export type SpriteInventoryResponse = {
+  /** Added by Penny: every seasonal module the read asked for. */
+  requestedModuleIds?: Array<string>
+  /** Added by Penny: modules that answered 404 (nothing held that season). */
+  emptyModuleIds?: Array<string>
   accountId?: string
   deploymentId?: string
   domain?: string

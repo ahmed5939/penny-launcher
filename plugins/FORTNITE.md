@@ -87,14 +87,14 @@ fields through. Other operations are sent unchanged.
 Described operations and their profiles include every STW command Penny itself
 uses (quests, rewards, expeditions, squads, hero/defender loadouts, upgrades,
 perks, research, llamas, `RecycleItemBatch`, `StorageTransfer` on `theater0`),
-plus `ExecuteTerminalCommand` and `RedeemSTWAccoladeTokens` on `athena`, and
+plus `RedeemSTWAccoladeTokens` on `athena`, and
 `DisassembleWorldItems` / `ModifyQuickbar` on `theater0`–`theater2`. See
 [`plugin-fortnite-policy.ts`](../src/kernel/startup/plugin-fortnite-policy.ts).
 
 A command returns `{ accountId, profileId, operation, cancelled, applied,
 response }`. `response` is Epic's reply with the same redaction:
-`profileRevision`, `profileChanges`, `notifications` (for example
-`terminalCommandResult.rewardGranted`), `multiUpdate`. `applied: true` means the
+`profileRevision`, `profileChanges`, `notifications`, `multiUpdate`.
+`applied: true` means the
 service accepted the request. A failure reports the HTTP status and Epic's
 `errors.com.epicgames…` code, never the message. An error may leave the outcome
 unknown: read the profile before retrying. Penny never retries.

@@ -10,7 +10,6 @@ it('describes known operations and flags the ones that always ask', () => {
     properties: { slotIndex: { type: 'integer', minimum: 0, maximum: 1 } },
   })
   expect(catalog.find((entry) => entry.operation === 'DisassembleWorldItems')).toMatchObject({ profiles: ['theater0', 'theater1', 'theater2'], bodySchema: { type: 'object', additionalProperties: true } })
-  expect(catalog.find((entry) => entry.operation === 'ExecuteTerminalCommand')?.profiles).toEqual(['athena'])
   expect(catalog.filter((entry) => entry.alwaysConfirmed).map((entry) => entry.operation)).toEqual([...PLUGIN_MCP_CONFIRMED_OPERATIONS])
   expect(catalog.find((entry) => entry.operation === 'QueryProfile')?.permission).toBe('fortnite:profiles')
 })
@@ -19,6 +18,11 @@ it('accepts any well-formed operation name and rejects paths, URLs and prototype
   for (const operation of ['../QueryProfile', 'https://evil.test', 'constructor', '__proto__', 'Query Profile', 'A', '']) {
     expect(() => getPluginMCPPolicy(operation)).toThrow('Unsupported')
   }
+})
+it('refuses the removed lobby-hack command instead of passing it through', () => {
+  expect(() => getPluginMCPPolicy('ExecuteTerminalCommand')).toThrow('not available to plugins')
+  expect(() => getPluginMCPPolicy('ExecuteTerminalcommand')).toThrow('not available to plugins')
+  expect(pluginMCPCatalog().map((entry) => entry.operation)).not.toContain('ExecuteTerminalCommand')
 })
 it('checks the fields it knows and passes the rest through', () => {
   expect(getPluginMCPPolicy('SetPinnedQuests').body.parse({ pinnedQuestIds: ['a'], client_request_id: 'x' })).toEqual({ pinnedQuestIds: ['a'], client_request_id: 'x' })

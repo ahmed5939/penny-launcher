@@ -131,7 +131,6 @@ const features = {
   rewindFacts: () => import('./core/rewind-facts'),
   quests: () => import('./core/quests'),
   redeemCodes: () => import('./core/redeem-codes'),
-  lobbyHacks: () => import('./core/lobby-hacks'),
   serverStatus: () => import('./core/server-status'),
   settings: () => import('./startup/settings'),
   shop: () => import('./core/shop'),
@@ -1003,18 +1002,6 @@ process.on('uncaughtExceptionMonitor', (error) => {
       { mainFrameOnly: true }
     )
 
-    /**
-     * BR Lobby Hacks. The request carries an account id and the code; the
-     * submitter re-validates both, looks the account up and signs in
-     * itself. Expected failures come back as an outcome, never a throw.
-     */
-    secureIpcHandle(
-      ElectronAPIEventKeys.LobbyHackSubmit,
-      async (_, request: unknown) =>
-        (await features.lobbyHacks()).LobbyHacks.submit(request),
-      { mainFrameOnly: true }
-    )
-
     secureIpcOn(
       ElectronAPIEventKeys.AccountRankedRequest,
       async (_, refresh?: boolean) => {
@@ -1194,9 +1181,12 @@ process.on('uncaughtExceptionMonitor', (error) => {
 
     secureIpcOn(
       ElectronAPIEventKeys.QuestsRequest,
-      async (_, account: AccountData) => {
+      async (_, account: AccountData, requestId?: unknown) => {
         const { Quests } = await features.quests()
-        await Quests.request(account)
+        await Quests.request(
+          account,
+          typeof requestId === 'string' ? requestId : undefined
+        )
       }
     )
 

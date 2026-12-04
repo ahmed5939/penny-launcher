@@ -63,7 +63,6 @@ export const pluginMCPPolicy: Record<string, Policy> = {
   SkipTutorial: command('Skip the Save the World tutorial.'),
   StorageTransfer: command('Move items between the backpack and storage.',
     z.object({ transferOperations: z.array(z.object({ itemId: id, quantity: z.number().int().min(1), toStorage: z.boolean() })).min(1).max(1000) }), ['theater0']),
-  ExecuteTerminalCommand: command('Submit an in-game Admin Panel (lobby hack) code.', z.object({ command: z.string().min(1).max(256) }), ['athena']),
   RedeemSTWAccoladeTokens: command('Redeem Save the World accolade tokens for Battle Royale XP.', empty, ['athena']),
   DisassembleWorldItems: passthrough('Disassemble backpack items into crafting materials.', theaters),
   ModifyQuickbar: passthrough('Change the in-game quickbar slots.', theaters),
@@ -71,9 +70,13 @@ export const pluginMCPPolicy: Record<string, Policy> = {
     [operation, passthrough('Spends money, gives items to another account, refunds, or changes store settings. Penny asks every time.')])),
 }
 
+/** Never forwarded, declared or not: Penny dropped the in-game Admin Panel (lobby hack) codes. */
+const blockedOperations = new Set(['executeterminalcommand'])
+
 export function getPluginMCPPolicy(operation: string): Policy {
   // The pattern also rules out paths, URLs and prototype keys such as `__proto__`.
   if (!PLUGIN_MCP_OPERATION_PATTERN.test(operation)) throw new Error('Unsupported MCP operation name.')
+  if (blockedOperations.has(operation.toLowerCase())) throw new Error(`${operation} is not available to plugins.`)
   if (Object.hasOwn(pluginMCPPolicy, operation)) return pluginMCPPolicy[operation]
   return { profiles: PLUGIN_FORTNITE_PROFILES, body: anyBody, description: 'A game profile command Penny has no description for. The body is sent unchanged.', write: true, known: false }
 }

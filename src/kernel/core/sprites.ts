@@ -15,11 +15,14 @@ import { MainWindow } from '../startup/windows/main'
 import { RuntimeLog } from '../runtime-log'
 import { Authentication } from './authentication'
 import { buildSpriteCollection } from './sprite-collection'
+import spriteData from '../../data/sprites.json'
+import { spriteSeasonLabel } from '../../config/fortnite/sprite-modules'
 import { SpriteHistory } from './sprite-history'
 
 import {
+  spriteModuleId,
   spriteModuleVersion,
-  spriteModuleVersionCandidates,
+  spriteModules,
 } from '../../services/config/sprites'
 import {
   getSpriteCatalog,
@@ -125,6 +128,27 @@ function displayNameOf(account: AccountData) {
  */
 const sweepGapMs = 750
 
+function missingCostsMessage(seasons: Array<string>) {
+  return `Could not read the ${seasons.map(spriteSeasonLabel).join(', ')} ${seasons.length === 1 ? 'catalogue' : 'catalogues'}`
+}
+
+/**
+ * A timeout, auth failure, 429 or 5xx may pass; any other 4xx is Epic's
+ * answer about that version and will not.
+ */
+function isRetryable(error: unknown) {
+  const status = statusOf(error)
+
+  return (
+    !status || status === 401 || status === 403 || status === 429 || status >= 500
+  )
+}
+
+/** How many versions past a module's configured one the 404 probe tries. */
+const versionProbeSteps = 4
+
+type SpriteModule = (typeof spriteModules)[number]
+
 const wait = (ms: number) =>
   new Promise<void>((resolve) => {
     setTimeout(resolve, ms)
@@ -134,8 +158,7 @@ type InventoryRead = {
   inventory: SpriteInventoryResponse | null
   /**
    * The inventory answered with a document. Only these reads are
-   * remembered: a failure — or a 404 for an account with no relics yet —
-   * says nothing about what the account holds.
+   * remembered: a failure says nothing about what the account holds.
    */
   answered: boolean
   problem: string | null
@@ -154,11 +177,21 @@ export class Sprites {
 
   private static catalogMaxAgeMs = 60 * 60 * 1000
 
-  /** The catalogue version that answers this session. */
-  private static catalogVersion = Number(spriteModuleVersion)
+  /** Each season's catalogue version that answers this session. */
+  private static catalogVersions = new Map<string, number>(
+    spriteModules.map((module) => [
+      module.id,
+      module.id === spriteModuleId
+        ? Number(spriteModuleVersion)
+        : module.catalogVersion,
+    ])
+  )
 
-  /** The 404 probe runs at most once per launch. */
-  private static versionProbed = false
+  /** The 404 probe runs at most once per module per launch. */
+  private static probedModules = new Set<string>()
+
+  /** Probes in flight, so overlapping reads wait on the same one. */
+  private static probes = new Map<string, Promise<SpriteCatalogResponse>>()
 
   /** The sweep in progress, with what it has sent so far. */
   private static sweep: { sent: Array<SpritesAllPayload> } | null = null
@@ -187,12 +220,20 @@ export class Sprites {
       }
 
       const [catalog, read] = await Promise.all([
-        Sprites.getCatalog(accessToken, refresh).catch((error: unknown) => {
-          RuntimeLog.error('caught:core/sprites.ts (catalog)', error)
-          problems.push(`Catalogue: ${errorMessage(error)}`)
+        Sprites.getCatalog(accessToken, refresh)
+          .then(({ data, missingSeasons }) => {
+            if (missingSeasons.length > 0) {
+              problems.push(`${missingCostsMessage(missingSeasons)} — try Refresh.`)
+            }
 
-          return {}
-        }),
+            return data
+          })
+          .catch((error: unknown) => {
+            RuntimeLog.error('caught:core/sprites.ts (catalog)', error)
+            problems.push(`Catalogue: ${errorMessage(error)}`)
+
+            return {}
+          }),
         Sprites.readInventory(account),
       ])
 
@@ -312,14 +353,20 @@ export class Sprites {
           }
 
           if (catalog === null && catalogueError === undefined) {
-            catalog = await Sprites.getCatalog(accessToken, refresh).catch(
-              (error: unknown) => {
+            catalog = await Sprites.getCatalog(accessToken, refresh)
+              .then(({ data, missingSeasons }) => {
+                if (missingSeasons.length > 0) {
+                  catalogueError = missingCostsMessage(missingSeasons)
+                }
+
+                return data
+              })
+              .catch((error: unknown) => {
                 RuntimeLog.error('caught:core/sprites.ts (catalog)', error)
-                catalogueError = errorMessage(error)
+                catalogueError = `Could not read Epic’s sprite catalogue (${errorMessage(error)})`
 
                 return null
-              }
-            )
+              })
           }
 
           const read = await Sprites.readInventory(account)
@@ -372,100 +419,220 @@ export class Sprites {
       cached &&
       Date.now() - cached.fetchedAt < Sprites.catalogMaxAgeMs
     ) {
-      return cached.data
+      return { data: cached.data, missingSeasons: [] as Array<string> }
     }
 
-    const data = await Sprites.fetchCatalog(accessToken)
+    const { data, missingSeasons } = await Sprites.fetchCatalog(accessToken)
+
+    if (missingSeasons.length === 0 && Object.keys(data).length > 0) {
+      Sprites.catalog = { data, fetchedAt: Date.now() }
+    }
 
     if (Object.keys(data).length > 0) {
-      Sprites.catalog = { data, fetchedAt: Date.now() }
-
       // Private entries are unreleased; they become news when they ship.
+      const listed = Object.entries(data).filter(([, entry]) => !entry?._private)
+
       await SpriteHistory.observeCatalogue(
-        Object.entries(data)
-          .filter(([, entry]) => !entry?._private)
-          .map(([relicId]) => relicId)
+        listed.map(([relicId]) => relicId),
+        Object.fromEntries(
+          listed.flatMap(([relicId, entry]) =>
+            entry._season ? [[relicId, entry._season]] : []
+          )
+        )
       ).catch((error: unknown) => {
         RuntimeLog.error('caught:core/sprites.ts (catalogue history)', error)
       })
     }
 
-    return data
+    return { data, missingSeasons }
   }
 
   /**
-   * The catalogue at the session's version, following Epic once if it moved.
+   * Every season's catalogue, merged, each entry tagged with its season.
    *
-   * Epic bumps the schema version with the relic format and the old one
-   * starts answering 404. Rather than lose summon costs until the next app
-   * update, the next few versions are tried once per launch and the first
-   * that answers is used for the rest of it. Ownership never depends on
-   * this — only costs and new-relic detection do.
+   * Seasons are read independently: a season that fails costs only its own
+   * summon costs. Only when every season fails does the read fail. A partial
+   * answer is returned but not cached, so the next read tries again.
    */
   private static async fetchCatalog(accessToken: string) {
+    const results = await Promise.allSettled(
+      spriteModules.map((module) =>
+        Sprites.fetchModuleCatalog(accessToken, module)
+      )
+    )
+    const data: SpriteCatalogResponse = {}
+    const failures: Array<unknown> = []
+    const missingSeasons: Array<string> = []
+
+    results.forEach((result, index) => {
+      if (result.status === 'rejected') {
+        failures.push(result.reason)
+
+        // A catalogue Epic retired stays gone; that is logged, not a warning
+        // that Refresh could never clear (the current season has its banner).
+        if (isRetryable(result.reason)) {
+          missingSeasons.push(spriteModules[index].season)
+        }
+        RuntimeLog.info(
+          'core/sprites.ts (catalog)',
+          `${spriteModules[index].season} catalogue: ${errorMessage(result.reason)}`
+        )
+
+        return
+      }
+
+      Object.entries(result.value).forEach(([relicId, entry]) => {
+        data[relicId] = { ...entry, _season: spriteModules[index].season }
+      })
+    })
+
+    if (failures.length === results.length) {
+      throw failures[0]
+    }
+
+    return { data, missingSeasons }
+  }
+
+  /**
+   * One season's catalogue at the session's version, following Epic once if
+   * it moved.
+   *
+   * Epic bumps a module's schema version with the relic format and the old
+   * one starts answering 404. Rather than lose summon costs until the next
+   * app update, the next few versions of *that* module are tried once per
+   * launch and the first that answers is used for the rest of it. Ownership
+   * never depends on this — only costs and new-relic detection do.
+   */
+  private static async fetchModuleCatalog(
+    accessToken: string,
+    module: SpriteModule
+  ): Promise<SpriteCatalogResponse> {
+    const current = Sprites.catalogVersions.get(module.id) ?? module.catalogVersion
+
     try {
       const response = await getSpriteCatalog({
         accessToken,
-        version: Sprites.catalogVersion,
+        moduleId: module.id,
+        version: current,
       })
 
       return response.data ?? {}
     } catch (error) {
-      if (statusOf(error) !== 404 || Sprites.versionProbed) {
+      if (statusOf(error) !== 404) {
         throw error
       }
 
-      Sprites.versionProbed = true
+      // Overlapping reads share one probe, its answer and its failure alike.
+      const running = Sprites.probes.get(module.id)
 
-      for (const version of spriteModuleVersionCandidates) {
-        if (version === Sprites.catalogVersion) {
+      if (running) {
+        return running
+      }
+
+      // A probe that finished while this read was waiting moved the version.
+      if ((Sprites.catalogVersions.get(module.id) ?? current) !== current) {
+        return Sprites.fetchModuleCatalog(accessToken, module)
+      }
+
+      if (Sprites.probedModules.has(module.id)) {
+        throw error
+      }
+
+      const probe = Sprites.probeModule(accessToken, module, current, error)
+
+      Sprites.probes.set(module.id, probe)
+
+      try {
+        return await probe
+      } finally {
+        Sprites.probes.delete(module.id)
+      }
+    }
+  }
+
+  /** The 404 probe itself; see `fetchModuleCatalog`. */
+  private static async probeModule(
+    accessToken: string,
+    module: SpriteModule,
+    current: number,
+    error: unknown
+  ): Promise<SpriteCatalogResponse> {
+    Sprites.probedModules.add(module.id)
+
+    // The banner is about the season players are collecting now; an older
+    // season moving only costs that season's costs, and is logged.
+    const isCurrent = module.season === spriteData.currentSeason
+    // A probe that timed out or errored proves nothing; let a later read retry.
+    let inconclusive: unknown = null
+
+    for (let step = 1; step <= versionProbeSteps; step++) {
+      const version = current + step
+
+      try {
+        const response = await getSpriteCatalog({
+          accessToken,
+          moduleId: module.id,
+          version,
+        })
+        const data = response.data ?? {}
+
+        if (Object.keys(data).length === 0) {
           continue
         }
 
-        try {
-          const response = await getSpriteCatalog({ accessToken, version })
-          const data = response.data ?? {}
+        Sprites.catalogVersions.set(module.id, version)
+        RuntimeLog.info(
+          'core/sprites.ts (catalog)',
+          `${module.season} version ${current} answered 404; following version ${version} for this session`
+        )
 
-          if (Object.keys(data).length === 0) {
-            continue
-          }
-
-          Sprites.catalogVersion = version
-          RuntimeLog.info(
-            'core/sprites.ts (catalog)',
-            `version ${spriteModuleVersion} answered 404; following version ${version} for this session`
-          )
+        if (isCurrent) {
           SpriteHistory.setCatalogueVersion(
             version,
             `Epic moved the sprite catalogue to version ${version}; Penny is following it.`
           )
-
-          return data
-        } catch (probeError) {
-          RuntimeLog.info(
-            'core/sprites.ts (catalog)',
-            `version ${version} probe: ${errorMessage(probeError)}`
-          )
         }
-      }
 
-      RuntimeLog.info(
-        'core/sprites.ts (catalog)',
-        `version ${spriteModuleVersion} answered 404 and no later version answered`
-      )
+        return data
+      } catch (probeError) {
+        if (isRetryable(probeError)) {
+          inconclusive = probeError
+        }
+
+        RuntimeLog.info(
+          'core/sprites.ts (catalog)',
+          `${module.season} version ${version} probe: ${errorMessage(probeError)}`
+        )
+      }
+    }
+
+    if (inconclusive !== null) {
+      Sprites.probedModules.delete(module.id)
+
+      // The retryable error, not the 404: the season is not known to be
+      // gone, so it is warned about and the partial catalogue not cached.
+      throw inconclusive
+    }
+
+    RuntimeLog.info(
+      'core/sprites.ts (catalog)',
+      `${module.season} version ${current} answered 404 and no later version answered`
+    )
+
+    if (isCurrent) {
       SpriteHistory.setCatalogueVersion(
-        Sprites.catalogVersion,
+        current,
         'Epic moved the sprite catalogue and Penny could not find the new one, so summon costs are unavailable until Penny updates.'
       )
-
-      throw error
     }
+
+    throw error
   }
 
   /**
-   * The inventory is best-effort: an account that has never played this
-   * season still gets the full catalogue, shown as all-missing, rather than
-   * an error page.
+   * A season that answers 404 holds nothing (see `getSpriteInventory`); any
+   * other failed read cannot establish ownership and is reported, never
+   * shown as all-missing.
    */
   private static async readInventory(
     account: AccountData
@@ -488,14 +655,16 @@ export class Sprites {
         accountId: account.accountId,
       })
 
-      /*
-       * Logged raw (redacted, truncated) because the count-state semantics
-       * were reverse-engineered from emulators — if ownership ever reads
-       * wrong, this line is the evidence needed to correct it.
-       */
+      // Summarize every seasonal module. Truncating a combined raw response
+      // could discard the current module and its diagnostic information.
       RuntimeLog.info(
         'core/sprites.ts (inventory)',
-        JSON.stringify(response.data).slice(0, 4000)
+        JSON.stringify({ empty: response.data.emptyModuleIds, modules: response.data.inventory.map((module) => ({
+          moduleId: module.moduleId,
+          counts: Object.keys(module.counts ?? {}).length,
+          owned: Object.entries(module.counts ?? {}).filter(([id, count]) => id !== 'Currency_ExtractionPoints' && count >= 2).length,
+          lost: Object.entries(module.counts ?? {}).filter(([id, count]) => id !== 'Currency_ExtractionPoints' && count === 1).length,
+        })) })
       )
 
       return {
@@ -504,15 +673,6 @@ export class Sprites {
         problem: null,
       }
     } catch (error) {
-      if (statusOf(error) === 404) {
-        RuntimeLog.info(
-          'core/sprites.ts (inventory)',
-          'answered 404 — no relic inventory on this account'
-        )
-
-        return { inventory: null, answered: false, problem: null }
-      }
-
       RuntimeLog.error('caught:core/sprites.ts (inventory)', error)
 
       return { inventory: null, answered: false, problem: errorMessage(error) }

@@ -29,6 +29,7 @@ import { useAccountSelectorData } from '../../../components/selectors/accounts/h
 import { useRequestItemDatabase } from '../../../bootstrap/components/load-item-database'
 import { useItemDatabaseStore } from '../../../state/items/database'
 import { questRewardAmount } from '../../../config/constants/fortnite/accolade-xp'
+import { groupDailyQuests } from '../../../features/daily-reroll/quest-groups'
 import { dailyResetLocalTime } from '../../-index/-home/-dashboard-model'
 import { cn } from '../../../lib/utils'
 
@@ -190,9 +191,7 @@ function AccountDailies({
       keep: config.keep,
       ...partial,
     })
-  const shown = quests.filter((quest) =>
-    quest.name.toLowerCase().includes(search.toLowerCase()),
-  )
+  const groups = groupDailyQuests(quests, search)
 
   return (
     <Panel>
@@ -260,7 +259,7 @@ function AccountDailies({
             <SearchField
               label="Find quests"
               onChange={setSearch}
-              placeholder="Search daily quests…"
+              placeholder="Search quests or categories…"
               value={search}
             />
             <span className="text-xs text-muted-foreground">
@@ -287,65 +286,78 @@ function AccountDailies({
             </div>
           </FilterBar>
 
-          <ul className="grid max-h-[28rem] gap-px overflow-y-auto bg-border/40 sm:grid-cols-2 xl:grid-cols-3">
-            {shown.map((quest) => {
-              const kept = config.keep.includes(quest.templateId)
+          <div className="max-h-[28rem] overflow-y-auto">
+            {groups.map(({ category, quests: categoryQuests }) => (
+              <section aria-label={category} key={category}>
+                <PanelHeader
+                  actions={<Chip>{categoryQuests.length} {categoryQuests.length === 1 ? 'quest' : 'quests'}</Chip>}
+                  as="div"
+                  className="bg-muted/50"
+                  compact
+                  title={<h3>{category}</h3>}
+                />
+                <ul aria-label={category} className="grid gap-px bg-border/40 sm:grid-cols-2 xl:grid-cols-3">
+                  {categoryQuests.map((quest) => {
+                    const kept = config.keep.includes(quest.templateId)
 
-              return (
-                <li className="bg-card" key={quest.templateId}>
-                  <button
-                    aria-label={`${kept ? 'Stop keeping' : 'Keep'} ${quest.name}`}
-                    aria-pressed={kept}
-                    className={cn(
-                      'flex h-full w-full items-start gap-3 p-3 text-left transition-colors disabled:opacity-60',
-                      kept ? 'bg-primary/10' : 'hover:bg-accent/30',
-                    )}
-                    disabled={busy}
-                    onClick={() =>
-                      save({
-                        keep: kept
-                          ? config.keep.filter((id) => id !== quest.templateId)
-                          : [...config.keep, quest.templateId],
-                      })
-                    }
-                    type="button"
-                  >
-                    <ItemIcon records={records} size="large" templateId={quest.templateId} />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-start gap-2">
-                        <span className="min-w-0 flex-1 text-ui font-semibold leading-snug">{quest.name}</span>
-                        {kept && (
-                          <Chip tone="accent">
-                            <Lock aria-hidden className="size-3" />
-                            Kept
-                          </Chip>
-                        )}
-                      </span>
-                      {(quest.objectives?.[0]?.description || quest.description) && (
-                        <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">
-                          {quest.objectives?.[0]?.description || quest.description}
-                        </span>
-                      )}
-                      {quest.rewards?.length ? (
-                        <span className="mt-2 flex flex-wrap gap-1.5">
-                          {quest.rewards.slice(0, 3).map((reward) => (
-                            <span
-                              className="figure flex items-center gap-1 rounded-md bg-muted/50 py-0.5 pl-0.5 pr-2 text-xs"
-                              key={reward.item}
-                            >
-                              <ItemIcon records={records} size="small" templateId={reward.item} />
-                              {questRewardAmount(reward.item, reward.quantity).toLocaleString()}
+                    return (
+                      <li className="bg-card" key={quest.templateId}>
+                        <button
+                          aria-label={`${kept ? 'Stop keeping' : 'Keep'} ${quest.name}`}
+                          aria-pressed={kept}
+                          className={cn(
+                            'flex h-full w-full items-start gap-3 p-3 text-left transition-colors disabled:opacity-60',
+                            kept ? 'bg-primary/10' : 'hover:bg-accent/30',
+                          )}
+                          disabled={busy}
+                          onClick={() =>
+                            save({
+                              keep: kept
+                                ? config.keep.filter((id) => id !== quest.templateId)
+                                : [...config.keep, quest.templateId],
+                            })
+                          }
+                          type="button"
+                        >
+                          <ItemIcon records={records} size="large" templateId={quest.templateId} />
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-start gap-2">
+                              <span className="min-w-0 flex-1 text-ui font-semibold leading-snug">{quest.name}</span>
+                              {kept && (
+                                <Chip tone="accent">
+                                  <Lock aria-hidden className="size-3" />
+                                  Kept
+                                </Chip>
+                              )}
                             </span>
-                          ))}
-                        </span>
-                      ) : null}
-                    </span>
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-          {shown.length === 0 && (
+                            {(quest.objectives?.[0]?.description || quest.description) && (
+                              <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">
+                                {quest.objectives?.[0]?.description || quest.description}
+                              </span>
+                            )}
+                            {quest.rewards?.length ? (
+                              <span className="mt-2 flex flex-wrap gap-1.5">
+                                {quest.rewards.slice(0, 3).map((reward) => (
+                                  <span
+                                    className="figure flex items-center gap-1 rounded-md bg-muted/50 py-0.5 pl-0.5 pr-2 text-xs"
+                                    key={reward.item}
+                                  >
+                                    <ItemIcon records={records} size="small" templateId={reward.item} />
+                                    {questRewardAmount(reward.item, reward.quantity).toLocaleString()}
+                                  </span>
+                                ))}
+                              </span>
+                            ) : null}
+                          </span>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
+            ))}
+          </div>
+          {groups.length === 0 && (
             <EmptyState
               className="border-0 bg-transparent py-8"
               title={`No daily quest matches “${search}”.`}

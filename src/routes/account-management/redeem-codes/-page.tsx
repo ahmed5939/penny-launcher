@@ -1,7 +1,7 @@
 import type { ChipTone } from '../../../components/page'
 
 import { UpdateIcon } from '@radix-ui/react-icons'
-import { Ticket } from 'lucide-react'
+import { ArrowRight, Check, ListChecks, Ticket, Trash2, Users } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useEffect, useMemo, useState } from 'react'
 
@@ -9,11 +9,16 @@ import { Button } from '../../../components/ui/button'
 import { Textarea } from '../../../components/ui/textarea'
 import {
   Chip,
+  Callout,
+  EmptyState,
   PageHeader,
   Panel,
+  PanelBody,
   PanelFooter,
   PanelHeader,
   ProgressBar,
+  StatRow,
+  StatTile,
 } from '../../../components/page'
 
 import {
@@ -31,21 +36,20 @@ export function RouteComponent() {
   const { t } = useTranslation(['sidebar', 'account-management'])
 
   return (
-    <>
+    <div className="space-y-5">
       <PageHeader
         icon={Ticket}
         section={t('account-management.title')}
         title={t('account-management.options.redeem-codes')}
-        description="Paste one code per line and redeem them on every account in the title-bar scope."
+        description="Redeem your codes on every account in the title-bar scope."
       />
       <Content />
-    </>
+    </div>
   )
 }
 
 /**
- * Spending codes on several accounts asks twice (§7): the first press arms the
- * button and says how many accounts, the second redeems.
+ * Confirm the accounts before spending codes (§7).
  */
 function Content() {
   const { t } = useTranslation(['account-management', 'general'])
@@ -56,7 +60,7 @@ function Content() {
     isDisabledForm,
     isLoading,
     notifications,
-    parsedSelectedAccounts,
+    targetAccounts,
 
     handleClearForm,
     handleRedeem,
@@ -65,12 +69,13 @@ function Content() {
   const [armed, setArmed] = useState(false)
 
   const codeCount = useMemo(() => parseRedeemCodes(codes).length, [codes])
-  const accountNames = parsedSelectedAccounts.map((account) => account.label)
-  const accountKey = parsedSelectedAccounts.map(({ value }) => value).join()
-  const needsConfirm = parsedSelectedAccounts.length > 1
-  const isConfirming = armed && needsConfirm
+  const accountNames = targetAccounts.map((account) => parseCustomDisplayName(account))
+  const accountKey = targetAccounts.map((account) => account.accountId).join()
+  const confirmTarget =
+    accountNames.length === 1 ? accountNames[0] : `${accountNames.length} accounts`
+  const isConfirming = armed && targetAccounts.length > 0
 
-  /* A different set of accounts or codes is a new question, so start over. */
+  /* Different accounts or codes are a new question, so start over. */
   useEffect(() => {
     setArmed(false)
   }, [accountKey, codes])
@@ -87,7 +92,7 @@ function Content() {
   }, [armed])
 
   const handleRedeemPress = () => {
-    if (needsConfirm && !armed) {
+    if (!armed) {
       setArmed(true)
 
       return
@@ -98,95 +103,146 @@ function Content() {
   }
 
   return (
-    <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
-      <Panel>
+    <div className="space-y-5">
+      <div className="grid items-stretch gap-4 md:grid-cols-[minmax(0,1fr)_20rem]">
+        <Panel className="flex min-w-0 flex-col bg-card/90">
+          <PanelHeader
+            icon={Ticket}
+            title="Enter your codes"
+            description="Paste one code per line. We'll take care of the rest."
+            actions={
+              <Button
+                onClick={() => {
+                  setArmed(false)
+                  handleClearForm()
+                }}
+                variant="ghost"
+                size="sm"
+                disabled={isClearDisabled}
+              >
+                <Trash2 aria-hidden className="size-3.5" />
+                {t('redeem-codes.form.clear-button')}
+              </Button>
+            }
+          />
+          <PanelBody className="flex flex-1 flex-col gap-3">
+            <label className="sr-only" htmlFor="redeem-codes">Codes to redeem, one per line</label>
+            <Textarea
+              id="redeem-codes"
+              aria-describedby="redeem-codes-hint"
+              className="min-h-52 flex-1 resize-y bg-background/70 p-4 font-mono text-sm leading-7 transition-colors focus:border-primary"
+              placeholder={'XXXXX-XXXXX-XXXXX-XXXXX\nXXXXX-XXXXX-XXXXX-XXXXX\nXXXXX-XXXXX-XXXXX-XXXXX'}
+              value={codes}
+              onChange={handleUpdateCodes}
+              disabled={isLoading}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span id="redeem-codes-hint">Hyphens are optional. Duplicate codes are skipped.</span>
+              <span className="inline-flex items-center gap-1.5" role="status">
+                {codeCount > 0 && <Check aria-hidden className="size-3.5 text-success" />}
+                <span className="figure">{codeCount}</span> unique {codeCount === 1 ? 'code' : 'codes'}
+              </span>
+            </div>
+          </PanelBody>
+        </Panel>
+
+        <Panel className="flex min-w-0 flex-col bg-card/90">
+          <PanelHeader icon={Users} title="Ready to redeem" description="Review your selection before redeeming." />
+          <PanelBody className="flex-1 space-y-5">
+            <StatRow className="gap-x-8 [&>*]:min-w-0 [&>*]:flex-1">
+              <StatTile label="Unique codes" value={codeCount} tone={codeCount > 0 ? 'primary' : 'default'} />
+              <StatTile label={targetAccounts.length === 1 ? 'Account' : 'Accounts'} value={targetAccounts.length} />
+            </StatRow>
+            <div className="space-y-2.5">
+              <p className="text-xs text-muted-foreground">
+                {targetAccounts.length > 1 ? 'Accounts in scope' : 'Active account'}
+              </p>
+              {accountNames.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {accountNames.map((name, index) => (
+                    <Chip className="max-w-full bg-surface/80 px-2 py-1 text-foreground" key={targetAccounts[index].accountId}>
+                      <span className="truncate" title={name}>{name}</span>
+                    </Chip>
+                  ))}
+                </div>
+              ) : (
+                <Callout title="Choose an account" tone="info">Select accounts in the title bar to get started.</Callout>
+              )}
+            </div>
+            {isConfirming ? (
+              <div role="status">
+                <Callout title="Confirm your redemption" tone="warning">
+                  Redeem these codes on <span className="break-words font-medium text-foreground">{confirmTarget}</span>? Press confirm to continue.
+                </Callout>
+              </div>
+            ) : (
+              <p className="text-xs leading-relaxed text-muted-foreground">Codes are redeemed on every account in the title-bar scope.</p>
+            )}
+          </PanelBody>
+          <PanelFooter className="flex-col items-stretch">
+            {isConfirming && (
+              <Button
+                onClick={() => setArmed(false)}
+                variant="ghost"
+              >
+                Cancel
+              </Button>
+            )}
+            <Button
+              className="h-10 w-full"
+              onClick={handleRedeemPress}
+              disabled={isDisabledForm}
+              aria-busy={isLoading}
+              variant={isConfirming ? 'destructive' : 'default'}
+            >
+              {isLoading ? (
+                <>
+                  <UpdateIcon aria-hidden className="animate-spin" />
+                  {t('redeem-codes.form.redeeming-button')}
+                </>
+              ) : isConfirming ? (
+                t('redeem-codes.form.confirm-button', {
+                  count: targetAccounts.length,
+                })
+              ) : (
+                <>
+                  {t('redeem-codes.form.redeem-button')}
+                  <ArrowRight aria-hidden className="size-4" />
+                </>
+              )}
+            </Button>
+          </PanelFooter>
+        </Panel>
+      </div>
+
+      <Panel className="bg-card/90">
         <PanelHeader
           compact
-          icon={Ticket}
-          title="Codes"
-          actions={
-            codeCount > 0 && (
-              <span className="text-xs text-muted-foreground">
-                <span className="figure">{codeCount}</span>{' '}
-                {codeCount === 1 ? 'code' : 'codes'}
-              </span>
-            )
-          }
+          icon={ListChecks}
+          title="Redemption results"
+          actions={notifications.length > 0 && <Chip>{isLoading ? 'In progress' : 'Complete'}</Chip>}
         />
-        <Textarea
-          aria-label="Codes to redeem, one per line"
-          className="min-h-40 resize-none rounded-none border-0 bg-transparent px-4 py-3 font-mono text-ui focus-visible:ring-0 focus-visible:ring-offset-0"
-          placeholder={'XXXXX-XXXXX-XXXXX-XXXXX\nOne code per line'}
-          value={codes}
-          onChange={handleUpdateCodes}
-          disabled={isLoading}
-        />
-        <PanelFooter>
-          {/* Who the codes land on, beside the button that spends them. */}
-          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-            {accountNames.length === 0 ? (
-              'Pick accounts in the title bar first.'
-            ) : (
-              <>
-                On{' '}
-                <span className="font-medium text-foreground">
-                  {accountNames.length === 1
-                    ? accountNames[0]
-                    : `${accountNames.length} accounts`}
-                </span>
-              </>
-            )}
-          </span>
-          {isConfirming && (
-            <Button
-              onClick={() => setArmed(false)}
-              variant="ghost"
-            >
-              Cancel
-            </Button>
-          )}
-          <Button
-            onClick={() => {
-              setArmed(false)
-              handleClearForm()
-            }}
-            variant="ghost"
-            disabled={isClearDisabled}
-          >
-            {t('redeem-codes.form.clear-button')}
-          </Button>
-          <Button
-            className="min-w-32"
-            onClick={handleRedeemPress}
-            disabled={isDisabledForm}
-            variant={isConfirming ? 'destructive' : 'default'}
-          >
-            {isLoading ? (
-              <>
-                <UpdateIcon className="animate-spin" />
-                {t('redeem-codes.form.redeeming-button')}
-              </>
-            ) : isConfirming ? (
-              t('redeem-codes.form.confirm-button', {
-                count: parsedSelectedAccounts.length,
-              })
-            ) : (
-              t('redeem-codes.form.redeem-button')
-            )}
-          </Button>
-        </PanelFooter>
+        {notifications.length > 0 ? (
+          <div className="space-y-3 p-4">
+            {notifications.map((item) => (
+              <ResponseItem
+                data={item}
+                key={item.account.accountId}
+              />
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            className="border-0 bg-transparent py-8"
+            icon={Ticket}
+            title="Your results will appear here"
+            description="Add your codes and redeem to see the status for each account."
+          />
+        )}
       </Panel>
-
-      {notifications.length > 0 && (
-        <div className="space-y-3">
-          {notifications.map((item) => (
-            <ResponseItem
-              data={item}
-              key={item.account.accountId}
-            />
-          ))}
-        </div>
-      )}
     </div>
   )
 }
@@ -226,10 +282,11 @@ function ResponseItem({ data }: { data: RedeemCodesData }) {
   ).length
 
   return (
-    <Panel>
+    <Panel className="min-w-0 bg-surface/70">
       <PanelHeader
         as="div"
         compact
+        icon={Users}
         title={parseCustomDisplayName(accountList[data.account.accountId])}
         actions={
           <>
@@ -250,11 +307,14 @@ function ResponseItem({ data }: { data: RedeemCodesData }) {
             className="flex items-center justify-between gap-3 py-2"
             key={`${code.value}-${index}`}
           >
-            <span className="min-w-0 truncate font-mono text-xs">
+            <span className="min-w-0 truncate font-mono text-xs" title={code.value}>
               {code.value}
             </span>
             {code.status === RedeemCodesStatus.LOADING ? (
-              <UpdateIcon className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+              <span role="status" className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                <UpdateIcon aria-hidden className="size-3.5 animate-spin" />
+                {statusesText[RedeemCodesStatus.LOADING]}
+              </span>
             ) : (
               <Chip tone={statusTones[code.status] ?? 'danger'}>
                 {statusesText[code.status] ??

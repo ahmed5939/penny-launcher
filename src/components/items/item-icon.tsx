@@ -9,6 +9,7 @@ import {
 } from '../page/rarity'
 
 import { RarityType } from '../../config/constants/resources'
+import { shopUpgradeItems } from '../../config/constants/shop-items'
 import { artboardStyle } from './artboard'
 import { peglegImageURL } from '../../config/constants/pegleg'
 
@@ -270,6 +271,18 @@ function computeItemArt(
 ): ItemArt {
   const resource = parseResource({ key: templateId, quantity: 1 })
   const record = records ? getItemRecord(records, templateId) : null
+  const upgrade = shopUpgradeItems[templateId.toLowerCase()]
+  if (upgrade) {
+    return {
+      accent: null,
+      frame: assets('sr'),
+      imgUrl: upgrade.imageUrl,
+      largeImgUrl: upgrade.imageUrl,
+      name: record?.name ?? upgrade.name,
+      rarity: RarityType.Legendary,
+      preferName: true,
+    }
+  }
   /*
    * A survivor's template id says only what grade of survivor it is — every
    * unnamed one shares a handful of ids, and PegLeg gives all of them the same

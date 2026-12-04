@@ -13,6 +13,7 @@ import { useGameInstall } from '../../hooks/game-install'
 import { HistoryMenu } from '../../components/menu/history'
 import { Kbd } from '../../components/page'
 import { PennyAvatar } from '../../components/branding/penny-portrait'
+import { pennyDbURL } from '../../config/about/links'
 
 import { useUISidebarHistory } from '../../hooks/ui/sidebars'
 
@@ -47,16 +48,18 @@ export function Header({ onOpenPalette }: { onOpenPalette: () => void }) {
       data-app-focus-region="header"
       tabIndex={-1}
     >
-      <Link
-        to="/"
+      <button
+        type="button"
+        onClick={() => window.electronAPI.openExternalURL(pennyDbURL)}
         className="not-draggable-region group flex items-center gap-2 rounded-lg py-1 pr-1"
-        title="Penny"
+        title="Open pennydb.net in your default browser"
+        aria-label="Open pennydb.net in your default browser"
       >
         <PennyAvatar className="size-[22px] shadow-[0_0_10px_hsl(var(--primary)/0.45)] transition-transform group-hover:scale-105" />
         <span className="brand-text text-title font-bold leading-none tracking-tight max-[760px]:hidden">
           Penny
         </span>
-      </Link>
+      </button>
 
       <button
         type="button"

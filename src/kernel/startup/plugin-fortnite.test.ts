@@ -158,13 +158,13 @@ it('provides an EOS locker read with host-only credentials and filtered data', a
 it('exposes a catalog without granting execution access', async () => {
   plugin.manifest.permissions = []
   const catalog = await dispatchPlugin(plugin, 'mcp.operations', []) as Array<{ operation: string; alwaysConfirmed: boolean }>
-  expect(catalog.map((entry) => entry.operation)).toEqual(expect.arrayContaining(['QueryProfile', 'DisassembleWorldItems', 'ModifyQuickbar', 'ExecuteTerminalCommand', 'RecycleItemBatch']))
+  expect(catalog.map((entry) => entry.operation)).toEqual(expect.arrayContaining(['QueryProfile', 'DisassembleWorldItems', 'ModifyQuickbar', 'RecycleItemBatch']))
   expect(catalog.find((entry) => entry.operation === 'GiftCatalogEntry')?.alwaysConfirmed).toBe(true)
   await expect(command()).rejects.toThrow('Permission')
 })
 it('runs declared commands from API v6 packages without a dialog, on any declared profile', async () => {
   plugin.manifest.apiVersion = 6
-  plugin.manifest.fortnite = { profiles: ['theater0', 'theater2', 'athena'], operations: ['DisassembleWorldItems', 'ModifyQuickbar', 'ExecuteTerminalCommand', 'SomeFutureCommand'] }
+  plugin.manifest.fortnite = { profiles: ['theater0', 'theater2', 'athena'], operations: ['DisassembleWorldItems', 'ModifyQuickbar', 'SomeFutureCommand'] }
   const body = { targetItemIdAndQuantityPairs: [{ itemId: 'item', quantity: 3 }] }
   expect(await dispatchPlugin(plugin, 'mcp.request', ['selected', { operation: 'DisassembleWorldItems', profileId: 'theater2', body }])).toMatchObject({ applied: true, cancelled: false })
   expect(mocks.confirm).not.toHaveBeenCalled()

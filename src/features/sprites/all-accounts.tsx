@@ -25,6 +25,8 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
 
 import { buildSpriteMatrix, filterSpriteMatrix } from './matrix'
+import spriteData from '../../data/sprites.json'
+import { spriteSeasonLabel } from '../../config/fortnite/sprite-modules'
 import { rarityColour, SpriteArt } from './sprite-art'
 
 import { cn, parseCustomDisplayName } from '../../lib/utils'
@@ -171,8 +173,8 @@ export function AllAccountsTab() {
             totals.dust === null
               ? 'No account reported a balance'
               : totals.dustUnknown > 0
-                ? `${totals.dustUnknown.toLocaleString()} ${totals.dustUnknown === 1 ? 'account' : 'accounts'} did not report a balance`
-                : 'Every account counted'
+                ? `${spriteSeasonLabel(spriteData.currentSeason)} balance; ${totals.dustUnknown.toLocaleString()} ${totals.dustUnknown === 1 ? 'account' : 'accounts'} did not report`
+                : `${spriteSeasonLabel(spriteData.currentSeason)} balance, every account counted`
           }
           label="Sprite Dust across accounts"
           value={totals.dust === null ? 'Unavailable' : totals.dust.toLocaleString()}
@@ -184,8 +186,7 @@ export function AllAccountsTab() {
           title="Summon costs are unavailable"
           tone="warning"
         >
-          Could not read Epic’s sprite catalogue ({catalogueError}). Ownership is
-          still accurate; try Refresh for costs.
+          {catalogueError}. Ownership is still accurate; try Refresh for costs.
         </Callout>
       )}
 
