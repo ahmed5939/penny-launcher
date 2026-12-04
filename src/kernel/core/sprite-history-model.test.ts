@@ -50,7 +50,7 @@ function snapshot(
   relics: Record<string, SpriteRelicState>,
   { dust = 500, equipped = null }: { dust?: number | null; equipped?: string | null } = {}
 ): SpriteSnapshot {
-  return { dust, equippedRelicId: equipped, relics, seasons: ['c7s3', 'c7s4', 'c7ms'] }
+  return { dust, equippedRelicId: equipped, equippedSeason: 'c7ms', relics, seasons: ['c7s3', 'c7s4', 'c7ms'] }
 }
 
 const t0 = new Date('2026-09-01T10:00:00Z')
@@ -297,6 +297,14 @@ describe('diffSnapshots', () => {
       'Klombo_Variant_Gold',
     ])
     expect(later.dustDelta).toBe(-1000)
+  })
+
+  it('does not call an equip read from another season\'s module a change', () => {
+    const before = snapshot({}, { equipped: 'CoinPile_Variant_A' })
+    // The current season did not report this time; an older module named its own.
+    const after = { ...before, equippedRelicId: 'Spitfire_Variation_A', equippedSeason: 'c7s3' }
+
+    expect(diffSnapshots(before, after).changes).toEqual([])
   })
 
   it('reads the season fields back from the file', () => {

@@ -45,6 +45,8 @@ export type SpriteSnapshot = {
   /** Seasons the read covered; absent on legacy snapshots. */
   seasons?: Array<string>
   equippedRelicId: string | null
+  /** The season module the equip state came from; absent on legacy snapshots. */
+  equippedSeason?: string | null
   relics: Record<string, SpriteRelicState>
 }
 
@@ -256,6 +258,7 @@ export function snapshotFromCollection(
     dustSeason: collection.spriteDustSeason ?? null,
     seasons: Object.keys(collection.spriteDustBySeason ?? {}),
     equippedRelicId: collection.equippedRelicId,
+    equippedSeason: collection.equippedSeason ?? null,
     relics,
   }
 }
@@ -326,9 +329,12 @@ export function diffSnapshots(
     ? relicKey(previous.equippedRelicId)
     : null
 
-  // A legacy snapshot read the equip from another module; not a change.
+  // Equip states from different modules (a legacy snapshot, or a season
+  // that did not report this time) are not comparable; not a change.
   if (
     previous.seasons &&
+    previous.equippedSeason !== undefined &&
+    previous.equippedSeason === (next.equippedSeason ?? null) &&
     next.equippedRelicId &&
     relicKey(next.equippedRelicId) !== equippedBefore
   ) {
@@ -648,6 +654,9 @@ function readSnapshot(value: unknown): SpriteSnapshot | null {
       ? { dustSeason: value.dustSeason }
       : {}),
     ...(seasons ? { seasons } : {}),
+    ...(typeof value.equippedSeason === 'string' || value.equippedSeason === null
+      ? { equippedSeason: value.equippedSeason }
+      : {}),
     equippedRelicId: stringOrNull(value.equippedRelicId),
     relics,
   }

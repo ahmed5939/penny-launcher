@@ -36,6 +36,12 @@ describe('current sprite catalogue', () => {
     })
     expect(collection.spriteDust).toBe(0)
     expect(collection.spriteDustSeason).toBe(data.currentSeason)
+
+    // An answered module that lists no Dust holds none, rather than "unknown".
+    expect(buildSpriteCollection({}, {
+      inventory: [{ moduleId: current.id, counts: { CoinPile_Variant_A: 2 } }],
+      requestedModuleIds: [current.id],
+    }).spriteDust).toBe(0)
   })
 
   it('takes the equipped sprite from the current season, where None means nothing', () => {

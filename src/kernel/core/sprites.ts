@@ -16,6 +16,7 @@ import { RuntimeLog } from '../runtime-log'
 import { Authentication } from './authentication'
 import { buildSpriteCollection } from './sprite-collection'
 import spriteData from '../../data/sprites.json'
+import { spriteSeasonLabel } from '../../config/fortnite/sprite-modules'
 import { SpriteHistory } from './sprite-history'
 
 import {
@@ -127,6 +128,10 @@ function displayNameOf(account: AccountData) {
  */
 const sweepGapMs = 750
 
+function missingCostsMessage(seasons: Array<string>) {
+  return `${seasons.map(spriteSeasonLabel).join(', ')} summon costs are unavailable — try Refresh.`
+}
+
 /** How many versions past a module's configured one the 404 probe tries. */
 const versionProbeSteps = 4
 
@@ -200,12 +205,20 @@ export class Sprites {
       }
 
       const [catalog, read] = await Promise.all([
-        Sprites.getCatalog(accessToken, refresh).catch((error: unknown) => {
-          RuntimeLog.error('caught:core/sprites.ts (catalog)', error)
-          problems.push(`Catalogue: ${errorMessage(error)}`)
+        Sprites.getCatalog(accessToken, refresh)
+          .then(({ data, missingSeasons }) => {
+            if (missingSeasons.length > 0) {
+              problems.push(`Catalogue: ${missingCostsMessage(missingSeasons)}`)
+            }
 
-          return {}
-        }),
+            return data
+          })
+          .catch((error: unknown) => {
+            RuntimeLog.error('caught:core/sprites.ts (catalog)', error)
+            problems.push(`Catalogue: ${errorMessage(error)}`)
+
+            return {}
+          }),
         Sprites.readInventory(account),
       ])
 
@@ -325,14 +338,20 @@ export class Sprites {
           }
 
           if (catalog === null && catalogueError === undefined) {
-            catalog = await Sprites.getCatalog(accessToken, refresh).catch(
-              (error: unknown) => {
+            catalog = await Sprites.getCatalog(accessToken, refresh)
+              .then(({ data, missingSeasons }) => {
+                if (missingSeasons.length > 0) {
+                  catalogueError = missingCostsMessage(missingSeasons)
+                }
+
+                return data
+              })
+              .catch((error: unknown) => {
                 RuntimeLog.error('caught:core/sprites.ts (catalog)', error)
                 catalogueError = errorMessage(error)
 
                 return null
-              }
-            )
+              })
           }
 
           const read = await Sprites.readInventory(account)
@@ -385,17 +404,16 @@ export class Sprites {
       cached &&
       Date.now() - cached.fetchedAt < Sprites.catalogMaxAgeMs
     ) {
-      return cached.data
+      return { data: cached.data, missingSeasons: [] as Array<string> }
     }
 
-    const { data, complete } = await Sprites.fetchCatalog(accessToken)
+    const { data, missingSeasons } = await Sprites.fetchCatalog(accessToken)
 
-    if (complete && Object.keys(data).length > 0) {
+    if (missingSeasons.length === 0 && Object.keys(data).length > 0) {
       Sprites.catalog = { data, fetchedAt: Date.now() }
     }
 
     if (Object.keys(data).length > 0) {
-
       // Private entries are unreleased; they become news when they ship.
       const listed = Object.entries(data).filter(([, entry]) => !entry?._private)
 
@@ -411,7 +429,7 @@ export class Sprites {
       })
     }
 
-    return data
+    return { data, missingSeasons }
   }
 
   /**
@@ -429,10 +447,12 @@ export class Sprites {
     )
     const data: SpriteCatalogResponse = {}
     const failures: Array<unknown> = []
+    const missingSeasons: Array<string> = []
 
     results.forEach((result, index) => {
       if (result.status === 'rejected') {
         failures.push(result.reason)
+        missingSeasons.push(spriteModules[index].season)
         RuntimeLog.info(
           'core/sprites.ts (catalog)',
           `${spriteModules[index].season} catalogue: ${errorMessage(result.reason)}`
@@ -450,7 +470,7 @@ export class Sprites {
       throw failures[0]
     }
 
-    return { data, complete: failures.length === 0 }
+    return { data, missingSeasons }
   }
 
   /**
@@ -520,7 +540,11 @@ export class Sprites {
 
           return data
         } catch (probeError) {
-          if (statusOf(probeError) !== 404) {
+          // 4xx says the version is not there; only a timeout, 429 or 5xx
+          // says nothing.
+          const status = statusOf(probeError)
+
+          if (!status || status === 429 || status >= 500) {
             inconclusive = true
           }
 

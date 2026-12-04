@@ -75,7 +75,11 @@ export function RecoveryTab({
       ? 'Every sprite this account has encountered is secured.'
       : plan.dust === null
         ? `The inventory did not report a Sprite Dust balance, so how many of your ${plan.lost.length.toLocaleString()} lost sprites it covers is unavailable.`
-        : `You can bring back ${plan.affordableCount.toLocaleString()} of ${plan.lost.length.toLocaleString()} lost sprites with your Sprite Dust.`
+        : knownCount === 0
+          ? `No summon cost is listed for your ${plan.lost.length.toLocaleString()} lost sprites, so what your Sprite Dust covers is unknown.`
+          : plan.unknownCostCount > 0
+            ? `You can bring back ${plan.affordableCount.toLocaleString()} of the ${knownCount.toLocaleString()} lost sprites with a listed cost; ${plan.unknownCostCount.toLocaleString()} more have no cost listed.`
+            : `You can bring back ${plan.affordableCount.toLocaleString()} of ${plan.lost.length.toLocaleString()} lost sprites with your Sprite Dust.`
 
   return (
     <>

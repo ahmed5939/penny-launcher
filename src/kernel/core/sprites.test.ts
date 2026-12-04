@@ -445,7 +445,9 @@ describe('Sprites.request', () => {
     await Sprites.request(account, true)
 
     const payload = mock.send.mock.calls[0][1]
-    expect(payload.errorMessage).toBeUndefined()
+    expect(payload.errorMessage).toBe(
+      'Catalogue: Treasure Hunters summon costs are unavailable — try Refresh.'
+    )
     const water = payload.collection.families.find(
       (family: { family: string }) => family.family === 'Water'
     )

@@ -123,6 +123,8 @@ export type SpriteCollection = {
    * total an older read reported. History only compares like with like.
    */
   spriteDustSeason?: string | null
+  /** The season whose module reported the equip state; null when unknown. */
+  equippedSeason?: string | null
   equippedRelicId: string | null
 }
 
@@ -298,6 +300,7 @@ export function buildSpriteCollection(
   let equippedRelicId: string | null = null
   /** The newest season module that reported its equip state decides it. */
   let equipRank = -Infinity
+  let equippedSeason: string | null = null
   let extractionPoints: number | null = null
   const spriteDustBySeason: Record<string, number | null> = {}
   for (const id of inventory?.requestedModuleIds ?? []) {
@@ -312,6 +315,8 @@ export function buildSpriteCollection(
 
   inventory?.inventory?.forEach((module) => {
     const season = spriteModules.find((known) => known.id === module.moduleId)?.season
+    // An answered module without a Dust entry holds none; Epic lists held items.
+    if (season && spriteDustBySeason[season] == null) spriteDustBySeason[season] = 0
     Object.entries(module.counts ?? {}).forEach(([relicId, count]) => {
       if (relicId === currencyRelicId) {
         extractionPoints = (extractionPoints ?? 0) + (count ?? 0)
@@ -350,9 +355,10 @@ export function buildSpriteCollection(
     // whatever was equipped back then.
     const rank = spriteModules.findIndex((known) => known.id === module.moduleId)
 
-    if (metadata && rank >= equipRank) {
+    if (metadata?.EquippedVariant !== undefined && rank >= equipRank) {
       equipRank = rank
       equippedRelicId = equipped
+      equippedSeason = season ?? null
     }
   })
 
@@ -513,6 +519,7 @@ export function buildSpriteCollection(
       : null,
     spriteDustBySeason,
     equippedRelicId,
+    equippedSeason,
   }
 }
 

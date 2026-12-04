@@ -364,9 +364,11 @@ export function StoreTile({
   records: ItemRecordMap
 }) {
   const { handlePurchase, purchasingOfferId } = actions
-  const grants = offer.preroll ?? offer.itemGrants
-  // Describe the same item the art and name show (`shopOfferPresentation`).
-  const subject = offer.itemGrants[0] ?? offer.preroll?.[0]
+  // The same list `shopOfferPresentation` names, so the badge and the
+  // "+N more" count describe the item the art shows.
+  const grants =
+    offer.itemGrants.length > 0 ? offer.itemGrants : (offer.preroll ?? [])
+  const subject = grants[0]
   const presentation = shopOfferPresentation(offer, records)
   const art = presentation.art
   const name = presentation.name.replace(/^\d+\s*x\s+/i, '')
