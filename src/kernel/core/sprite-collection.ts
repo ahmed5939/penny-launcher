@@ -6,6 +6,7 @@ import type {
 } from '../../types/services/sprites'
 
 import spriteData from '../../data/sprites.json'
+import { spriteModules } from '../../config/fortnite/sprite-modules'
 
 /**
  * Sprites — the collectible companions Battle Royale added in Chapter 7.
@@ -31,6 +32,11 @@ export type SpriteVariantKey =
   | 'cube'
   | 'quack'
   | 'cheatmaster'
+  | 'hacker'
+  | 'reaper'
+  | 'tricktreat'
+  | 'fortune'
+  | 'cursed'
   | string
 
 export type SpriteFamilyData = {
@@ -39,6 +45,9 @@ export type SpriteFamilyData = {
   season: string | null
   ability: string | null
   icons: Partial<Record<SpriteVariantKey, string>>
+  aliases?: Array<string>
+  /** Exact backend ids, including LiquidGold / Jeweled spellings. */
+  relicIds?: Partial<Record<SpriteVariantKey, string>>
 }
 
 export type SpriteData = {
@@ -107,6 +116,8 @@ export type SpriteCollection = {
    * that summons a relic back. Null when the inventory did not say.
    */
   spriteDust: number | null
+  /** Seasonal currencies cannot be spent on another season's sprites. */
+  spriteDustBySeason?: Record<string, number | null>
   equippedRelicId: string | null
 }
 
@@ -123,12 +134,22 @@ const variantLabels: Record<string, string> = {
   cube: 'Cube',
   quack: 'Quack',
   cheatmaster: 'Cheat Master',
+  hacker: 'Loot Hacker',
+  reaper: 'Bounty Hunter',
+  tricktreat: 'Trick or Treat',
+  fortune: 'Fortune',
+  cursed: 'Cursed',
 }
 
 const variantOrder = [
   'base',
+  'fortune',
+  'cursed',
   'gold',
   'cheatmaster',
+  'hacker',
+  'reaper',
+  'tricktreat',
   'candy',
   'galaxy',
   'gem',
@@ -138,6 +159,18 @@ const variantOrder = [
 ]
 
 const rarityOrder = ['mythic', 'legendary', 'epic', 'rare', 'uncommon', 'common']
+
+const familyAliases = new Map(
+  Object.entries(spriteData.families).flatMap(([family, known]) =>
+    ((known as SpriteFamilyData).aliases ?? []).map((alias) => [alias, family] as const)
+  )
+)
+
+const variantAliases: Record<string, string> = {
+  a: 'base', base: 'base', galactic: 'galaxy',
+  liquidgold: 'gold', jeweled: 'fortune',
+  loothacker: 'hacker',
+}
 
 /**
  * `Water_Variant_Gold` → `{ family: 'Water', variant: 'gold' }`.
@@ -151,18 +184,13 @@ export function parseRelicId(relicId: string) {
   const match = relicId.match(/^(.+?)_(?:Variant|Variation)_([A-Za-z0-9]+)$/)
 
   if (!match) {
-    return { family: relicId, variant: 'base' as SpriteVariantKey }
+    return { family: familyAliases.get(relicId) ?? relicId, variant: 'base' as SpriteVariantKey }
   }
 
   const raw = match[2].toLowerCase()
-  const variant =
-    raw === 'a' || raw === 'base'
-      ? 'base'
-      : raw === 'galactic'
-        ? 'galaxy'
-        : raw
+  const variant = variantAliases[raw] ?? raw
 
-  return { family: match[1], variant: variant as SpriteVariantKey }
+  return { family: familyAliases.get(match[1]) ?? match[1], variant: variant as SpriteVariantKey }
 }
 
 export function variantLabel(variant: SpriteVariantKey) {
@@ -262,11 +290,18 @@ export function buildSpriteCollection(
   const inventoryRelicIds = new Map<string, string>()
   let equippedRelicId: string | null = null
   let extractionPoints: number | null = null
+  const spriteDustBySeason: Record<string, number | null> = {}
+  for (const id of inventory?.requestedModuleIds ?? []) {
+    const module = spriteModules.find((module) => module.id === id)
+    if (module) spriteDustBySeason[module.season] = null
+  }
 
   inventory?.inventory?.forEach((module) => {
+    const season = spriteModules.find((known) => known.id === module.moduleId)?.season
     Object.entries(module.counts ?? {}).forEach(([relicId, count]) => {
       if (relicId === currencyRelicId) {
         extractionPoints = (extractionPoints ?? 0) + (count ?? 0)
+        if (season) spriteDustBySeason[season] = (spriteDustBySeason[season] ?? 0) + (count ?? 0)
 
         return
       }
@@ -333,7 +368,7 @@ export function buildSpriteCollection(
 
       if (!spine.has(key)) {
         spine.set(key, {
-          relicId: syntheticRelicId(family, variant),
+          relicId: known.relicIds?.[variant] ?? syntheticRelicId(family, variant),
           family,
           variant,
           summonCost: null,
@@ -444,7 +479,28 @@ export function buildSpriteCollection(
     ownedVariants: all.filter((item) => item.owned).length,
     lostVariants: all.filter((item) => item.lost).length,
     masteredVariants: all.filter((item) => item.mastered).length,
-    spriteDust: extractionPoints,
+    spriteDust: spriteData.currentSeason in spriteDustBySeason
+      ? spriteDustBySeason[spriteData.currentSeason]
+      : extractionPoints,
+    spriteDustBySeason,
     equippedRelicId,
+  }
+}
+
+/** Keep ownership counters and the spending balance in the same season. */
+export function selectSpriteSeason(collection: SpriteCollection, season: string): SpriteCollection {
+  if (season === 'all') return collection
+  const families = collection.families.filter((family) => family.season === season)
+  const entries = families.flatMap((family) => family.variants)
+  return {
+    ...collection,
+    families,
+    totalVariants: entries.length,
+    ownedVariants: entries.filter((entry) => entry.owned).length,
+    lostVariants: entries.filter((entry) => entry.lost).length,
+    masteredVariants: entries.filter((entry) => entry.mastered).length,
+    spriteDust: collection.spriteDustBySeason && season in collection.spriteDustBySeason
+      ? collection.spriteDustBySeason[season]
+      : collection.spriteDust,
   }
 }

@@ -10,7 +10,6 @@ it('describes known operations and flags the ones that always ask', () => {
     properties: { slotIndex: { type: 'integer', minimum: 0, maximum: 1 } },
   })
   expect(catalog.find((entry) => entry.operation === 'DisassembleWorldItems')).toMatchObject({ profiles: ['theater0', 'theater1', 'theater2'], bodySchema: { type: 'object', additionalProperties: true } })
-  expect(catalog.find((entry) => entry.operation === 'ExecuteTerminalCommand')?.profiles).toEqual(['athena'])
   expect(catalog.filter((entry) => entry.alwaysConfirmed).map((entry) => entry.operation)).toEqual([...PLUGIN_MCP_CONFIRMED_OPERATIONS])
   expect(catalog.find((entry) => entry.operation === 'QueryProfile')?.permission).toBe('fortnite:profiles')
 })

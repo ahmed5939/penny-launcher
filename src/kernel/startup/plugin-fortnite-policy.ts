@@ -63,7 +63,6 @@ export const pluginMCPPolicy: Record<string, Policy> = {
   SkipTutorial: command('Skip the Save the World tutorial.'),
   StorageTransfer: command('Move items between the backpack and storage.',
     z.object({ transferOperations: z.array(z.object({ itemId: id, quantity: z.number().int().min(1), toStorage: z.boolean() })).min(1).max(1000) }), ['theater0']),
-  ExecuteTerminalCommand: command('Submit an in-game Admin Panel (lobby hack) code.', z.object({ command: z.string().min(1).max(256) }), ['athena']),
   RedeemSTWAccoladeTokens: command('Redeem Save the World accolade tokens for Battle Royale XP.', empty, ['athena']),
   DisassembleWorldItems: passthrough('Disassemble backpack items into crafting materials.', theaters),
   ModifyQuickbar: passthrough('Change the in-game quickbar slots.', theaters),

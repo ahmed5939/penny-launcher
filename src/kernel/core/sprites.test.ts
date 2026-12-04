@@ -409,6 +409,19 @@ describe('Sprites.request', () => {
     expect(mock.record).not.toHaveBeenCalled()
   })
 
+  it('does not turn a missing seasonal inventory endpoint into all-unowned sprites', async () => {
+    mock.getSpriteCatalog.mockResolvedValue({ data: catalog })
+    mock.getSpriteInventory.mockRejectedValue({ response: { status: 404 } })
+
+    await Sprites.request(account, true)
+
+    expect(mock.send.mock.calls[0][1]).toMatchObject({
+      collection: null,
+      errorMessage: 'Collection: Sprite inventory is unavailable (404). Try Refresh.',
+    })
+    expect(mock.record).not.toHaveBeenCalled()
+  })
+
   it('keeps the collection when only the catalogue cannot be read', async () => {
     mock.getSpriteCatalog.mockRejectedValue(new Error('Catalogue is down'))
     mock.getSpriteInventory.mockResolvedValue({ data: inventory })

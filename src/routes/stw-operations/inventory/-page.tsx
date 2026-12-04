@@ -315,7 +315,11 @@ function KindPage({ kind }: { kind: ItemKind }) {
   const updateFilters = useInventoryStore((state) => state.updateFilters)
   const clearSelection = useInventoryStore((state) => state.clearSelection)
 
-  /* The route sets this before render; this covers arriving by any other way. */
+  /*
+   * Only the mounted page selects a kind. A route's beforeLoad also runs on
+   * hover preload, which would hide this page and clear its search/selection
+   * before navigation. A layout effect settles the kind before paint.
+   */
   useLayoutEffect(() => {
     if (current !== kind) {
       updateFilters({ kinds: [kind] })

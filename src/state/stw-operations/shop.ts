@@ -1,11 +1,13 @@
 import type {
   ShopCatalogPayload,
   ShopEntry,
-  ShopSection,
   ShopView,
 } from '../../kernel/core/shop'
 
 import { create } from 'zustand'
+
+/** Navigation groups; offers retain their individual event/weekly sections. */
+export type ShopTab = 'llamas' | 'items'
 
 export type ShopState = {
   data: Record<string, ShopEntry>
@@ -13,7 +15,7 @@ export type ShopState = {
   isOpening: boolean
   /** Offer id currently being bought, so only that button spins. */
   purchasingOfferId: string | null
-  section: ShopSection
+  section: ShopTab
   selectedAccounts: Array<string>
   view: ShopView
   catalog: ShopCatalogPayload | null
@@ -25,7 +27,7 @@ export type ShopState = {
   updateLoading: (value: boolean) => void
   updateOpening: (value: boolean) => void
   updatePurchasing: (offerId: string | null) => void
-  updateSection: (section: ShopSection) => void
+  updateSection: (section: ShopTab) => void
   updateView: (view: ShopView) => void
   updateCatalog: (catalog: ShopCatalogPayload) => void
   updateCatalogLoading: (value: boolean) => void

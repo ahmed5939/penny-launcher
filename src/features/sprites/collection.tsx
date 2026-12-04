@@ -11,6 +11,8 @@ import { Coins, Ghost, Sparkles, Star } from 'lucide-react'
 
 import { spriteIconUrl } from '../../sprite-images'
 import { describeRelic } from '../../kernel/core/sprite-history-model'
+import spriteData from '../../data/sprites.json'
+import { selectSpriteSeason } from '../../kernel/core/sprite-collection'
 
 import {
   Callout,
@@ -42,6 +44,7 @@ const ownershipOptions: Array<SegmentedOption<Ownership>> = [
 const seasonLabels: Record<string, string> = {
   c7s3: 'Ch. 7 S3',
   c7s4: 'Ch. 7 S4',
+  c7ms: 'Treasure Hunters',
 }
 
 const keyOf = (entry: Pick<SpriteEntry, 'family' | 'variant'>) =>
@@ -67,8 +70,15 @@ export function CollectionTab({
 }) {
   const [ownership, setOwnership] = useState<Ownership>('all')
   const [query, setQuery] = useState('')
+  const [season, setSeason] = useState(spriteData.currentSeason)
 
-  const families = collection?.families ?? []
+  const seasonCollection = collection ? selectSpriteSeason(collection, season) : null
+  const families = seasonCollection?.families ?? []
+  const dust = seasonCollection?.spriteDust ?? null
+  const entries = families.flatMap((family) => family.variants)
+  const ownedCount = entries.filter((entry) => entry.owned).length
+  const masteredCount = entries.filter((entry) => entry.mastered).length
+  const lostCount = entries.filter((entry) => entry.lost).length
   const completeCount = families.filter((family) => family.complete).length
 
   /*
@@ -138,21 +148,21 @@ export function CollectionTab({
 
       <StatRow>
         <StatTile
-          hint={`of ${collection.totalVariants.toLocaleString()} released`}
+          hint={`of ${entries.length.toLocaleString()} released`}
           icon={Sparkles}
           label="Owned"
-          value={collection.ownedVariants.toLocaleString()}
+          value={ownedCount.toLocaleString()}
         />
         <StatTile
           icon={Star}
           label="Mastered"
-          value={collection.masteredVariants.toLocaleString()}
+          value={masteredCount.toLocaleString()}
         />
         <StatTile
           hint="Encountered but not secured"
           label="Lost"
-          tone={collection.lostVariants > 0 ? 'warning' : 'default'}
-          value={collection.lostVariants.toLocaleString()}
+          tone={lostCount > 0 ? 'warning' : 'default'}
+          value={lostCount.toLocaleString()}
         />
         <StatTile
           hint={`of ${families.length.toLocaleString()} sprites`}
@@ -166,16 +176,16 @@ export function CollectionTab({
         />
         <StatTile
           hint={
-            collection.spriteDust === null
+            dust === null
               ? 'Unavailable — the inventory did not say'
-              : 'Summons lost sprites back'
+              : season === 'all' ? 'Treasure Hunters balance' : 'This season’s balance'
           }
           icon={Coins}
           label="Sprite Dust"
           value={
-            collection.spriteDust === null
+            dust === null
               ? '—'
-              : collection.spriteDust.toLocaleString()
+              : dust.toLocaleString()
           }
         />
       </StatRow>
@@ -194,6 +204,17 @@ export function CollectionTab({
           title="Collection"
         />
         <FilterBar className="px-4">
+          <Segmented
+            label="Season"
+            onChange={setSeason}
+            options={[
+              { label: seasonLabels[spriteData.currentSeason], value: spriteData.currentSeason },
+              { label: 'Ch. 7 S4', value: 'c7s4' },
+              { label: 'Ch. 7 S3', value: 'c7s3' },
+              { label: 'All seasons', value: 'all' },
+            ]}
+            value={season}
+          />
           <Segmented
             label="Ownership"
             onChange={setOwnership}

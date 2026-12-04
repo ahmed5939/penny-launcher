@@ -34,6 +34,8 @@ export const peglegResourcesBaseURL = `https://raw.githubusercontent.com/${pegle
  * `Ammo` and `WorldItem` are tiny (17 and 6 rows) and are the only source of
  * the ammunition and wood/stone/metal names and icons the backpack, storage
  * and reward screens show.
+ * `Token` names permanent upgrades such as Armory Slots; `CampaignHeroLoadout`
+ * supplies the purchasable Hero Loadout's name and exported icon.
  */
 export const peglegNamedItemFiles = [
   'Ability',
@@ -41,6 +43,7 @@ export const peglegNamedItemFiles = [
   'Alteration',
   'Ammo',
   'CardPack',
+  'CampaignHeroLoadout',
   'Defender',
   'Gadget',
   'Hero',
@@ -48,6 +51,7 @@ export const peglegNamedItemFiles = [
   'Quest',
   'Schematic',
   'TeamPerk',
+  'Token',
   'Trap',
   'Worker',
   'WorkerPortrait',

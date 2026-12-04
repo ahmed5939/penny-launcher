@@ -42,6 +42,8 @@ export type SpriteInventoryModule = {
 }
 
 export type SpriteInventoryResponse = {
+  /** Added by Penny after all requested seasonal reads succeed. */
+  requestedModuleIds?: Array<string>
   accountId?: string
   deploymentId?: string
   domain?: string

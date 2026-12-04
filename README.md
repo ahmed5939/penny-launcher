@@ -68,6 +68,14 @@ npm run lint       # lint the codebase
 npm run typecheck  # typecheck the codebase
 ```
 
+Sprite display data and artwork can be refreshed with
+`node scripts/update-sprites.mjs`. The script reads the public
+[FN API sprite catalogue](https://fn-api.cc/docs) extracted from Fortnite's
+game files and downloads only missing sprite icons. It also accepts a saved
+API JSON response as its first argument. Review the generated data before
+committing. Account ownership, mastery and summon costs continue to come
+directly from Epic's authenticated game services when the app runs.
+
 Releases are automated: pushing a `v*` tag (matching the version in `package.json`) builds the Windows installer on GitHub Actions and creates a draft GitHub release.
 
 ## Credits

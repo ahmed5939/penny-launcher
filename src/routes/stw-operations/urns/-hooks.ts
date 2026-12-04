@@ -4,7 +4,7 @@ import type {
 } from '../../../components/ui/extended/combobox/hooks'
 import type { QuestEntry } from '../../../kernel/core/quests'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   useGetAutoPinUrnActions,
@@ -30,6 +30,9 @@ export function useData() {
   useRequestItemDatabase()
 
   const { accountsArray, accountList } = useGetAccounts()
+  const accountListRef = useRef(accountList)
+  accountListRef.current = accountList
+  const requestedAccounts = useRef(new Set<string>())
   const { selectedAccounts } = useGetAutoPinUrnData()
   const { addAccount, removeAccount, updateAccount } =
     useGetAutoPinUrnActions()
@@ -39,18 +42,19 @@ export function useData() {
   >({})
 
   const requestAccountQuests = useCallback(
-    (accountId: string) => {
-      const account = accountList[accountId]
+    (accountId: string, retry = false) => {
+      const account = accountListRef.current[accountId]
 
-      if (!account) return
+      if (!account || (!retry && requestedAccounts.current.has(accountId))) return
 
+      requestedAccounts.current.add(accountId)
       setAvailableQuests((current) => ({
         ...current,
         [accountId]: { status: 'loading' },
       }))
       window.electronAPI.requestQuests(account)
     },
-    [accountList]
+    []
   )
 
   const options = accountsArray
@@ -84,7 +88,6 @@ export function useData() {
               value: true,
             })
           })
-          requestAccountQuests(accountId)
         })
       }
     )
@@ -94,10 +97,12 @@ export function useData() {
     return () => {
       listener.removeListener()
     }
-  }, [accountList, requestAccountQuests])
+  }, [addAccount])
 
   useEffect(() => {
     const listener = window.electronAPI.responseQuests(async (response) => {
+      if (!requestedAccounts.current.has(response.accountId)) return
+
       setAvailableQuests((current) => ({
         ...current,
         [response.accountId]: response.errorMessage
@@ -110,6 +115,14 @@ export function useData() {
       listener.removeListener()
     }
   }, [])
+
+  // Roster updates (including token refreshes during a quest request) must
+  // not reload saved pins or replace a loaded quest list with its spinner.
+  useEffect(() => {
+    Object.keys(selectedAccounts).forEach((accountId) => {
+      requestAccountQuests(accountId)
+    })
+  }, [accountList, selectedAccounts, requestAccountQuests])
 
   const customFilter: ComboboxProps['customFilter'] = (
     _value,
@@ -129,10 +142,16 @@ export function useData() {
   const onSelectItem = (accountId: string) => {
     addAccount(accountId)
     window.electronAPI.autoPinUrnsAdd(accountId)
-    requestAccountQuests(accountId)
   }
 
   const handleRemoveAccount = (accountId: string) => () => {
+    requestedAccounts.current.delete(accountId)
+    setAvailableQuests((current) => {
+      const next = { ...current }
+      delete next[accountId]
+
+      return next
+    })
     removeAccount(accountId)
     window.electronAPI.autoPinUrnsRemove(accountId)
   }
@@ -218,6 +237,6 @@ export function useData() {
     handleRemoveAccount,
     handleUpdateAccount,
     onSelectItem,
-    retry: requestAccountQuests,
+    retry: (accountId: string) => requestAccountQuests(accountId, true),
   }
 }

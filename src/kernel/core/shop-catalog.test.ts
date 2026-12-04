@@ -65,7 +65,8 @@ describe('parsePennyDBShop', () => {
         stw_storefront: [
           {
             offerId: 'gold-1',
-            title: '[VIRTUAL]1 x Copper Judge for 600 GameItem : AccountResource:eventcurrency_scaling',
+            title:
+              '[VIRTUAL]1 x Copper Judge for 600 GameItem : AccountResource:eventcurrency_scaling',
             name: 'Judge',
             price: 600,
             currency: 'AccountResource:eventcurrency_scaling',
@@ -84,5 +85,28 @@ describe('parsePennyDBShop', () => {
   it('returns an empty list when PennyDB sends nothing', () => {
     expect(parsePennyDBShop(undefined)).toEqual([])
     expect(parsePennyDBShop({ storefronts: {} })).toEqual([])
+  })
+
+  it('replaces raw Token and CampaignHeroLoadout titles with catalog display names', () => {
+    const [storefront] = parsePennyDBShop({
+      storefronts: {
+        stw_event_storefront: [
+          {
+            offerId: 'armory',
+            title: 'Token:accountinventorybonus',
+            name: 'Armory Slot',
+          },
+          {
+            offerId: 'loadout',
+            title: 'CampaignHeroLoadout',
+            name: 'Hero Loadout Slot',
+          },
+        ],
+      },
+    })
+    expect(storefront.offers.map((offer) => offer.name)).toEqual([
+      'Armory Slot',
+      'Hero Loadout Slot',
+    ])
   })
 })

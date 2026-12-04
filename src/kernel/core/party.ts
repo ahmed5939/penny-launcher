@@ -276,7 +276,6 @@ export class Party {
           }, {} as FriendRecord)
 
         await DataDirectory.updateFriendsFile(orderedData)
-        await Party.loadFriends()
 
         MainWindow.instance.webContents.send(
           ElectronAPIEventKeys.PartyAddNewFriendActionNotification,
@@ -457,7 +456,6 @@ export class Party {
           })
 
           await DataDirectory.updateFriendsFile(data.friends)
-          await Party.loadFriends()
         }
       }
 
@@ -492,7 +490,6 @@ export class Party {
       )
 
       await DataDirectory.updateFriendsFile(newList)
-      await Party.loadFriends()
 
       status = true
 

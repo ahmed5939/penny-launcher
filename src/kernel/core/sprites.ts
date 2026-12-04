@@ -463,9 +463,8 @@ export class Sprites {
   }
 
   /**
-   * The inventory is best-effort: an account that has never played this
-   * season still gets the full catalogue, shown as all-missing, rather than
-   * an error page.
+   * A successful empty inventory means no collection. Failed seasonal reads
+   * cannot establish ownership and must not be shown as all-missing.
    */
   private static async readInventory(
     account: AccountData
@@ -488,14 +487,16 @@ export class Sprites {
         accountId: account.accountId,
       })
 
-      /*
-       * Logged raw (redacted, truncated) because the count-state semantics
-       * were reverse-engineered from emulators — if ownership ever reads
-       * wrong, this line is the evidence needed to correct it.
-       */
+      // Summarize every seasonal module. Truncating a combined raw response
+      // could discard the current module and its diagnostic information.
       RuntimeLog.info(
         'core/sprites.ts (inventory)',
-        JSON.stringify(response.data).slice(0, 4000)
+        JSON.stringify({ modules: response.data.inventory.map((module) => ({
+          moduleId: module.moduleId,
+          counts: Object.keys(module.counts ?? {}).length,
+          owned: Object.entries(module.counts ?? {}).filter(([id, count]) => id !== 'Currency_ExtractionPoints' && count >= 2).length,
+          lost: Object.entries(module.counts ?? {}).filter(([id, count]) => id !== 'Currency_ExtractionPoints' && count === 1).length,
+        })) })
       )
 
       return {
@@ -507,10 +508,14 @@ export class Sprites {
       if (statusOf(error) === 404) {
         RuntimeLog.info(
           'core/sprites.ts (inventory)',
-          'answered 404 — no relic inventory on this account'
+          'answered 404 — ownership could not be determined'
         )
 
-        return { inventory: null, answered: false, problem: null }
+        return {
+          inventory: null,
+          answered: false,
+          problem: 'Sprite inventory is unavailable (404). Try Refresh.',
+        }
       }
 
       RuntimeLog.error('caught:core/sprites.ts (inventory)', error)

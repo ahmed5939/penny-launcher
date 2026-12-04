@@ -3,6 +3,7 @@ import { create as createAxios } from 'axios'
 import { Manifest } from '../../kernel/core/manifest'
 
 import { eosDeploymentId } from './locker'
+export { spriteModules } from '../../config/fortnite/sprite-modules'
 
 /**
  * Sprites — Battle Royale's extractable companions — are "relics" to the
@@ -29,9 +30,6 @@ export const spriteModuleVersion = '13'
  * few covers a patch landing before Penny does.
  */
 export const spriteModuleVersionCandidates = [14, 15, 16, 17]
-
-/** Read ownership across schema versions so older and newer relics appear. */
-export const spriteModuleFilter = `${spriteModuleId}:*`
 
 export const spriteInventoryService = createAxios({
   timeout: 20_000,

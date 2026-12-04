@@ -5,9 +5,13 @@ import { Fragment, useMemo, useState } from 'react'
 import { Ghost, Sparkles } from 'lucide-react'
 
 import { planSpriteRecovery } from '../../kernel/core/sprite-plan'
+import { selectSpriteSeason } from '../../kernel/core/sprite-collection'
+import spriteData from '../../data/sprites.json'
 
 import {
   EmptyState,
+  FilterBar,
+  Segmented,
   Pager,
   Panel,
   PanelBody,
@@ -38,9 +42,10 @@ export function RecoveryTab({
   collection: SpriteCollection | null
   isLoading: boolean
 }) {
+  const [season, setSeason] = useState(spriteData.currentSeason)
   const plan = useMemo(
-    () => (collection ? planSpriteRecovery(collection) : null),
-    [collection]
+    () => (collection ? planSpriteRecovery(selectSpriteSeason(collection, season)) : null),
+    [collection, season]
   )
   const [page, setPage] = useState(0)
 
@@ -73,6 +78,18 @@ export function RecoveryTab({
 
   return (
     <>
+      <FilterBar>
+        <Segmented
+          label="Recovery season"
+          onChange={(next) => { setSeason(next); setPage(0) }}
+          options={[
+            { label: 'Treasure Hunters', value: spriteData.currentSeason },
+            { label: 'Ch. 7 S4', value: 'c7s4' },
+            { label: 'Ch. 7 S3', value: 'c7s3' },
+          ]}
+          value={season}
+        />
+      </FilterBar>
       <StatRow>
         <StatTile
           hint={plan.dust === null ? 'The inventory did not say' : 'Your balance'}
