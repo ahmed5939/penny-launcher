@@ -40,7 +40,7 @@ describe('reward accounting and recycling', () => {
 })
 describe('vehicle and hero selection', () => {
   const items: Items = {
-    unlock: { templateId: 'HomebaseNode:questreward_expedition_dirtbike1' },
+    unlock: { templateId: 'HomebaseNode:questreward_expedition_dirtbike' },
     hero: { templateId: 'Hero:hid_ninja_sr_t01', attributes: { level: 1 } },
   }
   it('uses actual power and criteria multipliers', () => {
@@ -58,5 +58,23 @@ describe('vehicle and hero selection', () => {
   })
   it('does not launch below the 80 percent threshold', () => {
     expect(selectTeam(items, 'Expedition:x', { expedition_max_target_power: 100 }).heroIds).toEqual([])
+  })
+  it('fills only the seats the account has unlocked', () => {
+    // Four 12-power heroes; more seats would always add power.
+    const heroes: Items = Object.fromEntries(['a', 'b', 'c', 'd'].map((id) =>
+      [id, { templateId: 'Hero:hid_commando_sr_t01', attributes: { level: 1 } }]))
+    const air = 'Expedition:expedition_air_supplyrun_long_t01'
+    const node = (n = '') => ({ templateId: `HomebaseNode:questreward_expedition_helicopter${n}` })
+
+    // The first node carries no number: it is one seat, not the full four.
+    const first = selectTeam({ ...heroes, h1: node() }, air, { expedition_max_target_power: 15 })
+    expect(first.squadId).toBe('Squad_Expedition_ExpeditionSquadSix')
+    expect(first.heroIds).toHaveLength(1)
+
+    const second = selectTeam({ ...heroes, h1: node(), h2: node('2') }, air, { expedition_max_target_power: 30 })
+    expect(second.heroIds).toHaveLength(2)
+
+    const all = selectTeam({ ...heroes, h1: node(), h2: node('2'), h3: node('3'), h4: node('4') }, air, { expedition_max_target_power: 60 })
+    expect(all.heroIds).toHaveLength(4)
   })
 })
