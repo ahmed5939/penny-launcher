@@ -93,10 +93,13 @@ export function selectTeam(items: Items, templateId: string, attributes: Record<
   const vehicle = /\.(air|sea|land)\./.exec(slot)?.[1] ?? (templateId.includes('_air_') ? 'air' : templateId.includes('_sea_') ? 'sea' : 'land')
   const occupied = new Set(Object.values(items).filter((i) => i.templateId.startsWith('Expedition:') && i.attributes?.expedition_end_time).map((i) => String(i.attributes?.expedition_squad_id).toLowerCase()))
   const candidates = vehicles.map(([name, suffix, mode, capacity]) => {
+    // Each node unlocks one more seat: `…_helicopter` is the first (no
+    // number), then `…_helicopter2` up to the vehicle's capacity.
+    const node = new RegExp(`^homebasenode:questreward_expedition_${name}(\\d*)$`)
     let unlocked = 0
     Object.values(items).forEach((i) => {
-      const prefix = `homebasenode:questreward_expedition_${name}`
-      if (i.templateId.toLowerCase().startsWith(prefix)) unlocked = Math.max(unlocked, Number(/(\d+)$/.exec(i.templateId)?.[1] ?? capacity))
+      const match = node.exec(i.templateId.toLowerCase())
+      if (match) unlocked = Math.max(unlocked, Number(match[1] || 1))
     })
     return { squadId: `Squad_Expedition_ExpeditionSquad${suffix}`, slots: Math.min(capacity, unlocked), mode }
   }).filter((v) => v.mode.toLowerCase() === vehicle && v.slots > 0 && !occupied.has(v.squadId.toLowerCase())).sort((a, b) => b.slots - a.slots)
