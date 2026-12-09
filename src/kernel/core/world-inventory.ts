@@ -7,7 +7,13 @@ async function accessTokenFor(accountId: string) {
   const account = AccountsManager.getAccounts().get(accountId)
   if (!account) throw new UserError('Select a linked account.')
   const accessToken = await Authentication.verifyAccessToken(account)
-  if (!accessToken) throw new UserError('Epic authentication expired. Sign in again.')
+  if (!accessToken) {
+    throw new UserError(
+      Authentication.wasConnectivityError?.(accountId)
+        ? 'Could not reach Epic. Check your connection and try again.'
+        : 'Epic authentication expired. Sign in again.'
+    )
+  }
   return accessToken
 }
 export async function requestWorldInventory(accountId: string, location: WorldInventoryLocation) {

@@ -107,7 +107,14 @@ export class OpenLlamas {
     try {
       const accessToken = await Authentication.verifyAccessToken(account)
 
-      if (!accessToken) return { ok: false, error: 'Epic sign-in expired. Sign in again, then Refresh.' }
+      if (!accessToken) {
+        return {
+          ok: false,
+          error: Authentication.wasConnectivityError?.(account.accountId)
+            ? 'Could not reach Epic. Check your connection, then Refresh.'
+            : 'Epic sign-in expired. Sign in again, then Refresh.',
+        }
+      }
 
       const response = await getQueryProfile({ accessToken, accountId: account.accountId })
       const preview = buildPreview(account.accountId, randomUUID(), campaignItems(account.accountId, response.data))

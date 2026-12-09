@@ -39,7 +39,123 @@ import {
 import { LauncherAuthError } from '../../lib/validations/schemas/fortnite/auth'
 import { accountDataSchema } from '../../lib/validations/schemas/accounts'
 
+const connectivityErrorCodes = new Set([
+  'ECONNABORTED',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EAI_NODATA',
+  'ENETDOWN',
+  'ENETUNREACH',
+  'EHOSTDOWN',
+  'EHOSTUNREACH',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EPIPE',
+  'ENOTCONN',
+  'ERR_NETWORK',
+  'ERR_INTERNET_DISCONNECTED',
+  'ERR_NAME_NOT_RESOLVED',
+  'ERR_CONNECTION_RESET',
+  'ERR_CONNECTION_REFUSED',
+  'ERR_CONNECTION_TIMED_OUT',
+  'ERR_NETWORK_CHANGED',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_SOCKET',
+])
+
+const connectivityRetryDelaysMs = [1_000, 2_000]
+const fastFailureThresholdMs = 5_000
+
+export function isConnectivityError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    return false
+  }
+
+  const record = error as {
+    code?: unknown
+    status?: unknown
+    response?: { status?: unknown } | null
+    cause?: unknown
+    errors?: Array<unknown>
+  }
+
+  // Any HTTP response from the server means connectivity succeeded and the
+  // server itself returned an error (400, 401, 429, 5xx, etc.).
+  if (record.response != null || typeof record.status === 'number') {
+    return false
+  }
+
+  if (record.code === 'ERR_CANCELED') {
+    return false
+  }
+
+  if (isAxiosError(error) && !error.response) {
+    return true
+  }
+
+  if (
+    typeof record.code === 'string' &&
+    connectivityErrorCodes.has(record.code)
+  ) {
+    return true
+  }
+
+  if (record.cause && isConnectivityError(record.cause)) {
+    return true
+  }
+
+  if (
+    Array.isArray(record.errors) &&
+    record.errors.length > 0 &&
+    record.errors.every((entry) => isConnectivityError(entry))
+  ) {
+    return true
+  }
+
+  return false
+}
+
+async function runWithConnectivityRetry<Result>(
+  operation: () => Promise<Result>,
+  retryDelaysMs: ReadonlyArray<number> = connectivityRetryDelaysMs
+): Promise<Result> {
+  for (let attempt = 0; ; attempt += 1) {
+    const startedAt = Date.now()
+
+    try {
+      return await operation()
+    } catch (error) {
+      const elapsedMs = Date.now() - startedAt
+      const delayMs = retryDelaysMs[attempt]
+
+      if (
+        !isConnectivityError(error) ||
+        delayMs === undefined ||
+        elapsedMs >= fastFailureThresholdMs
+      ) {
+        throw error
+      }
+
+      await new Promise<void>((resolve) => setTimeout(resolve, delayMs))
+    }
+  }
+}
+
 export class Authentication {
+  private static pendingVerifications = new Map<
+    string,
+    Promise<string | null>
+  >()
+  private static connectivityFailures = new Set<string>()
+  static retryDelaysMs: ReadonlyArray<number> = connectivityRetryDelaysMs
+
+  static wasConnectivityError(accountId: string) {
+    return Authentication.connectivityFailures.has(accountId)
+  }
+
   static async authorization(code: string) {
     try {
       const responseAuthorization =
@@ -281,8 +397,44 @@ export class Authentication {
   }
 
   static async verifyAccessToken(account: AccountData) {
+    const existing = Authentication.pendingVerifications.get(account.accountId)
+
+    if (existing) {
+      return existing
+    }
+
+    const verification = Authentication.performVerifyAccessToken(
+      account
+    ).finally(() => {
+      if (
+        Authentication.pendingVerifications.get(account.accountId) ===
+        verification
+      ) {
+        Authentication.pendingVerifications.delete(account.accountId)
+      }
+    })
+
+    Authentication.pendingVerifications.set(account.accountId, verification)
+
+    return verification
+  }
+
+  private static async performVerifyAccessToken(account: AccountData) {
     const currentAccount =
       AccountsManager.getAccountById(account.accountId) ?? account
+
+    Authentication.connectivityFailures.delete(currentAccount.accountId)
+
+    const sendSync = (data: Partial<AccountData>) => {
+      const window = MainWindow.instance
+
+      if (window && !window.isDestroyed()) {
+        window.webContents.send(ElectronAPIEventKeys.SyncAccessToken, {
+          data,
+          accountId: currentAccount.accountId,
+        } as SyncAccountDataResponse)
+      }
+    }
 
     const syncAccessToken = (data: {
       accessToken: string | null
@@ -295,17 +447,30 @@ export class Authentication {
       }
 
       AccountsManager.syncAccount(currentAccount.accountId, data)
-
-      MainWindow.instance.webContents.send(
-        ElectronAPIEventKeys.SyncAccessToken,
-        {
-          data: newData,
-          accountId: currentAccount.accountId,
-        } as SyncAccountDataResponse
-      )
+      sendSync(newData)
     }
+
+    const preserveOnConnectivityFailure = () => {
+      Authentication.connectivityFailures.add(currentAccount.accountId)
+      const latestAccount =
+        AccountsManager.getAccountById(currentAccount.accountId) ??
+        currentAccount
+      const fallbackStatus =
+        latestAccount.authStatus && latestAccount.authStatus !== 'checking'
+          ? latestAccount.authStatus
+          : 'unknown'
+
+      sendSync({
+        authStatus: fallbackStatus,
+        displayName: latestAccount.displayName,
+      })
+    }
+
     const generateAccessToken = async () => {
-      const response = await getAccessTokenUsingDeviceAuth(currentAccount)
+      const response = await runWithConnectivityRetry(
+        () => getAccessTokenUsingDeviceAuth(currentAccount),
+        Authentication.retryDelaysMs
+      )
       const accessToken = response.data.access_token ?? null
 
       syncAccessToken({
@@ -317,14 +482,35 @@ export class Authentication {
       return accessToken
     }
 
-    try {
-      if (!currentAccount.accessToken) {
-        const response = await generateAccessToken()
+    const existingAccessToken = currentAccount.accessToken
 
-        return response
+    if (!existingAccessToken) {
+      try {
+        return await generateAccessToken()
+      } catch (error) {
+        RuntimeLog.error('caught:core/authentication.ts', error)
+
+        if (isConnectivityError(error)) {
+          preserveOnConnectivityFailure()
+
+          return null
+        }
+
+        syncAccessToken({
+          accessToken: null,
+          authStatus: 'invalid',
+          displayName: currentAccount.displayName,
+        })
+
+        return null
       }
+    }
 
-      const response = await oauthVerify(currentAccount.accessToken)
+    try {
+      const response = await runWithConnectivityRetry(
+        () => oauthVerify(existingAccessToken),
+        Authentication.retryDelaysMs
+      )
       const accessToken = response.data.token ?? null
 
       syncAccessToken({
@@ -336,18 +522,31 @@ export class Authentication {
       return accessToken
     } catch (error) {
       if (
-        (error as Record<string, { status: number }>).response?.status ===
-        401
+        (error as Record<string, { status: number }>).response?.status === 401
       ) {
+        // Confirmed expired access token: drop it locally so the next check
+        // goes straight to device auth, without flagging the account signed out
+        // unless device auth itself fails with a non-connectivity error.
+        AccountsManager.syncAccount(currentAccount.accountId, {
+          accessToken: null,
+        })
+
         try {
-          const response = await generateAccessToken()
+          return await generateAccessToken()
+        } catch (innerError) {
+          RuntimeLog.error('caught:core/authentication.ts', innerError)
 
-          return response
+          if (isConnectivityError(innerError)) {
+            preserveOnConnectivityFailure()
 
-          // eslint-disable-next-line @typescript-eslint/no-unused-vars
-        } catch (error) {
-          RuntimeLog.error('caught:core/authentication.ts', error)
+            return null
+          }
         }
+      } else if (isConnectivityError(error)) {
+        RuntimeLog.error('caught:core/authentication.ts', error)
+        preserveOnConnectivityFailure()
+
+        return null
       }
     }
 
@@ -364,13 +563,14 @@ export class Authentication {
     const accounts = [...AccountsManager.getAccounts().values()]
 
     for (const account of accounts) {
-      MainWindow.instance.webContents.send(
-        ElectronAPIEventKeys.SyncAccessToken,
-        {
+      const window = MainWindow.instance
+
+      if (window && !window.isDestroyed()) {
+        window.webContents.send(ElectronAPIEventKeys.SyncAccessToken, {
           accountId: account.accountId,
           data: { authStatus: 'checking' },
-        } as SyncAccountDataResponse
-      )
+        } as SyncAccountDataResponse)
+      }
     }
 
     await Promise.allSettled(
@@ -405,6 +605,7 @@ export class Authentication {
     }
   ) {
     const { accountId, deviceId, displayName, secret } = data
+    Authentication.connectivityFailures.delete(accountId)
     const newData: AccountData = {
       accountId,
       authStatus: 'valid',

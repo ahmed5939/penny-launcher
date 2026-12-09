@@ -189,7 +189,11 @@ export async function withLauncherToken<Result>(
   const token = await launcherToken(account)
 
   if (!token) {
-    throw new Error('Could not sign this account in to Epic. Sign in again from Accounts.')
+    throw new Error(
+      Authentication.wasConnectivityError?.(account.accountId)
+        ? 'Could not reach Epic. Check your connection and try again.'
+        : 'Could not sign this account in to Epic. Sign in again from Accounts.'
+    )
   }
 
   try {

@@ -20,7 +20,13 @@ export async function requestCollectionBook(accountId: string): Promise<Collecti
   const account = AccountsManager.getAccounts().get(accountId)
   if (!account) throw new UserError('Select a linked account.')
   const accessToken = await Authentication.verifyAccessToken(account)
-  if (!accessToken) throw new UserError('Epic authentication expired. Sign in again.')
+  if (!accessToken) {
+    throw new UserError(
+      Authentication.wasConnectivityError?.(accountId)
+        ? 'Could not reach Epic. Check your connection and try again.'
+        : 'Epic authentication expired. Sign in again.'
+    )
+  }
   const profiles = await Promise.all(['campaign', 'collection_book_people0', 'collection_book_schematics0'].map(async profileId => {
     const response = await fetch(`https://fortnite-public-service-prod11.ol.epicgames.com/fortnite/api/game/v2/profile/${accountId}/client/QueryProfile?profileId=${profileId}&rvn=-1`, {
       method: 'POST', headers: { Authorization: `bearer ${accessToken}`, 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(30000),
@@ -50,7 +56,13 @@ export async function upgradeCollectionBookItem(accountId: string, request: unkn
   const account = AccountsManager.getAccounts().get(accountId)
   if (!account) throw new UserError('Select a linked account.')
   const accessToken = await Authentication.verifyAccessToken(account)
-  if (!accessToken) throw new UserError('Epic authentication expired. Sign in again.')
+  if (!accessToken) {
+    throw new UserError(
+      Authentication.wasConnectivityError?.(accountId)
+        ? 'Could not reach Epic. Check your connection and try again.'
+        : 'Epic authentication expired. Sign in again.'
+    )
+  }
   const [operation, body] = upgrade.action === 'level'
     ? ['UpgradeSlottedItem', { targetItemId: upgrade.itemId, desiredLevel: upgrade.desiredLevel }]
     : ['ConvertSlottedItem', { targetItemId: upgrade.itemId, ConversionIndex: upgrade.conversionIndex }]
