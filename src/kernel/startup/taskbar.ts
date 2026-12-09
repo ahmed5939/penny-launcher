@@ -1,8 +1,10 @@
 import { RuntimeLog } from '../runtime-log'
 import type { BrowserWindow } from 'electron'
 
-import path from 'node:path'
 import { app, nativeImage } from 'electron'
+
+import { loadAppNativeImage } from './app-icon'
+import { MainWindow } from './windows/main'
 
 /**
  * The taskbar is a surface Penny owns and was not using.
@@ -94,17 +96,14 @@ export class Taskbar {
       return
     }
 
-    const icon = (name: string) =>
-      nativeImage
-        .createFromPath(path.join(app.getAppPath(), name))
-        .resize({ height: 16, width: 16 })
+    const icon = (name: 'icon-transparent.png') =>
+      loadAppNativeImage(name).resize({ height: 16, width: 16 })
 
     try {
       target.setThumbarButtons([
         {
           click: () => {
-            target.show()
-            target.focus()
+            MainWindow.showAndFocus()
           },
           icon: icon('icon-transparent.png'),
           tooltip: isBusy ? 'Penny is working — open' : 'Open Penny',

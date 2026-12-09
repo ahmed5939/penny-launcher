@@ -1,8 +1,8 @@
 import { RuntimeLog } from '../runtime-log'
-import { app, Menu, nativeImage, Tray } from 'electron'
-import path from 'node:path'
+import { Menu, Tray } from 'electron'
 
 import type { TrayLaunchSummary } from '../core/discord-presence'
+import { loadAppNativeImage } from './app-icon'
 
 function trayLaunchLabels(summary: TrayLaunchSummary) {
   const hasAccount = Boolean(summary.primaryId)
@@ -42,23 +42,28 @@ export class SystemTray {
        * when offline. The .ico carries proper 16/24/32px frames, so Windows
        * does not have to downscale a 256px source.
        */
-      const iconPath = path.join(app.getAppPath(), 'icon-transparent.ico')
-      const icon = nativeImage.createFromPath(iconPath)
+      const ico = loadAppNativeImage('icon-transparent.ico')
+      const icon = ico.isEmpty()
+        ? loadAppNativeImage('icon-transparent.png')
+        : ico
 
-      SystemTray.current = new Tray(
-        icon.isEmpty()
-          ? nativeImage.createFromPath(
-              path.join(app.getAppPath(), 'icon-transparent.png')
-            )
-          : icon
-      )
+      if (icon.isEmpty()) {
+        RuntimeLog.error(
+          'tray:icon',
+          new Error('Tray icon image could not be loaded.')
+        )
+      }
+
+      SystemTray.current = new Tray(icon)
 
       SystemTray.buildMenu(onOpen)
       SystemTray.current.setToolTip('Penny')
       SystemTray.current.setTitle('Penny')
 
       SystemTray.current.addListener('click', () => {
-        onOpen()
+        void onOpen().catch((error) => {
+          RuntimeLog.error('tray:open', error)
+        })
       })
 
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -131,7 +136,9 @@ export class SystemTray {
           label: 'Open Penny',
           type: 'normal',
           click: () => {
-            onOpen()
+            void onOpen().catch((error) => {
+              RuntimeLog.error('tray:open', error)
+            })
           },
         },
         {

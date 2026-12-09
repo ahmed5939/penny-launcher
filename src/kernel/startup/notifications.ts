@@ -1,6 +1,6 @@
-import path from 'node:path'
-import { app, Notification } from 'electron'
+import { Notification } from 'electron'
 
+import { resolveAppIconPath } from './app-icon'
 import { MainWindow } from './windows/main'
 
 export type NativeNotificationPayload = {
@@ -22,7 +22,7 @@ export type NativeNotificationPayload = {
  */
 export class NativeNotifications {
   private static get icon() {
-    return path.join(app.getAppPath(), 'icon-transparent.png')
+    return resolveAppIconPath('icon-transparent.png')
   }
 
   static get isSupported() {
@@ -49,21 +49,7 @@ export class NativeNotifications {
 
       if (focusOnClick) {
         notification.on('click', () => {
-          const window = MainWindow.instance
-
-          if (!window || window.isDestroyed()) {
-            return
-          }
-
-          if (!window.isVisible()) {
-            window.show()
-          }
-
-          if (window.isMinimized()) {
-            window.restore()
-          }
-
-          window.focus()
+          MainWindow.showAndFocus()
         })
       }
 

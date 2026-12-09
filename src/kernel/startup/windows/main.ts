@@ -12,6 +12,7 @@ const forceExitAfterMs = 10_000
 export class MainWindow {
   private static value: BrowserWindow
   private static closing: Promise<void> | null = null
+  private static pendingHideTimer: NodeJS.Timeout | null = null
 
   static get instance() {
     return MainWindow.value
@@ -21,21 +22,58 @@ export class MainWindow {
     MainWindow.value = value
   }
 
+  private static cancelPendingHide() {
+    if (MainWindow.pendingHideTimer) {
+      clearTimeout(MainWindow.pendingHideTimer)
+      MainWindow.pendingHideTimer = null
+    }
+  }
+
+  /**
+   * Defer hiding past the synchronous Win32 `WM_SIZE` / `minimize` dispatch so
+   * Windows completes its minimize state transition before hiding the HWND.
+   */
+  static hideToTray() {
+    MainWindow.cancelPendingHide()
+    MainWindow.pendingHideTimer = setTimeout(() => {
+      MainWindow.pendingHideTimer = null
+      const window = MainWindow.value
+
+      if (!window || window.isDestroyed() || !SystemTray.isActive) {
+        return
+      }
+
+      window.hide()
+    }, 0)
+  }
+
+  /**
+   * Show the hidden window BEFORE restoring from minimized state: calling
+   * `restore()` while hidden on Windows can make `isVisible()` flip without
+   * waking Chromium's compositor/visibility state, leaving the reopened window
+   * stuck or unresponsive.
+   */
   static showAndFocus() {
+    MainWindow.cancelPendingHide()
     const window = MainWindow.value
 
     if (!window || window.isDestroyed()) {
       return
     }
 
-    if (window.isMinimized()) {
-      window.restore()
-    }
-
     if (!window.isVisible()) {
       window.show()
     }
 
+    if (window.isMinimized()) {
+      window.restore()
+    }
+
+    if (!window.webContents.isDestroyed()) {
+      window.webContents.invalidate()
+    }
+
+    window.moveTop()
     window.focus()
   }
 
@@ -48,6 +86,7 @@ export class MainWindow {
    * itself straight away.
    */
   static async cleanup() {
+    MainWindow.cancelPendingHide()
     if (MainWindow.instance && !MainWindow.instance.isDestroyed()) {
       MainWindow.instance.removeAllListeners()
     }
