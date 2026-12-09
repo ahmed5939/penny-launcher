@@ -545,11 +545,14 @@ process.on('uncaughtExceptionMonitor', (error) => {
       // Accounts are visible now. Background account services can hydrate
       // afterward instead of delaying the renderer's account list.
       void features.autoExpeditions()
-        .then(({ AutoExpeditions }) =>
-          AutoExpeditions.ensureStarted([
+        .then(async ({ AutoExpeditions }) => {
+          await AutoExpeditions.ensureStarted([
             ...AccountsManager.getAccounts().keys(),
-          ])
-        )
+          ]).catch((error) =>
+            RuntimeLog.error('startup:auto-expeditions', error)
+          )
+          AutoExpeditions.start()
+        })
         .catch((error) =>
           RuntimeLog.error('startup:auto-expeditions', error)
         )

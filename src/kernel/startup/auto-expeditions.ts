@@ -71,6 +71,18 @@ function notificationData(value: unknown) {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : null
 }
 
+function formatError(error: unknown, fallback: string) {
+  const typed = error as {
+    message?: string
+    response?: { data?: { errorMessage?: string } }
+  }
+  return (
+    typed?.response?.data?.errorMessage ??
+    (error instanceof Error ? error.message : typed?.message) ??
+    fallback
+  )
+}
+
 function appendHistory(
   accountId: string,
   config: AutoExpeditionConfig,
@@ -113,7 +125,7 @@ export class AutoExpeditions {
       config.notificationsEnabled ??= true
       config.recycleBelow ??= 'off'
       config.rewardTypes = [
-        ...new Set(config.rewardTypes.map((type) => migrations[type] ?? type)),
+        ...new Set((config.rewardTypes ?? []).map((type) => migrations[type] ?? type)),
       ]
     })
 
@@ -151,6 +163,20 @@ export class AutoExpeditions {
 
   static async run(accountId: string): Promise<AutoExpeditionResult> {
     return AutomationRewards.withAccount(accountId, () => AutoExpeditions.runUnlocked(accountId))
+  }
+
+  private static async runIfDue(accountId: string): Promise<void> {
+    await AutomationRewards.withAccount(accountId, async () => {
+      const config = (await AutoExpeditions.getData())[accountId]
+      if (
+        !config?.enabled ||
+        config.rewardTypes.length === 0 ||
+        (config.nextRunAt && new Date(config.nextRunAt).getTime() > Date.now())
+      ) {
+        return
+      }
+      await AutoExpeditions.runUnlocked(accountId)
+    })
   }
 
   private static async runUnlocked(accountId: string): Promise<AutoExpeditionResult> {
@@ -254,21 +280,27 @@ export class AutoExpeditions {
               }
             }
           } catch (error) {
-            history.recyclingError = error instanceof Error ? error.message : 'Reward inventory verification failed'
+            history.recyclingError = formatError(error, 'Reward inventory verification failed')
             result.errors.push(history.recyclingError)
           }
           publishHistory(accountId, history)
           await AutoExpeditions.save(accountId, { history: config.history })
         } catch (error) {
+          const message = formatError(error, 'Collection failed')
           appendHistory(accountId, config, {
             action: 'collect-error', expedition: slot.templateId,
             expeditionId: slot.itemId,
-            error: error instanceof Error ? error.message : 'Collection failed',
+            error: message,
             timestamp: new Date().toISOString(),
           })
-          result.errors.push(error instanceof Error ? error.message : 'Collection failed')
+          result.errors.push(message)
           RuntimeLog.error('auto-expeditions:collect', error)
         }
+      }
+
+      if (result.collected > 0) {
+        board = await Expeditions.getExpeditions(account)
+        if (board.errorMessage) throw new Error(board.errorMessage)
       }
 
       // Refresh after every dispatch. Epic mutates hero/squad state each time,
@@ -277,8 +309,6 @@ export class AutoExpeditions {
       for (let attempts = 0; attempts < 6; attempts += 1) {
         const latest = (await AutoExpeditions.getData())[accountId]
         if (!latest?.enabled) break
-        board = await Expeditions.getExpeditions(account)
-        if (board.errorMessage) throw new Error(board.errorMessage)
         const occupied = board.slots.filter((item) => item.state !== 'available').length
         if (occupied >= 6) break
 
@@ -324,10 +354,14 @@ export class AutoExpeditions {
           })
           if (!response.data.profileChanges?.length) throw new Error('Epic returned no start confirmation')
           board = await Expeditions.getExpeditions(account)
+          if (board.errorMessage) throw new Error(board.errorMessage)
           if (!board.slots.some((item) => item.itemId === slot.itemId && item.state === 'in-flight')) throw new Error('Expedition start could not be verified')
         } catch (error) {
-          appendHistory(accountId, config, { action: 'start-error', expedition: slot.templateId, expeditionId: slot.itemId, timestamp: new Date().toISOString(), error: error instanceof Error ? error.message : 'Start failed' })
-          throw error
+          const message = formatError(error, 'Start failed')
+          appendHistory(accountId, config, { action: 'start-error', expedition: slot.templateId, expeditionId: slot.itemId, timestamp: new Date().toISOString(), error: message })
+          result.errors.push(message)
+          RuntimeLog.error('auto-expeditions:start', error)
+          break
         }
         result.sent += 1
         sentRewards.push(slot.name)
@@ -351,14 +385,22 @@ export class AutoExpeditions {
         lastSentRewards: sentRewards,
         lastError: result.errors.join('; ') || undefined,
         nextRunAt: (() => {
+          const hasReady = board.slots.some((slot) => slot.state === 'ready')
           const earliest = board.slots
             .filter((slot) => slot.state === 'in-flight' && slot.endTime)
             .map((slot) => new Date(slot.endTime!).getTime())
+            .filter((time) => Number.isFinite(time))
             .sort((left, right) => left - right)[0]
           const minimum = Date.now() + 5 * 60 * 1000
-          const maximum = Date.now() + cycleInterval
+          const maximum =
+            Date.now() + (result.errors.length > 0 ? 30 * 60 * 1000 : cycleInterval)
+          if (hasReady && result.errors.length === 0) {
+            return new Date(minimum).toISOString()
+          }
           return new Date(
-            earliest ? Math.min(maximum, Math.max(minimum, earliest + 2 * 60 * 1000)) : maximum
+            earliest !== undefined
+              ? Math.min(maximum, Math.max(minimum, earliest + 2 * 60 * 1000))
+              : maximum
           ).toISOString()
         })(),
       }
@@ -374,10 +416,7 @@ export class AutoExpeditions {
       }
       result.success = result.errors.length === 0
     } catch (error) {
-      const typed = error as { message?: string; response?: { data?: { errorMessage?: string } } }
-      result.errors.push(
-        typed.response?.data?.errorMessage ?? typed.message ?? 'Auto-expedition cycle failed'
-      )
+      result.errors.push(formatError(error, 'Auto-expedition cycle failed'))
       const runtime: Partial<AutoExpeditionConfig> = {
         history: config.history,
         lastError: result.errors[0],
@@ -401,12 +440,22 @@ export class AutoExpeditions {
         const account = AccountsManager.getAccounts().get(accountId)
         if (!config?.enabled || config.rewardTypes.length === 0 || !account) return
 
+        const due =
+          !config.nextRunAt || new Date(config.nextRunAt).getTime() <= Date.now()
+        if (due) {
+          await AutoExpeditions.run(accountId)
+          return
+        }
+
         const board = await Expeditions.getExpeditions(account)
+        const hasReadyExpedition = board.slots.some(
+          (slot) => slot.state === 'ready'
+        )
         const hasSentExpedition = board.slots.some(
           (slot) => slot.state === 'in-flight'
         )
 
-        if (!hasSentExpedition) await AutoExpeditions.run(accountId)
+        if (hasReadyExpedition || !hasSentExpedition) await AutoExpeditions.run(accountId)
       })
     )
   }
@@ -418,11 +467,12 @@ export class AutoExpeditions {
       const data = await AutoExpeditions.getData()
       for (const [accountId, config] of Object.entries(data)) {
         if (
+          AccountsManager.getAccounts().has(accountId) &&
           config.enabled &&
           config.rewardTypes.length > 0 &&
           (!config.nextRunAt || new Date(config.nextRunAt).getTime() <= Date.now())
         ) {
-          await AutoExpeditions.run(accountId)
+          await AutoExpeditions.runIfDue(accountId)
         }
       }
     } finally {
@@ -434,11 +484,24 @@ export class AutoExpeditions {
     if (AutoExpeditions.timer) return
     const schedule = () => {
       AutoExpeditions.timer = setTimeout(() => {
-        AutoExpeditions.runAll().finally(schedule)
+        AutoExpeditions.runAll()
+          .catch((error) => RuntimeLog.error('auto-expeditions:tick', error))
+          .finally(schedule)
       }, 60_000)
+      AutoExpeditions.timer.unref?.()
     }
     AutoExpeditions.timer = setTimeout(() => {
-      AutoExpeditions.runAll().finally(schedule)
+      AutoExpeditions.runAll()
+        .catch((error) => RuntimeLog.error('auto-expeditions:tick', error))
+        .finally(schedule)
     }, initialDelay)
+    AutoExpeditions.timer.unref?.()
+  }
+
+  static stop() {
+    if (AutoExpeditions.timer) {
+      clearTimeout(AutoExpeditions.timer)
+      AutoExpeditions.timer = undefined
+    }
   }
 }
