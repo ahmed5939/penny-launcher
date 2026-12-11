@@ -48,10 +48,17 @@ describe('daily reroll selection', () => {
     expect(selectDailyQuest({ a: item(50) }, definitions, [])?.itemId).toBe('a')
     expect(selectDailyQuest({ a: item(51) }, definitions, [])).toBeNull()
   })
-  it('chooses only one and protects unknown objective counters', () => {
+  it('chooses only one, allows omitted zero-progress counters, and protects unknown or invalid counters', () => {
     expect(
       selectDailyQuest({ a: item(0), b: item(10) }, definitions, [])?.itemId,
     ).toBe('b')
+    expect(
+      selectDailyQuest(
+        { a: { ...item(0), attributes: { quest_state: 'Active' } } },
+        definitions,
+        [],
+      )?.itemId,
+    ).toBe('a')
     expect(
       selectDailyQuest(
         {
@@ -66,7 +73,19 @@ describe('daily reroll selection', () => {
     ).toBeNull()
     expect(
       selectDailyQuest(
-        { a: { ...item(0), attributes: { quest_state: 'Active' } } },
+        {
+          a: {
+            ...item(0),
+            attributes: { quest_state: 'Active', completion_kills: 'bad' },
+          },
+        },
+        definitions,
+        [],
+      ),
+    ).toBeNull()
+    expect(
+      selectDailyQuest(
+        { a: { ...item(0), attributes: undefined } },
         definitions,
         [],
       ),

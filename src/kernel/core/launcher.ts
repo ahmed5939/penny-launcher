@@ -50,7 +50,11 @@ export class FortniteLauncher {
       const accessToken = await Authentication.verifyAccessToken(account)
 
       if (!accessToken) {
-        sendError('signed-out')
+        sendError(
+          Authentication.wasConnectivityError(account.accountId)
+            ? undefined
+            : 'signed-out'
+        )
 
         return
       }

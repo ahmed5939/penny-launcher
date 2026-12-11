@@ -110,8 +110,9 @@ export class Ranked {
           tracks: [],
           season: currentSeason(Ranked.tracks),
           checkedAt,
-          errorMessage:
-            'Could not sign this account in to Epic. Sign in again from Accounts.',
+          errorMessage: Authentication.wasConnectivityError(account.accountId)
+            ? 'Could not reach Epic. Check your connection and try again.'
+            : 'Could not sign this account in to Epic. Sign in again from Accounts.',
         }
       }
 

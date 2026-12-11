@@ -32,7 +32,13 @@ export async function requestSixthPerks(accountId: string, includeBook = false):
     const account = AccountsManager.getAccountById(accountId)!
     const accessToken = await Authentication.verifyAccessToken(account)
     check()
-    if (!accessToken) throw new Error('Epic authentication expired. Sign in again.')
+    if (!accessToken) {
+      throw new Error(
+        Authentication.wasConnectivityError(accountId)
+          ? 'Could not reach Epic. Check your connection and try again.'
+          : 'Epic authentication expired. Sign in again.'
+      )
+    }
     const read = async (profileId: string): Promise<ProfileRead> => {
       try {
         check()

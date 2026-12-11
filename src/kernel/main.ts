@@ -43,6 +43,7 @@ import { MainWindow } from './startup/windows/main'
 import { OverlayWindow } from './startup/windows/overlay'
 import { PluginBridge } from './startup/plugin-api'
 import { SystemTray } from './startup/system-tray'
+import { resolveAppIconPath } from './startup/app-icon'
 import { Taskbar } from './startup/taskbar'
 import {
   NativeNotifications,
@@ -215,7 +216,11 @@ process.on('uncaughtExceptionMonitor', (error) => {
       minWidth: 600,
       // Packaging sets the executable icon, but only this makes the taskbar
       // and Alt-Tab show Penny when running unpackaged.
-      icon: path.join(app.getAppPath(), 'icon-transparent.ico'),
+      icon: resolveAppIconPath(
+        process.platform === 'win32'
+          ? 'icon-transparent.ico'
+          : 'icon-transparent.png'
+      ),
       // Avoid a white flash on launch: keep the window hidden until the
       // renderer has painted its first frame, and paint a backdrop underneath
       // in the meantime so the reveal is seamless.
@@ -286,7 +291,7 @@ process.on('uncaughtExceptionMonitor', (error) => {
      */
     mainWindow.on('minimize', () => {
       if (SystemTray.isActive) {
-        mainWindow.hide()
+        MainWindow.hideToTray()
       }
     })
 
@@ -318,6 +323,8 @@ process.on('uncaughtExceptionMonitor', (error) => {
 
     mainWindow.on('maximize', sendChromeState)
     mainWindow.on('unmaximize', sendChromeState)
+    mainWindow.on('restore', sendChromeState)
+    mainWindow.on('show', sendChromeState)
 
     let rendererRecoveryAttempts = 0
     let rendererRecoveryReset: NodeJS.Timeout | null = null
@@ -545,11 +552,15 @@ process.on('uncaughtExceptionMonitor', (error) => {
       // Accounts are visible now. Background account services can hydrate
       // afterward instead of delaying the renderer's account list.
       void features.autoExpeditions()
-        .then(({ AutoExpeditions }) =>
-          AutoExpeditions.ensureStarted([
+        .then(({ AutoExpeditions }) => {
+          // The timer keeps expeditions running after this first pass. Each
+          // run takes the account's lock and rechecks that it is due, so the
+          // two cannot overlap.
+          AutoExpeditions.start()
+          return AutoExpeditions.ensureStarted([
             ...AccountsManager.getAccounts().keys(),
           ])
-        )
+        })
         .catch((error) =>
           RuntimeLog.error('startup:auto-expeditions', error)
         )

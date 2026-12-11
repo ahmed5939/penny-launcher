@@ -164,7 +164,12 @@ const config: ForgeConfig = {
      * stay as real files on disk so users can inspect their README and source
      * before choosing to install them.
      */
-    extraResource: ['./plugins', './rare-item-finder-assets'],
+    extraResource: [
+      './plugins',
+      './rare-item-finder-assets',
+      './icon-transparent.ico',
+      './icon-transparent.png',
+    ],
   },
   /**
    * Sharp ships Node-API prebuilds.
