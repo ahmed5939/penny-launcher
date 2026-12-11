@@ -369,7 +369,6 @@ export enum ElectronAPIEventKeys {
   QuestsResponse = 'quests:response',
   QuestsPin = 'quests:pin',
   QuestsPinNotification = 'quests:pin:notification',
-  QuestsUpdatedNotification = 'quests:updated:notification',
 
   /**
    * Hero loadouts

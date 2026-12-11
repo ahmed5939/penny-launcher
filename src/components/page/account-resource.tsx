@@ -80,17 +80,6 @@ export function clearAccountResourceCache(accountId?: string) {
   }
 }
 
-/** Drop cached results for one resource key (e.g. after a background update). */
-export function invalidateAccountResourceCache(cacheKey: string, accountId?: string) {
-  const exact = accountId ? `${cacheKey}\u0000${accountId}` : `${cacheKey}\u0000`
-  const prefix = accountId ? `${exact}\u0000` : exact
-  for (const [id, entry] of cache) {
-    if (accountId ? entry.accountId === accountId && (id === exact || id.startsWith(prefix)) : id.startsWith(prefix)) {
-      cache.delete(id)
-    }
-  }
-}
-
 export function accountResourceCacheSize() {
   return cache.size
 }

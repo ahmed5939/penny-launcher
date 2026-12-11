@@ -118,6 +118,23 @@ export function isConnectivityError(error: unknown): boolean {
   return false
 }
 
+/**
+ * Failures that say nothing about the saved credentials: the network is down,
+ * or Epic is rate limiting or briefly unavailable. Only a real rejection of
+ * the credentials should sign an account out.
+ */
+function isTemporaryFailure(error: unknown) {
+  const status = (error as { response?: { status?: unknown } } | null)
+    ?.response?.status
+
+  return (
+    isConnectivityError(error) ||
+    status === 408 ||
+    status === 429 ||
+    (typeof status === 'number' && status >= 500)
+  )
+}
+
 async function runWithConnectivityRetry<Result>(
   operation: () => Promise<Result>,
   retryDelaysMs: ReadonlyArray<number> = connectivityRetryDelaysMs
@@ -436,11 +453,25 @@ export class Authentication {
       }
     }
 
+    // A sign-in can replace the credentials while this check is in flight.
+    // Its result then belongs to the old credentials and must not be saved.
+    const credentialsReplaced = () => {
+      const latest = AccountsManager.getAccountById(currentAccount.accountId)
+
+      return (
+        latest !== undefined &&
+        (latest.deviceId !== currentAccount.deviceId ||
+          latest.secret !== currentAccount.secret)
+      )
+    }
+
     const syncAccessToken = (data: {
       accessToken: string | null
       authStatus: 'valid' | 'invalid'
       displayName: string
     }) => {
+      if (credentialsReplaced()) return
+
       const newData = {
         ...data,
         displayName: data.displayName ?? currentAccount.displayName,
@@ -450,7 +481,9 @@ export class Authentication {
       sendSync(newData)
     }
 
-    const preserveOnConnectivityFailure = () => {
+    const preserveOnTemporaryFailure = () => {
+      if (credentialsReplaced()) return
+
       Authentication.connectivityFailures.add(currentAccount.accountId)
       const latestAccount =
         AccountsManager.getAccountById(currentAccount.accountId) ??
@@ -490,8 +523,8 @@ export class Authentication {
       } catch (error) {
         RuntimeLog.error('caught:core/authentication.ts', error)
 
-        if (isConnectivityError(error)) {
-          preserveOnConnectivityFailure()
+        if (isTemporaryFailure(error)) {
+          preserveOnTemporaryFailure()
 
           return null
         }
@@ -526,25 +559,27 @@ export class Authentication {
       ) {
         // Confirmed expired access token: drop it locally so the next check
         // goes straight to device auth, without flagging the account signed out
-        // unless device auth itself fails with a non-connectivity error.
-        AccountsManager.syncAccount(currentAccount.accountId, {
-          accessToken: null,
-        })
+        // unless device auth itself rejects the credentials.
+        if (!credentialsReplaced()) {
+          AccountsManager.syncAccount(currentAccount.accountId, {
+            accessToken: null,
+          })
+        }
 
         try {
           return await generateAccessToken()
         } catch (innerError) {
           RuntimeLog.error('caught:core/authentication.ts', innerError)
 
-          if (isConnectivityError(innerError)) {
-            preserveOnConnectivityFailure()
+          if (isTemporaryFailure(innerError)) {
+            preserveOnTemporaryFailure()
 
             return null
           }
         }
-      } else if (isConnectivityError(error)) {
+      } else if (isTemporaryFailure(error)) {
         RuntimeLog.error('caught:core/authentication.ts', error)
-        preserveOnConnectivityFailure()
+        preserveOnTemporaryFailure()
 
         return null
       }
@@ -622,6 +657,10 @@ export class Authentication {
       displayName,
       secret,
     })
+
+    // A check still running on the old credentials must not answer for the
+    // new ones. Later callers start a fresh check.
+    Authentication.pendingVerifications.delete(accountId)
 
     const { accounts } = await DataDirectory.getAccountsFile()
     const accountList = accounts.reduce((accumulator, current) => {

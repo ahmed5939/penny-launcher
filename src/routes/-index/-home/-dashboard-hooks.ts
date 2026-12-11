@@ -12,12 +12,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAccountResource } from '../../../components/page'
 import { useDocumentVisible } from '../../../hooks/ui/document-visibility'
 import { useGetSelectedAccount } from '../../../hooks/accounts'
-import {
-  registerQuestsCacheInvalidator,
-  subscribeQuestsUpdated,
-  useQuestsAutoRefresh,
-  utcDayKey,
-} from '../../../hooks/quests-sync'
 
 /**
  * Data for the home dashboard, from IPC the tool pages already use. Nothing
@@ -32,29 +26,11 @@ import {
 const accountTtlMs = 60_000
 const cache = new Map<string, { at: number; value: Promise<unknown> }>()
 
-registerQuestsCacheInvalidator((accountId) => {
-  if (accountId) {
-    cache.delete(`quests:${accountId}`)
-    return
-  }
-  for (const key of [...cache.keys()]) {
-    if (key.startsWith('quests:')) cache.delete(key)
-  }
-})
-
 function cached<T>(key: string, force: boolean, load: () => Promise<T>): Promise<T> {
   const hit = cache.get(key)
-  const now = Date.now()
-  if (
-    !force &&
-    hit &&
-    now - hit.at < accountTtlMs &&
-    utcDayKey(hit.at) === utcDayKey(now)
-  ) {
-    return hit.value as Promise<T>
-  }
+  if (!force && hit && Date.now() - hit.at < accountTtlMs) return hit.value as Promise<T>
   const value = load()
-  cache.set(key, { at: now, value })
+  cache.set(key, { at: Date.now(), value })
   value.catch(() => {
     if (cache.get(key)?.value === value) cache.delete(key)
   })
@@ -125,7 +101,7 @@ function useCachedAccountResource<T>(name: string, load: (account: AccountData) 
 }
 
 export function useHomeQuests() {
-  const resource = useCachedAccountResource<QuestsPayload>(
+  return useCachedAccountResource<QuestsPayload>(
     'quests',
     (account) =>
       awaitReply<QuestsPayload>(
@@ -139,10 +115,6 @@ export function useHomeQuests() {
       }),
     (result) => result.accountId
   )
-
-  useQuestsAutoRefresh(resource.accountId, resource.refresh)
-
-  return resource
 }
 
 export function useHomeExpeditions() {
@@ -170,7 +142,7 @@ export function useHomeVentures() {
  * (no Epic call) and written in the background, so it is polled while the
  * window is visible instead of cached.
  */
-function usePolled<T>(load: () => Promise<T>, intervalMs: number, refreshVersion = 0) {
+function usePolled<T>(load: () => Promise<T>, intervalMs: number) {
   const visible = useDocumentVisible()
   const [state, setState] = useState<{ data: T | null; error: string | null }>({ data: null, error: null })
 
@@ -192,7 +164,7 @@ function usePolled<T>(load: () => Promise<T>, intervalMs: number, refreshVersion
       window.clearInterval(interval)
     }
     // `load` is a stable module-level IPC call at every call site.
-  }, [visible, intervalMs, refreshVersion])
+  }, [visible, intervalMs])
 
   return state
 }
@@ -202,13 +174,7 @@ export function useAutomationRewardsStatus() {
 }
 
 export function useDailyRerollStatus() {
-  const [version, setVersion] = useState(0)
-
-  useEffect(() => {
-    return subscribeQuestsUpdated(() => setVersion((n) => n + 1))
-  }, [])
-
-  return usePolled<DailyRerollStatus>(() => window.electronAPI.getAutoDailyRerollStatus(), 60_000, version)
+  return usePolled<DailyRerollStatus>(() => window.electronAPI.getAutoDailyRerollStatus(), 60_000)
 }
 
 export function useAutoExpeditionsStatus() {

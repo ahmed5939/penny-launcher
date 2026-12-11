@@ -9,17 +9,8 @@ const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
   account: vi.fn(),
   snapshot: vi.fn(),
-  send: vi.fn(),
 }))
 vi.mock('./automation-history', () => ({ recordAutomationHistory: vi.fn() }))
-vi.mock('./windows/main', () => ({
-  MainWindow: {
-    instance: {
-      isDestroyed: () => false,
-      webContents: { isDestroyed: () => false, send: mocks.send },
-    },
-  },
-}))
 vi.mock('node:fs/promises', () => ({
   mkdir: vi.fn(),
   readFile: vi.fn(async (file: string) => {
@@ -47,7 +38,7 @@ vi.mock('../core/authentication', () => ({
 vi.mock('../core/item-database', () => ({
   ItemDatabase: { snapshot: mocks.snapshot },
 }))
-vi.mock('../runtime-log', () => ({ RuntimeLog: { error: vi.fn(), info: vi.fn() } }))
+vi.mock('../runtime-log', () => ({ RuntimeLog: { error: vi.fn() } }))
 vi.mock('../../services/endpoints/mcp', () => ({
   getQueryProfile: mocks.query,
   setClientQuestLogin: mocks.login,
@@ -301,178 +292,5 @@ describe('daily reroll worker', () => {
       worker.update('a', { enabled: true, keep: [] }),
     ).rejects.toThrow()
     expect(mocks.files.get(file)).toBe('broken')
-  })
-
-  it('notifies the renderer on confirmed quest updates and rerolls only', async () => {
-    settings({ enabled: true, keep: [] })
-    const worker = await service()
-
-    // Failed quest update: no notification
-    mocks.login.mockResolvedValueOnce({ data: { errorCode: 'failed' } })
-    await worker.tick()
-    expect(mocks.send).not.toHaveBeenCalled()
-
-    // Advance past retry backoff; unconfirmed reroll still sends once for login
-    vi.setSystemTime(new Date('2026-09-20T12:15:00Z'))
-    mocks.reroll.mockResolvedValueOnce({ data: { profileChanges: [] } })
-    await worker.tick()
-    expect(mocks.send).toHaveBeenCalledTimes(1)
-    expect(mocks.send).toHaveBeenCalledWith('quests:updated:notification', {
-      accountId: 'a',
-    })
-
-    // Fresh day with confirmed update + confirmed reroll: sends twice
-    mocks.send.mockClear()
-    vi.setSystemTime(new Date('2026-09-21T00:05:00Z'))
-    await worker.tick()
-    expect(mocks.send).toHaveBeenCalledTimes(2)
-    expect(mocks.send).toHaveBeenNthCalledWith(
-      1,
-      'quests:updated:notification',
-      { accountId: 'a' },
-    )
-    expect(mocks.send).toHaveBeenNthCalledWith(
-      2,
-      'quests:updated:notification',
-      { accountId: 'a' },
-    )
-  })
-
-  it('runs a quest update immediately when enabled after start() is already running', async () => {
-    settings({ enabled: false, updateQuests: false, keep: [] })
-    const worker = await service()
-    worker.start()
-    await Promise.resolve()
-    expect(mocks.login).not.toHaveBeenCalled()
-
-    await worker.update('a', { enabled: false, updateQuests: true, keep: [] })
-    await vi.waitFor(() => {
-      expect(mocks.login).toHaveBeenCalledTimes(1)
-      expect(mocks.send).toHaveBeenCalledWith('quests:updated:notification', {
-        accountId: 'a',
-      })
-    })
-  })
-
-  it('re-checks and rerolls immediately when an active daily quest is un-kept later the same day', async () => {
-    settings({ enabled: true, keep: ['quest:daily_test'] })
-    const worker = await service()
-    worker.start()
-
-    await vi.waitFor(() => {
-      expect(mocks.login).toHaveBeenCalledTimes(1)
-      expect(mocks.query).toHaveBeenCalledTimes(1)
-    })
-    expect(mocks.reroll).not.toHaveBeenCalled()
-    expect((await worker.status()).accounts.a.checkedDay).toBe('2026-09-20')
-
-    // Un-keep the quest: should clear checkedDay and reroll immediately without waiting until tomorrow
-    await worker.update('a', { enabled: true, updateQuests: true, keep: [] })
-    await vi.waitFor(() => {
-      expect(mocks.reroll).toHaveBeenCalledTimes(1)
-      expect(mocks.send).toHaveBeenCalledWith('quests:updated:notification', {
-        accountId: 'a',
-      })
-    })
-    expect((await worker.status()).accounts.a.attemptedDay).toBe('2026-09-20')
-  })
-
-  it('never clears attemptedDay when un-keeping a quest after a reroll attempt today', async () => {
-    settings({
-      enabled: true,
-      updateQuests: true,
-      updatedDay: '2026-09-20',
-      checkedDay: '2026-09-20',
-      attemptedDay: '2026-09-20',
-      keep: ['quest:daily_test'],
-    })
-    const worker = await service()
-    await worker.update('a', { enabled: true, updateQuests: true, keep: [] })
-    await vi.waitFor(() => {
-      expect((worker as unknown as { running: boolean }).running).toBe(false)
-    })
-    expect(mocks.reroll).not.toHaveBeenCalled()
-    expect((await worker.status()).accounts.a.attemptedDay).toBe('2026-09-20')
-  })
-
-  it('clears retry backoff when re-enabling automation and queues updates made mid-tick', async () => {
-    settings({
-      enabled: false,
-      updateQuests: true,
-      updateRetryAt: Date.now() + 15 * 60_000,
-      keep: [],
-    })
-    let releaseQuery!: () => void
-    mocks.query.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          releaseQuery = () =>
-            resolve({
-              data: {
-                profileChanges: [
-                  {
-                    profile: {
-                      stats: {
-                        attributes: { quest_manager: { dailyQuestRerolls: 1 } },
-                      },
-                      items: {
-                        quest1: {
-                          templateId: 'Quest:daily_test',
-                          attributes: { quest_state: 'Active', completion_kills: 0 },
-                        },
-                      },
-                    },
-                  },
-                ],
-              },
-            })
-        }),
-    )
-
-    const worker = await service()
-    // Start a tick via enabled=true with un-cleared update -> first re-enable clears updateRetryAt
-    await worker.update('a', { enabled: true, updateQuests: true, keep: ['quest:daily_test'] })
-    await vi.waitFor(() => {
-      expect(mocks.login).toHaveBeenCalledTimes(1)
-      expect(mocks.query).toHaveBeenCalledTimes(1)
-    })
-
-    // While query is still in-flight, user un-keeps the quest
-    await worker.update('a', { enabled: true, updateQuests: true, keep: [] })
-    releaseQuery()
-
-    await vi.waitFor(() => {
-      expect(mocks.reroll).toHaveBeenCalledTimes(1)
-    })
-  })
-
-  it('rerolls a freshly granted daily quest when Epic omits completion_* at zero progress', async () => {
-    mocks.query.mockResolvedValueOnce({
-      data: {
-        profileChanges: [
-          {
-            profile: {
-              stats: {
-                attributes: { quest_manager: { dailyQuestRerolls: 1 } },
-              },
-              items: {
-                quest1: {
-                  templateId: 'Quest:daily_test',
-                  attributes: { quest_state: 'Active' },
-                },
-              },
-            },
-          },
-        ],
-      },
-    })
-
-    const worker = await service()
-    await worker.tick()
-    expect(mocks.reroll).toHaveBeenCalledWith({
-      accountId: 'a',
-      accessToken: 'test-token',
-      questId: 'quest1',
-    })
   })
 })

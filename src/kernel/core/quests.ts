@@ -44,10 +44,6 @@ export type QuestsPinNotification = {
   errorMessage?: string
 }
 
-export type QuestsUpdatedNotification = {
-  accountId: string
-}
-
 export class Quests {
   static async request(account: AccountData, requestId?: string) {
     try {

@@ -1,9 +1,5 @@
 import type { IpcRendererEvent } from 'electron'
-import type {
-  QuestsPayload,
-  QuestsPinNotification,
-  QuestsUpdatedNotification,
-} from '../core/quests'
+import type { QuestsPayload, QuestsPinNotification } from '../core/quests'
 import type { AccountData } from '../../types/accounts'
 
 import { ipcRenderer } from 'electron'
@@ -61,29 +57,6 @@ export function notificationQuestsPin(
     removeListener: () =>
       rendererInstance.removeListener(
         ElectronAPIEventKeys.QuestsPinNotification,
-        customCallback
-      ),
-  }
-}
-
-export function notificationQuestsUpdated(
-  callback: (response: QuestsUpdatedNotification) => Promise<void>
-) {
-  const customCallback = (
-    _: IpcRendererEvent,
-    response: QuestsUpdatedNotification
-  ) => {
-    callback(response).catch(console.error)
-  }
-  const rendererInstance = ipcRenderer.on(
-    ElectronAPIEventKeys.QuestsUpdatedNotification,
-    customCallback
-  )
-
-  return {
-    removeListener: () =>
-      rendererInstance.removeListener(
-        ElectronAPIEventKeys.QuestsUpdatedNotification,
         customCallback
       ),
   }

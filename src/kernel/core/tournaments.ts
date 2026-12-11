@@ -131,7 +131,7 @@ export class Tournaments {
           events: [],
           region: null,
           checkedAt,
-          errorMessage: Authentication.wasConnectivityError?.(account.accountId)
+          errorMessage: Authentication.wasConnectivityError(account.accountId)
             ? 'Could not reach Epic. Check your connection and try again.'
             : 'This account is signed out. Sign in again from Accounts.',
         }

@@ -51,7 +51,7 @@ export class FortniteLauncher {
 
       if (!accessToken) {
         sendError(
-          Authentication.wasConnectivityError?.(account.accountId)
+          Authentication.wasConnectivityError(account.accountId)
             ? undefined
             : 'signed-out'
         )

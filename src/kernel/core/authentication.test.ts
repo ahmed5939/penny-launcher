@@ -216,8 +216,8 @@ describe('Authentication.verifyAccessToken', () => {
     expect(Authentication.wasConnectivityError(accountId)).toBe(false)
   })
 
-  it('marks the account invalid immediately on server-side errors (5xx / 429 / 400 / 401)', async () => {
-    for (const status of [400, 401, 429, 500, 503]) {
+  it('marks the account invalid when device auth rejects the credentials (400 / 401)', async () => {
+    for (const status of [400, 401]) {
       vi.clearAllMocks()
       const account = makeAccount({ authStatus: 'valid', accessToken: undefined })
       mocks.accounts.set(accountId, account)
@@ -232,9 +232,27 @@ describe('Authentication.verifyAccessToken', () => {
       expect(mocks.accounts.get(accountId)?.authStatus).toBe('invalid')
       expect(Authentication.wasConnectivityError(accountId)).toBe(false)
     }
+  })
 
-    // Also verify server-side 500/429 on oauthVerify are not retried as transient.
-    for (const status of [429, 500]) {
+  it('keeps the account signed in when Epic is rate limiting or briefly down (408 / 429 / 5xx)', async () => {
+    for (const status of [408, 429, 500, 503]) {
+      vi.clearAllMocks()
+      const account = makeAccount({ authStatus: 'valid', accessToken: undefined })
+      mocks.accounts.set(accountId, account)
+      mocks.getAccessTokenUsingDeviceAuth.mockRejectedValueOnce(
+        httpAxiosError(status)
+      )
+
+      const token = await Authentication.verifyAccessToken(account)
+
+      expect(token).toBeNull()
+      // Server answers are not retried in a tight loop.
+      expect(mocks.getAccessTokenUsingDeviceAuth).toHaveBeenCalledTimes(1)
+      expect(mocks.accounts.get(accountId)?.authStatus).toBe('valid')
+      expect(Authentication.wasConnectivityError(accountId)).toBe(true)
+    }
+
+    for (const status of [429, 502]) {
       vi.clearAllMocks()
       const account = makeAccount({ authStatus: 'valid', accessToken: 'token-1' })
       mocks.accounts.set(accountId, account)
@@ -244,9 +262,38 @@ describe('Authentication.verifyAccessToken', () => {
 
       expect(token).toBeNull()
       expect(mocks.oauthVerify).toHaveBeenCalledTimes(1)
-      expect(mocks.accounts.get(accountId)?.authStatus).toBe('invalid')
-      expect(Authentication.wasConnectivityError(accountId)).toBe(false)
+      expect(mocks.accounts.get(accountId)?.authStatus).toBe('valid')
+      expect(mocks.accounts.get(accountId)?.accessToken).toBe('token-1')
     }
+  })
+
+  it('does not let a check on old credentials overwrite a new sign-in', async () => {
+    const account = makeAccount({ accessToken: undefined, secret: 'old-secret' })
+    mocks.accounts.set(accountId, account)
+
+    let rejectAuth: ((reason: unknown) => void) | undefined
+    mocks.getAccessTokenUsingDeviceAuth.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectAuth = reject
+        })
+    )
+
+    const stale = Authentication.verifyAccessToken(account)
+
+    // The user signs in again while the old check is still running.
+    mocks.accounts.set(
+      accountId,
+      makeAccount({ accessToken: 'new-token', secret: 'new-secret' })
+    )
+    rejectAuth?.(httpAxiosError(400))
+
+    await expect(stale).resolves.toBeNull()
+    expect(mocks.accounts.get(accountId)).toMatchObject({
+      authStatus: 'valid',
+      accessToken: 'new-token',
+      secret: 'new-secret',
+    })
   })
 
   it('deduplicates concurrent verifyAccessToken calls for the same account', async () => {

@@ -9,7 +9,7 @@ async function accessTokenFor(accountId: string) {
   const accessToken = await Authentication.verifyAccessToken(account)
   if (!accessToken) {
     throw new UserError(
-      Authentication.wasConnectivityError?.(accountId)
+      Authentication.wasConnectivityError(accountId)
         ? 'Could not reach Epic. Check your connection and try again.'
         : 'Epic authentication expired. Sign in again.'
     )

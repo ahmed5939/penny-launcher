@@ -5,7 +5,7 @@
  * intentions rather than a pile of layout classes, and fixing the look of
  * one thing fixes it everywhere.
  */
-export { AccountResourceGate, invalidateAccountResourceCache, useAccountResource, type AccountResource } from './account-resource'
+export { AccountResourceGate, useAccountResource, type AccountResource } from './account-resource'
 export { AnimatedNumber } from './animated-number'
 export { Callout, type CalloutTone } from './callout'
 export { Chip, type ChipTone } from './chip'

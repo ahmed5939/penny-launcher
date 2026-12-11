@@ -107,7 +107,7 @@ export async function requestRareItemScan(accountId: string): Promise<RareItemSc
   if (!account) throw new FinderFailure('Select a linked account.', 'ACCOUNT_REMOVED')
   const accessToken = await Authentication.verifyAccessToken(account)
   if (!accessToken) {
-    throw Authentication.wasConnectivityError?.(accountId)
+    throw Authentication.wasConnectivityError(accountId)
       ? new FinderFailure('Could not reach Epic. Check your connection and try again.', 'NETWORK_ERROR')
       : new FinderFailure('Epic authentication expired. Sign in again.', 'AUTH_REQUIRED')
   }

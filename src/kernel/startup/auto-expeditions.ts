@@ -443,7 +443,7 @@ export class AutoExpeditions {
         const due =
           !config.nextRunAt || new Date(config.nextRunAt).getTime() <= Date.now()
         if (due) {
-          await AutoExpeditions.run(accountId)
+          await AutoExpeditions.runIfDue(accountId)
           return
         }
 

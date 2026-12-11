@@ -123,3 +123,16 @@ it('hides to tray after the minimize tick when active', async () => {
   expect(mock.calls).toEqual(['hide'])
   expect(fakeWindow.isVisible()).toBe(false)
 })
+
+it('does not hide a window restored from the taskbar before the hide ran', async () => {
+  const { MainWindow } = await import('./main')
+  const fakeWindow = createFakeWindow({ visible: true, minimized: true })
+  MainWindow.setInstance(fakeWindow as never)
+
+  MainWindow.hideToTray()
+  fakeWindow.restore()
+  vi.runAllTimers()
+
+  expect(mock.calls).toEqual(['restore'])
+  expect(fakeWindow.isVisible()).toBe(true)
+})

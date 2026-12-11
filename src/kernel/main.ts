@@ -552,13 +552,14 @@ process.on('uncaughtExceptionMonitor', (error) => {
       // Accounts are visible now. Background account services can hydrate
       // afterward instead of delaying the renderer's account list.
       void features.autoExpeditions()
-        .then(async ({ AutoExpeditions }) => {
-          await AutoExpeditions.ensureStarted([
-            ...AccountsManager.getAccounts().keys(),
-          ]).catch((error) =>
-            RuntimeLog.error('startup:auto-expeditions', error)
-          )
+        .then(({ AutoExpeditions }) => {
+          // The timer keeps expeditions running after this first pass. Each
+          // run takes the account's lock and rechecks that it is due, so the
+          // two cannot overlap.
           AutoExpeditions.start()
+          return AutoExpeditions.ensureStarted([
+            ...AccountsManager.getAccounts().keys(),
+          ])
         })
         .catch((error) =>
           RuntimeLog.error('startup:auto-expeditions', error)

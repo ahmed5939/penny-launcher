@@ -42,7 +42,6 @@ import {
   useMinuteClock,
 } from './-dashboard-hooks'
 import {
-  dailyQuestsAutomationStatus,
   dailyResetLocalTime,
   formatCountdown,
   isDailyQuest,
@@ -251,7 +250,11 @@ function DailyQuestsPanel({ dailies, records, resource }: { dailies: Array<Daily
         </ul>
       )}
       <AutomationLine to="/stw-operations/auto-daily-reroll">
-        {dailyQuestsAutomationStatus(config, reroll.error, relativeTime)}
+        {reroll.error
+          ? 'Auto daily reroll status unavailable.'
+          : !config?.enabled
+            ? 'Auto daily reroll is off for this account.'
+            : `Auto daily reroll on${config.lastResult ? ` · ${config.lastResult}` : ''}${config.lastActivity ? ` · ${relativeTime(config.lastActivity)}` : ''}`}
       </AutomationLine>
     </PanelShell>
   )

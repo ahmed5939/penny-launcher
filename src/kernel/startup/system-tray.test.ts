@@ -88,3 +88,16 @@ it('opens the window from both tray click and Open Penny menu item', async () =>
   openItem?.click?.()
   expect(onOpen).toHaveBeenCalledTimes(2)
 })
+
+it('stays out of tray mode when no icon can be loaded', async () => {
+  const { SystemTray } = await import('./system-tray')
+  mock.icoEmpty = true
+  mock.pngEmpty = true
+  SystemTray.setIsActive(true)
+
+  await SystemTray.create({ onOpen: vi.fn(async () => {}) })
+
+  expect(mock.trayArgs).toHaveLength(0)
+  expect(SystemTray.isActive).toBe(false)
+  expect(mock.logError).toHaveBeenCalledTimes(1)
+})

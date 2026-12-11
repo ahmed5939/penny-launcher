@@ -22,7 +22,7 @@ export async function requestCollectionBook(accountId: string): Promise<Collecti
   const accessToken = await Authentication.verifyAccessToken(account)
   if (!accessToken) {
     throw new UserError(
-      Authentication.wasConnectivityError?.(accountId)
+      Authentication.wasConnectivityError(accountId)
         ? 'Could not reach Epic. Check your connection and try again.'
         : 'Epic authentication expired. Sign in again.'
     )
@@ -58,7 +58,7 @@ export async function upgradeCollectionBookItem(accountId: string, request: unkn
   const accessToken = await Authentication.verifyAccessToken(account)
   if (!accessToken) {
     throw new UserError(
-      Authentication.wasConnectivityError?.(accountId)
+      Authentication.wasConnectivityError(accountId)
         ? 'Could not reach Epic. Check your connection and try again.'
         : 'Epic authentication expired. Sign in again.'
     )

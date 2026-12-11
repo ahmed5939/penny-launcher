@@ -39,7 +39,13 @@ export class MainWindow {
       MainWindow.pendingHideTimer = null
       const window = MainWindow.value
 
-      if (!window || window.isDestroyed() || !SystemTray.isActive) {
+      // The user may have restored the window before this ran.
+      if (
+        !window ||
+        window.isDestroyed() ||
+        !window.isMinimized() ||
+        !SystemTray.isActive
+      ) {
         return
       }
 

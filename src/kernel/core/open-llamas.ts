@@ -110,7 +110,7 @@ export class OpenLlamas {
       if (!accessToken) {
         return {
           ok: false,
-          error: Authentication.wasConnectivityError?.(account.accountId)
+          error: Authentication.wasConnectivityError(account.accountId)
             ? 'Could not reach Epic. Check your connection, then Refresh.'
             : 'Epic sign-in expired. Sign in again, then Refresh.',
         }

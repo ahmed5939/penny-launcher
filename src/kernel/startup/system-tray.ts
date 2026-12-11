@@ -47,11 +47,10 @@ export class SystemTray {
         ? loadAppNativeImage('icon-transparent.png')
         : ico
 
+      // Without an icon there is no way back to a hidden window, so stay out
+      // of tray mode rather than hide Penny somewhere nobody can click.
       if (icon.isEmpty()) {
-        RuntimeLog.error(
-          'tray:icon',
-          new Error('Tray icon image could not be loaded.')
-        )
+        throw new Error('Tray icon image could not be loaded.')
       }
 
       SystemTray.current = new Tray(icon)
@@ -66,8 +65,10 @@ export class SystemTray {
         })
       })
 
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
     } catch (error) {
+      SystemTray.current?.destroy()
+      SystemTray.current = null
+      SystemTray.active = false
       RuntimeLog.error('caught:startup/system-tray.ts', error)
     }
   }

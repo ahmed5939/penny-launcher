@@ -34,7 +34,7 @@ export async function requestSixthPerks(accountId: string, includeBook = false):
     check()
     if (!accessToken) {
       throw new Error(
-        Authentication.wasConnectivityError?.(accountId)
+        Authentication.wasConnectivityError(accountId)
           ? 'Could not reach Epic. Check your connection and try again.'
           : 'Epic authentication expired. Sign in again.'
       )

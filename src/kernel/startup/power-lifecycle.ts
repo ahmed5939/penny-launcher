@@ -32,11 +32,6 @@ export class PowerLifecycle {
           DiscordPresence.init(settings.discordRichPresence !== false)
         })
         .catch((error) => RuntimeLog.error('power:resume', error))
-      void import('./auto-daily-reroll')
-        .then(({ AutoDailyReroll }) => AutoDailyReroll.tick())
-        .catch((error) =>
-          RuntimeLog.error('power:resume:auto-daily-reroll', error)
-        )
       RuntimeLog.info('power', 'resume')
     })
   }
