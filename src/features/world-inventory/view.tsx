@@ -20,7 +20,7 @@ import { Input } from '../../components/ui/input'
 import { ItemDetailDialog } from '../../components/items/item-detail'
 import { ItemTile } from '../../components/items/item-tile'
 import { DetailSection } from '../../components/items/detail-parts'
-import { AccountResourceGate, EmptyState, KeyValue, PageHeader, Panel, PanelBody, PanelFooter, PanelHeader, RefreshButton, SearchField, Segmented, ToolBadges, useAccountResource } from '../../components/page'
+import { AccountResourceGate, Chip, EmptyState, KeyValue, PageHeader, Panel, PanelBody, PanelFooter, PanelHeader, RefreshButton, SearchField, Segmented, ToolBadges, useAccountResource } from '../../components/page'
 
 /** The two sides stacks move between. The Ventures backpack is view-only. */
 type Side = Exclude<WorldInventoryLocation, 'ventures'>
@@ -477,7 +477,11 @@ function WorldItemDialog({ item, onClose, ratings, records }: {
       onOpenChange={(open) => { if (!open) onClose() }}
       perkDetails={perks.map((id) => {
         const perk = worldPerkDisplay(id, records)
-        return { name: perk.description, rarity: perk.rarity }
+        return {
+          name: perk.description,
+          rarity: perk.rarity,
+          tags: perk.system === 'legacy' ? <Chip tone="accent">Legacy</Chip> : undefined,
+        }
       })}
       ratings={ratings}
       records={records}
