@@ -47,7 +47,7 @@ vi.mock('../core/authentication', () => ({
 vi.mock('../core/item-database', () => ({
   ItemDatabase: { snapshot: mocks.snapshot },
 }))
-vi.mock('../runtime-log', () => ({ RuntimeLog: { error: vi.fn() } }))
+vi.mock('../runtime-log', () => ({ RuntimeLog: { error: vi.fn(), info: vi.fn() } }))
 vi.mock('../../services/endpoints/mcp', () => ({
   getQueryProfile: mocks.query,
   setClientQuestLogin: mocks.login,
@@ -443,6 +443,36 @@ describe('daily reroll worker', () => {
 
     await vi.waitFor(() => {
       expect(mocks.reroll).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it('rerolls a freshly granted daily quest when Epic omits completion_* at zero progress', async () => {
+    mocks.query.mockResolvedValueOnce({
+      data: {
+        profileChanges: [
+          {
+            profile: {
+              stats: {
+                attributes: { quest_manager: { dailyQuestRerolls: 1 } },
+              },
+              items: {
+                quest1: {
+                  templateId: 'Quest:daily_test',
+                  attributes: { quest_state: 'Active' },
+                },
+              },
+            },
+          },
+        ],
+      },
+    })
+
+    const worker = await service()
+    await worker.tick()
+    expect(mocks.reroll).toHaveBeenCalledWith({
+      accountId: 'a',
+      accessToken: 'test-token',
+      questId: 'quest1',
     })
   })
 })

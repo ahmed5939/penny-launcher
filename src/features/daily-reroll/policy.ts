@@ -92,6 +92,12 @@ export function selectDailyQuest(
       continue
     const definition = definitions[template]
     if (!definition?.objectives.length) continue
+    if (
+      definition.objectives.some(
+        (o) => !o.backendName || !Number.isFinite(o.count) || o.count <= 0,
+      )
+    )
+      continue
     const objectives = new Map(
       definition.objectives.map((o) => [o.backendName.toLowerCase(), o.count]),
     )
@@ -99,15 +105,6 @@ export function selectDailyQuest(
       key.startsWith('completion_'),
     )
     if (
-      definition.objectives.some(
-        (o) =>
-          !Number.isFinite(o.count) ||
-          o.count <= 0 ||
-          !progress.some(
-            ([key]) =>
-              key.slice(11).toLowerCase() === o.backendName.toLowerCase(),
-          ),
-      ) ||
       progress.some(([key, value]) => {
         const target = objectives.get(key.slice(11).toLowerCase())
         return (

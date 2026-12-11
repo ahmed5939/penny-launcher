@@ -366,6 +366,29 @@ export class AutoDailyReroll {
         config.keep,
       )
       if (!selected) {
+        const keepSet = new Set(config.keep.map((id) => id.toLowerCase()))
+        const dailySummary = Object.values(profile.items)
+          .filter((item) => isDailyRerollQuest(item.templateId))
+          .map((item) => {
+            const template = item.templateId.toLowerCase()
+            const attrs = (item.attributes ?? {}) as Record<string, unknown>
+            const def = database.records[template]
+            const completions = Object.fromEntries(
+              Object.entries(attrs).filter(([k]) => k.startsWith('completion_')),
+            )
+            return {
+              template,
+              state: attrs.quest_state,
+              kept: keepSet.has(template),
+              hasDef: Boolean(def?.objectives.length),
+              objectives: def?.objectives.map((o) => ({
+                backendName: o.backendName,
+                count: o.count,
+              })),
+              completions,
+            }
+          })
+        RuntimeLog.info('auto-daily-reroll:no-eligible', JSON.stringify(dailySummary))
         await record(
           'No eligible daily quest: kept, over 50% complete, or missing objective data.',
           true,
