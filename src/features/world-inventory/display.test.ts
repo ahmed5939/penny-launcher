@@ -18,4 +18,13 @@ describe('crafted weapon presentation', () => {
     expect(worldPerkDisplay('Alteration:new_unknown', {}).rarity).toBeNull()
     expect(worldPerkDisplay('Alteration:new_unknown', {}).description).toContain('Unrecognized')
   })
+  it('reads a missing perk rarity from the tier the id spells', () => {
+    expect(worldPerkDisplay('Alteration:aid_att_ranged_damage_alt1', {}).rarity).toBe('Uncommon')
+    expect(worldPerkDisplay('Alteration:aid_att_example_t03', {}).rarity).toBe('Rare')
+    expect(worldPerkDisplay('Alteration:aid_g_weapon_stun', {}).rarity).toBeNull()
+  })
+  it('does not guess a rarity for a perk family that runs off the usual tiers', () => {
+    // Core damage trap perks: `_t02` is Common and `_t05` Rare, so `_t03` cannot be read from its suffix.
+    expect(worldPerkDisplay('Alteration:aid_att_trap_coredamage_t03', {}).rarity).toBeNull()
+  })
 })
