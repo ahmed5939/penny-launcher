@@ -55,7 +55,7 @@ const configSchema = preferences.extend({
 export class AutoDailyReroll {
   private static timer: ReturnType<typeof setInterval> | undefined
   private static running = false
-  private static activeTick: Promise<void> | null = null
+  private static pendingTick = false
   private static writes: Promise<unknown> = Promise.resolve()
 
   private static notifyQuestsUpdated(accountId: string) {
@@ -160,20 +160,40 @@ export class AutoDailyReroll {
     if (!AccountsManager.getAccountById(accountId))
       throw new Error('Account not found')
     const settings = preferences.parse(value)
+    const keep = [...new Set(settings.keep.map((id) => id.toLowerCase()))]
     await this.change((data) => {
+      const previous = data[accountId]
+      const normalized = normalizeDailyPreferences({ ...previous, ...settings })
+      const nextKeepSet = new Set(keep)
+      const unkept =
+        previous?.keep.some((id) => !nextKeepSet.has(id.toLowerCase())) ?? false
+      const enabledReroll = !previous?.enabled && normalized.enabled
+      const enabledUpdate =
+        !(previous?.updateQuests || previous?.enabled) &&
+        Boolean(normalized.updateQuests)
+      const resetRerollCheck = unkept || enabledReroll
+
       data[accountId] = {
-        ...data[accountId],
+        ...previous,
         ...settings,
-        ...normalizeDailyPreferences({ ...data[accountId], ...settings }),
-        keep: [...new Set(settings.keep.map((id) => id.toLowerCase()))],
+        ...normalized,
+        keep,
+        ...(enabledUpdate || resetRerollCheck
+          ? { updateRetryAt: undefined }
+          : {}),
+        ...(resetRerollCheck
+          ? { checkedDay: undefined, retryAt: undefined }
+          : {}),
       }
     })
+    const shouldRun = Boolean(settings.updateQuests || settings.enabled)
+    const wasRunning = this.running
     const wasStarted = Boolean(this.timer)
     this.start()
-    if (wasStarted && (settings.updateQuests || settings.enabled)) {
-      if (this.activeTick) {
-        void this.activeTick.catch(() => undefined).then(() => this.runTick())
-      } else {
+    if (shouldRun) {
+      if (wasRunning || this.running) {
+        if (wasStarted || wasRunning) this.pendingTick = true
+      } else if (wasStarted) {
         void this.runTick()
       }
     }
@@ -198,20 +218,25 @@ export class AutoDailyReroll {
         await this.executeTick()
       } finally {
         this.running = false
-        this.activeTick = null
+        if (this.pendingTick) {
+          this.pendingTick = false
+          void this.runTick()
+        }
       }
     })()
-    this.activeTick = run
     return run
   }
 
   private static async executeTick() {
     await this.writes
-    for (const [accountId, config] of Object.entries(await this.read())) {
+    for (const accountId of Object.keys(await this.read())) {
       if (!AccountsManager.getAccountById(accountId)) continue
-      const updateDay = updateDueDay(config, new Date())
+      const current = (await this.read())[accountId]
+      if (!current) continue
+      const updateDay = updateDueDay(current, new Date())
       if (updateDay) await this.refreshQuests(accountId, updateDay)
-      const day = dueDay(config, new Date())
+      const latest = (await this.read())[accountId]
+      const day = latest ? dueDay(latest, new Date()) : null
       if (day && AccountsManager.getAccountById(accountId))
         await this.run(accountId, day)
     }

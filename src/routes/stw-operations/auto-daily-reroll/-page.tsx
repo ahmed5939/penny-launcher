@@ -30,6 +30,7 @@ import { useRequestItemDatabase } from '../../../bootstrap/components/load-item-
 import { useItemDatabaseStore } from '../../../state/items/database'
 import { questRewardAmount } from '../../../config/constants/fortnite/accolade-xp'
 import { groupDailyQuests } from '../../../features/daily-reroll/quest-groups'
+import { subscribeQuestsUpdated } from '../../../hooks/quests-sync'
 import { dailyResetLocalTime } from '../../-index/-home/-dashboard-model'
 import { cn } from '../../../lib/utils'
 
@@ -73,7 +74,13 @@ export function RouteComponent() {
     if (busy) return
     void load()
     const timer = setInterval(() => void load(), 30_000)
-    return () => clearInterval(timer)
+    const unsubscribe = subscribeQuestsUpdated(() => {
+      void load()
+    })
+    return () => {
+      clearInterval(timer)
+      unsubscribe()
+    }
   }, [busy, load])
 
   const update = async (
