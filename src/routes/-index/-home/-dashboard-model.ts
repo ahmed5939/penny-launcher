@@ -1,6 +1,7 @@
 import type { ExpeditionSlot } from '../../../kernel/core/expeditions'
 import type { TimelineSeason } from '../../../kernel/core/timeline'
 import type { RewardEvent } from '../../../features/automation-rewards/model'
+import type { DailyRerollConfig } from '../../../features/daily-reroll/policy'
 
 /**
  * Pure helpers behind the home dashboard. Kept apart from the hooks so the
@@ -126,4 +127,25 @@ export function digestRewardEvents(events: ReadonlyArray<RewardEvent>, now: numb
     recycled: recent.reduce((n, event) => n + count(event.recycled), 0),
     failed: recent.filter((event) => event.status === 'error').length,
   }
+}
+
+export function dailyQuestsAutomationStatus(
+  config: DailyRerollConfig | undefined,
+  error: string | null,
+  formatRelativeTime: (iso: string) => string
+) {
+  if (error) return 'Daily quest automation status unavailable.'
+  if (config?.enabled) {
+    if (config.lastResult) {
+      return `Auto daily reroll on · ${config.lastResult}${config.lastActivity ? ` · ${formatRelativeTime(config.lastActivity)}` : ''}`
+    }
+    if (config.lastUpdateResult) {
+      return `Auto daily reroll on · ${config.lastUpdateResult}${config.lastUpdateActivity ? ` · ${formatRelativeTime(config.lastUpdateActivity)}` : ''}`
+    }
+    return 'Auto daily reroll on'
+  }
+  if (config?.updateQuests) {
+    return `Daily quest updates on${config.lastUpdateResult ? ` · ${config.lastUpdateResult}` : ''}${config.lastUpdateActivity ? ` · ${formatRelativeTime(config.lastUpdateActivity)}` : ''}`
+  }
+  return 'Daily quest automation is off for this account.'
 }

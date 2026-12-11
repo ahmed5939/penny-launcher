@@ -16,6 +16,7 @@ import {
   accountResourceCacheSize,
   clearAccountResourceCache,
   emptyResourceState,
+  invalidateAccountResourceCache,
   peekAccountResourceCache,
   resourceLoadFailed,
   resourceLoadStarted,
@@ -78,6 +79,18 @@ describe('account resource cache', () => {
     clearAccountResourceCache('alice')
     expect(peekAccountResourceCache('a', 'alice')).toBeUndefined()
     expect(peekAccountResourceCache('b', 'bob')?.data).toBe(2)
+  })
+
+  it('invalidates one cacheKey for an account without touching other keys or accounts', () => {
+    writeAccountResourceCache(accountResourceCacheId('home.quests', 'alice'), 'alice', 'q-alice', 1)
+    writeAccountResourceCache(accountResourceCacheId('home.quests', 'alice', ['extra']), 'alice', 'q-alice-extra', 1)
+    writeAccountResourceCache(accountResourceCacheId('home.quests', 'bob'), 'bob', 'q-bob', 1)
+    writeAccountResourceCache(accountResourceCacheId('home.expeditions', 'alice'), 'alice', 'e-alice', 1)
+    invalidateAccountResourceCache('home.quests', 'alice')
+    expect(peekAccountResourceCache(accountResourceCacheId('home.quests', 'alice'), 'alice')).toBeUndefined()
+    expect(peekAccountResourceCache(accountResourceCacheId('home.quests', 'alice', ['extra']), 'alice')).toBeUndefined()
+    expect(peekAccountResourceCache(accountResourceCacheId('home.quests', 'bob'), 'bob')?.data).toBe('q-bob')
+    expect(peekAccountResourceCache(accountResourceCacheId('home.expeditions', 'alice'), 'alice')?.data).toBe('e-alice')
   })
 })
 

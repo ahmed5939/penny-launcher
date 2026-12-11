@@ -5,6 +5,7 @@ import { useShallow } from 'zustand/react/shallow'
 
 import { useAccountListStore } from '../../state/accounts/list'
 import { useAccountScopeStore } from '../../state/accounts/scope'
+import { subscribeQuestsUpdated } from '../../hooks/quests-sync'
 
 export function LoadAccounts() {
   const { addOrUpdate, register } = useAccountListStore(
@@ -60,6 +61,10 @@ export function LoadAccounts() {
       syncAccessTokenListener.removeListener()
     }
   }, [addOrUpdate, reconcile])
+
+  useEffect(() => {
+    return subscribeQuestsUpdated(() => undefined)
+  }, [])
 
   return null
 }

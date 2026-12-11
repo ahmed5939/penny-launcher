@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   activeThisWeek,
+  dailyQuestsAutomationStatus,
   dailyResetLocalTime,
   digestRewardEvents,
   formatCountdown,
@@ -80,5 +81,52 @@ describe('home dashboard model', () => {
     const digest = digestRewardEvents([event('old', '2026-09-22T12:00:00Z'), event('a', '2026-09-24T01:00:00Z'), event('b', '2026-09-24T11:00:00Z', 'error')], now)
     expect(digest.events.map((e) => e.id)).toEqual(['b', 'a'])
     expect(digest).toMatchObject({ received: 4, recycled: 2, failed: 1 })
+  })
+
+  it('describes daily quest automation status across off, update-only, and reroll states', () => {
+    const rel = () => 'just now'
+    expect(dailyQuestsAutomationStatus(undefined, 'boom', rel)).toBe('Daily quest automation status unavailable.')
+    expect(dailyQuestsAutomationStatus({ enabled: false, updateQuests: false, keep: [] }, null, rel)).toBe(
+      'Daily quest automation is off for this account.'
+    )
+    expect(
+      dailyQuestsAutomationStatus(
+        {
+          enabled: false,
+          updateQuests: true,
+          keep: [],
+          lastUpdateResult: 'Daily quests updated.',
+          lastUpdateActivity: '2026-09-24T00:01:00Z',
+        },
+        null,
+        rel
+      )
+    ).toBe('Daily quest updates on · Daily quests updated. · just now')
+    expect(
+      dailyQuestsAutomationStatus(
+        {
+          enabled: true,
+          updateQuests: true,
+          keep: [],
+          lastUpdateResult: 'Daily quests updated.',
+          lastUpdateActivity: '2026-09-24T00:01:00Z',
+        },
+        null,
+        rel
+      )
+    ).toBe('Auto daily reroll on · Daily quests updated. · just now')
+    expect(
+      dailyQuestsAutomationStatus(
+        {
+          enabled: true,
+          updateQuests: true,
+          keep: [],
+          lastResult: 'Rerolled Daily Destroy.',
+          lastActivity: '2026-09-24T00:04:00Z',
+        },
+        null,
+        rel
+      )
+    ).toBe('Auto daily reroll on · Rerolled Daily Destroy. · just now')
   })
 })

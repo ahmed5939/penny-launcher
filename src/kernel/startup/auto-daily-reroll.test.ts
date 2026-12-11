@@ -9,8 +9,17 @@ const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
   account: vi.fn(),
   snapshot: vi.fn(),
+  send: vi.fn(),
 }))
 vi.mock('./automation-history', () => ({ recordAutomationHistory: vi.fn() }))
+vi.mock('./windows/main', () => ({
+  MainWindow: {
+    instance: {
+      isDestroyed: () => false,
+      webContents: { isDestroyed: () => false, send: mocks.send },
+    },
+  },
+}))
 vi.mock('node:fs/promises', () => ({
   mkdir: vi.fn(),
   readFile: vi.fn(async (file: string) => {
@@ -292,5 +301,56 @@ describe('daily reroll worker', () => {
       worker.update('a', { enabled: true, keep: [] }),
     ).rejects.toThrow()
     expect(mocks.files.get(file)).toBe('broken')
+  })
+
+  it('notifies the renderer on confirmed quest updates and rerolls only', async () => {
+    settings({ enabled: true, keep: [] })
+    const worker = await service()
+
+    // Failed quest update: no notification
+    mocks.login.mockResolvedValueOnce({ data: { errorCode: 'failed' } })
+    await worker.tick()
+    expect(mocks.send).not.toHaveBeenCalled()
+
+    // Advance past retry backoff; unconfirmed reroll still sends once for login
+    vi.setSystemTime(new Date('2026-09-20T12:15:00Z'))
+    mocks.reroll.mockResolvedValueOnce({ data: { profileChanges: [] } })
+    await worker.tick()
+    expect(mocks.send).toHaveBeenCalledTimes(1)
+    expect(mocks.send).toHaveBeenCalledWith('quests:updated:notification', {
+      accountId: 'a',
+    })
+
+    // Fresh day with confirmed update + confirmed reroll: sends twice
+    mocks.send.mockClear()
+    vi.setSystemTime(new Date('2026-09-21T00:05:00Z'))
+    await worker.tick()
+    expect(mocks.send).toHaveBeenCalledTimes(2)
+    expect(mocks.send).toHaveBeenNthCalledWith(
+      1,
+      'quests:updated:notification',
+      { accountId: 'a' },
+    )
+    expect(mocks.send).toHaveBeenNthCalledWith(
+      2,
+      'quests:updated:notification',
+      { accountId: 'a' },
+    )
+  })
+
+  it('runs a quest update immediately when enabled after start() is already running', async () => {
+    settings({ enabled: false, updateQuests: false, keep: [] })
+    const worker = await service()
+    worker.start()
+    await Promise.resolve()
+    expect(mocks.login).not.toHaveBeenCalled()
+
+    await worker.update('a', { enabled: false, updateQuests: true, keep: [] })
+    await vi.waitFor(() => {
+      expect(mocks.login).toHaveBeenCalledTimes(1)
+      expect(mocks.send).toHaveBeenCalledWith('quests:updated:notification', {
+        accountId: 'a',
+      })
+    })
   })
 })

@@ -2,6 +2,7 @@ import { recordAutomationHistory } from './automation-history'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
+import { ElectronAPIEventKeys } from '../../config/constants/main-process'
 import {
   dueDay,
   updateDueDay,
@@ -17,6 +18,7 @@ import { Authentication } from '../core/authentication'
 import { ItemDatabase } from '../core/item-database'
 import { AccountsManager } from './accounts'
 import { DataDirectory } from './data-directory'
+import { MainWindow } from './windows/main'
 import { RuntimeLog } from '../runtime-log'
 import {
   getQueryProfile,
@@ -53,7 +55,37 @@ const configSchema = preferences.extend({
 export class AutoDailyReroll {
   private static timer: ReturnType<typeof setInterval> | undefined
   private static running = false
+  private static activeTick: Promise<void> | null = null
   private static writes: Promise<unknown> = Promise.resolve()
+
+  private static notifyQuestsUpdated(accountId: string) {
+    try {
+      const window = MainWindow.instance
+      if (
+        !window?.webContents ||
+        window.isDestroyed?.() ||
+        window.webContents.isDestroyed?.()
+      ) {
+        return
+      }
+      window.webContents.send(ElectronAPIEventKeys.QuestsUpdatedNotification, {
+        accountId,
+      })
+    } catch {
+      /* Renderer delivery failures must never fail the background automation. */
+    }
+  }
+
+  private static runTick() {
+    return this.tick().catch(() => {
+      RuntimeLog.error(
+        'auto-daily-reroll',
+        new Error(
+          'Daily reroll cycle failed; check settings and account sign-in.',
+        ),
+      )
+    })
+  }
 
   private static get file() {
     return path.join(
@@ -136,42 +168,52 @@ export class AutoDailyReroll {
         keep: [...new Set(settings.keep.map((id) => id.toLowerCase()))],
       }
     })
+    const wasStarted = Boolean(this.timer)
     this.start()
+    if (wasStarted && (settings.updateQuests || settings.enabled)) {
+      if (this.activeTick) {
+        void this.activeTick.catch(() => undefined).then(() => this.runTick())
+      } else {
+        void this.runTick()
+      }
+    }
     return this.status()
   }
 
   static start() {
     if (this.timer) return
     const tick = () => {
-      void this.tick().catch(() => {
-        RuntimeLog.error(
-          'auto-daily-reroll',
-          new Error(
-            'Daily reroll cycle failed; check settings and account sign-in.',
-          ),
-        )
-      })
+      void this.runTick()
     }
     this.timer = setInterval(tick, 60_000)
     this.timer.unref()
     tick()
   }
 
-  static async tick() {
-    if (this.running) return
+  static tick() {
+    if (this.running) return Promise.resolve()
     this.running = true
-    try {
-      await this.writes
-      for (const [accountId, config] of Object.entries(await this.read())) {
-        if (!AccountsManager.getAccountById(accountId)) continue
-        const updateDay = updateDueDay(config, new Date())
-        if (updateDay) await this.refreshQuests(accountId, updateDay)
-        const day = dueDay(config, new Date())
-        if (day && AccountsManager.getAccountById(accountId))
-          await this.run(accountId, day)
+    const run = (async () => {
+      try {
+        await this.executeTick()
+      } finally {
+        this.running = false
+        this.activeTick = null
       }
-    } finally {
-      this.running = false
+    })()
+    this.activeTick = run
+    return run
+  }
+
+  private static async executeTick() {
+    await this.writes
+    for (const [accountId, config] of Object.entries(await this.read())) {
+      if (!AccountsManager.getAccountById(accountId)) continue
+      const updateDay = updateDueDay(config, new Date())
+      if (updateDay) await this.refreshQuests(accountId, updateDay)
+      const day = dueDay(config, new Date())
+      if (day && AccountsManager.getAccountById(accountId))
+        await this.run(accountId, day)
     }
   }
 
@@ -211,7 +253,9 @@ export class AutoDailyReroll {
           lastUpdateResult: 'Daily quests updated.',
         })
       })
-    } catch {
+      this.notifyQuestsUpdated(accountId)
+    } catch (error) {
+      RuntimeLog.error('auto-daily-reroll:update-quests', error)
       recordAutomationHistory({ accountId, source: 'Daily quest update', description: 'Could not update daily quests. Retrying in 15 minutes.', outcome: 'error' })
       await this.change((data) => {
         if (!data[accountId]) return
@@ -337,7 +381,9 @@ export class AutoDailyReroll {
           : 'Epic did not confirm the reroll. Check your quests; no retry today.',
         true,
       )
-    } catch {
+      if (confirmed) this.notifyQuestsUpdated(accountId)
+    } catch (error) {
+      RuntimeLog.error('auto-daily-reroll:reroll', error)
       await record(
         attempted
           ? 'Reroll outcome unknown. Check your quests; no retry today.'

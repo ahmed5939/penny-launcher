@@ -12,6 +12,7 @@ import { useRequestItemDatabase } from '../../../bootstrap/components/load-item-
 import { useAccountListStore } from '../../../state/accounts/list'
 
 import { useAccountResource } from '../../../components/page'
+import { useQuestsAutoRefresh } from '../../../hooks/quests-sync'
 
 import { toast } from '../../../lib/notifications'
 
@@ -145,6 +146,8 @@ export function useQuestsResource() {
     }
   )
   const { refresh } = resource
+
+  useQuestsAutoRefresh(resource.accountId, refresh)
 
   useEffect(() => {
     const listener = window.electronAPI.notificationQuestsPin(
