@@ -147,7 +147,7 @@ describe('planAutoFill', () => {
     expect(plan.assignments).toEqual([])
   })
 
-  it('swaps a mismatched support out of a full squad, unassigning first', () => {
+  it('replaces a support in a full squad using only its destination', () => {
     const lead = mythicDoctor({ slotIndex: 0, squadId: emt })
     const members = [1, 2, 3, 5, 6, 7].map((slotIndex) =>
       legendary('Competitive', { slotIndex, squadId: emt })
@@ -157,7 +157,6 @@ describe('planAutoFill', () => {
     const plan = planAutoFill([lead, ...members, mismatched, better], [emt])
 
     expect(plan.assignments).toEqual([
-      { characterId: mismatched.itemId, squadId: '', slotIndex: -1 },
       { characterId: better.itemId, squadId: emt, slotIndex: 4 },
     ])
     expect(plan.changes[0].after - plan.changes[0].before).toBe(10)
@@ -193,6 +192,22 @@ describe('planAutoFill', () => {
 
     expect(after(emt)).toBe(doctor)
     expect(after(fireTeam)).toBe(misplaced)
+  })
+
+  it('sends each lead once when two occupied squads exchange leads', () => {
+    const doctor = mythicDoctor({ slotIndex: 0, squadId: fireTeam })
+    const soldier = make('Worker:managersoldier_sr_ramsie_t05', {
+      managerSynergy: 'Soldier',
+      slotIndex: 0,
+      squadId: emt,
+    })
+    const plan = planAutoFill([doctor, soldier], [emt, fireTeam])
+
+    expect(plan.assignments).toEqual([
+      { characterId: doctor.itemId, squadId: emt, slotIndex: 0 },
+      { characterId: soldier.itemId, squadId: fireTeam, slotIndex: 0 },
+    ])
+    expect(plan.moved).toBe(2)
   })
 
   it('reports totals that match a fresh read of the result', () => {

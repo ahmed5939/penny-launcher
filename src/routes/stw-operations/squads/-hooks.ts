@@ -388,33 +388,7 @@ export function useSquads(payload: SquadsPayload, onAssigned: () => void) {
   }
 
   const handleAssignTo = (characterId: string, target: PendingSlot) => {
-    const assignments: Array<SquadAssignment> = [
-      {
-        characterId,
-        squadId: target.squadId,
-        slotIndex: target.slotIndex,
-      },
-    ]
-    const current = decorated.find(
-      (survivor) =>
-        survivor.squadId === target.squadId &&
-        survivor.slotIndex === target.slotIndex
-    )
-
-    /**
-     * Moving someone who is already slotted would leave them in two places,
-     * so whoever currently holds the target slot is pushed out first — one
-     * batch, so the profile only takes a single revision.
-     */
-    if (current && current.itemId !== characterId) {
-      assignments.unshift({
-        characterId: current.itemId,
-        squadId: '',
-        slotIndex: -1,
-      })
-    }
-
-    send(assignments)
+    send([{ characterId, squadId: target.squadId, slotIndex: target.slotIndex }])
   }
 
   const handleAssign = (characterId: string) => {
