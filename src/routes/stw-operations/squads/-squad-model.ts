@@ -183,7 +183,7 @@ export type FillChange<S> = {
 }
 
 export type FillPlan<S> = {
-  /** Unassignments first, then placements: one batch, one profile revision. */
+  /** Only changed destinations. Empty squad IDs are invalid in a batch. */
   assignments: Array<SquadAssignment>
   changes: Array<FillChange<S>>
   /** Survivors placed into a slot they were not in. */
@@ -287,7 +287,6 @@ export function planAutoFill<S extends ModelSurvivor>(
     list.push(survivor)
   })
 
-  const unassign: Array<SquadAssignment> = []
   const assign: Array<SquadAssignment> = []
 
   const changes = squadIds.map((squadId): FillChange<S> => {
@@ -319,9 +318,8 @@ export function planAutoFill<S extends ModelSurvivor>(
       const was = before.get(slotIndex)
       const now = slots.get(slotIndex)
 
-      if (was?.itemId === now?.itemId) continue
-      if (was) unassign.push({ characterId: was.itemId, squadId: '', slotIndex: -1 })
-      if (now) assign.push({ characterId: now.itemId, squadId, slotIndex })
+      if (!now || was?.itemId === now.itemId) continue
+      assign.push({ characterId: now.itemId, squadId, slotIndex })
     }
 
     return {
@@ -333,5 +331,5 @@ export function planAutoFill<S extends ModelSurvivor>(
     }
   })
 
-  return { assignments: [...unassign, ...assign], changes, moved: assign.length }
+  return { assignments: assign, changes, moved: assign.length }
 }
