@@ -76,8 +76,10 @@ export class SettingsManager {
       settings,
     )
 
-    CustomProcess.setName(settings.customProcess)
-    CustomProcess.init()
+    if (process.platform === 'win32') {
+      CustomProcess.setName(settings.customProcess)
+      CustomProcess.init()
+    }
     DiscordPresence.init(settings.discordRichPresence)
 
     await SettingsManager.update(settings)
@@ -130,7 +132,7 @@ export class SettingsManager {
       }
     }
 
-    CustomProcess.setName(settings.customProcess)
+    if (process.platform === 'win32') CustomProcess.setName(settings.customProcess)
     DiscordPresence.setEnabled(settings.discordRichPresence !== false)
     await OverlayWindow.configure(settings.overlay)
 

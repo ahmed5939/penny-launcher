@@ -1,3 +1,4 @@
+import { supportsLocalGame } from '../../config/platform'
 import type { GameAchievementSummary } from '../playtime/achievements'
 import type { AccountPlaytime } from '../playtime/model'
 import type { AccountLibraryOverview, CollectionGame } from './collection'
@@ -107,7 +108,7 @@ export function ModeDialog({
                 </span>
                 {locked ? (
                   <Chip>Locked</Chip>
-                ) : (
+                ) : !supportsLocalGame ? null : (
                   <Button size="sm" onClick={() => play(accountId, mode.island, name, mode.title)}>
                     <Play className="mr-2 size-3.5" />
                     Play

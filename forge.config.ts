@@ -1,11 +1,13 @@
 import type { ForgeConfig } from '@electron-forge/shared-types'
 
+import { MakerZIP } from '@electron-forge/maker-zip'
 import { MakerSquirrel } from '@electron-forge/maker-squirrel'
 import { AutoUnpackNativesPlugin } from '@electron-forge/plugin-auto-unpack-natives'
 import { FusesPlugin } from '@electron-forge/plugin-fuses'
 import { VitePlugin } from '@electron-forge/plugin-vite'
 import { FuseV1Options, FuseVersion } from '@electron/fuses'
 
+import { execFileSync } from 'node:child_process'
 import { cp, readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -142,22 +144,26 @@ async function copyMainProcessDependencies(buildPath: string) {
 
 const config: ForgeConfig = {
   hooks: {
+    // Fuse changes and Info.plist edits invalidate Electron's original signature.
+    postPackage: async (config, { platform, outputPaths }) => {
+      if (platform !== 'darwin' || config.packagerConfig?.osxSign) return
+      for (const output of outputPaths) {
+        const bundle = path.join(output, packageJson.productName + '.app')
+        execFileSync('codesign', ['--force', '--deep', '--sign', '-', bundle])
+        execFileSync('codesign', ['--verify', '--deep', '--strict', bundle])
+      }
+    },
     packageAfterPrune: async (_forgeConfig, buildPath) => {
       await copyMainProcessDependencies(buildPath)
     },
   },
   packagerConfig: {
-    /**
-     * AutoUnpackNativesPlugin adds the glob for native `.node` files, but
-     * sharp's Windows addon also loads libvips DLLs from the same directory.
-     * DLLs cannot be loaded from inside app.asar, so unpack them alongside
-     * sharp-win32-*.node. Without this, packaged Windows builds fail during
-     * startup with ERR_DLOPEN_FAILED even though the addon itself is present.
-     */
+    // Sharp loads libvips from disk alongside its unpacked native addon.
     asar: {
-      unpack: '**/node_modules/@img/sharp-win32-*/lib/*.dll',
+      unpack: '**/node_modules/@img/sharp-*/lib/*.{dll,dylib}',
     },
-    icon: 'icon-transparent.ico',
+    icon: 'icon-transparent',
+    appBundleId: 'com.github.ahmed5939.penny-launcher',
     ...(windowsSigning ? { windowsSign: windowsSigning } : {}),
     /**
      * Marketplace packages are plain, readable CommonJS folders. They must
@@ -182,6 +188,7 @@ const config: ForgeConfig = {
     onlyModules: [],
   },
   makers: [
+    new MakerZIP({}, ['darwin']),
     new MakerSquirrel({
       /**
        * Squirrel only accepts a remote URL here — it becomes the

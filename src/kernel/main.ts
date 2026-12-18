@@ -167,6 +167,7 @@ process.on('uncaughtExceptionMonitor', (error) => {
     const flushTimeoutMs = 3_000
     void Promise.race([
       Promise.all([
+        process.platform === 'darwin' ? MainWindow.cleanup() : undefined,
         import('./startup/automation-history')
           .then(({ flushAutomationHistory }) => flushAutomationHistory())
           .catch((error) => RuntimeLog.error('automation-history:shutdown', error)),
@@ -295,7 +296,14 @@ process.on('uncaughtExceptionMonitor', (error) => {
       }
     })
 
-    mainWindow.on('close', () => {
+    mainWindow.on('close', (event) => {
+      // Keep background jobs and their renderer alive until explicit Quit.
+      if (process.platform === 'darwin' && !historyFlushedForQuit) {
+        event.preventDefault()
+        mainWindow.hide()
+        return
+      }
+
       /**
        * Do not rely on `window-all-closed` here. The quest overlay is its own
        * (normally hidden) BrowserWindow, so closing Penny's main window does
@@ -417,7 +425,13 @@ process.on('uncaughtExceptionMonitor', (error) => {
     return mainWindow
   }
 
-  Menu.setApplicationMenu(null)
+  Menu.setApplicationMenu(process.platform === 'darwin'
+    ? Menu.buildFromTemplate([
+        { role: 'appMenu' },
+        { role: 'editMenu' },
+        { role: 'windowMenu' },
+      ])
+    : null)
 
   app.on('second-instance', (_event, argv) => {
     // Someone tried to run a second instance, we should focus our window.
@@ -600,40 +614,42 @@ process.on('uncaughtExceptionMonitor', (error) => {
       }
     )
 
-    secureIpcHandle(ElectronAPIEventKeys.SettingsDetectPathOnly, async () => {
-      const { GameInstallManager } = await features.gameInstall()
-      return GameInstallManager.detect()
-    })
-
-    secureIpcHandle(
-      ElectronAPIEventKeys.GameInstallStatus,
-      async (_, forceLatest?: boolean) => {
+    if (process.platform === 'win32') {
+      secureIpcHandle(ElectronAPIEventKeys.SettingsDetectPathOnly, async () => {
         const { GameInstallManager } = await features.gameInstall()
-        return GameInstallManager.getStatus(forceLatest === true)
-      }
-    )
+        return GameInstallManager.detect()
+      })
 
-    secureIpcHandle(ElectronAPIEventKeys.GameInstallDetect, async () => {
-      const { GameInstallManager } = await features.gameInstall()
-      return GameInstallManager.detectAndApply()
-    })
-
-    secureIpcHandle(ElectronAPIEventKeys.GameInstallChooseFolder, async () => {
-      const { GameInstallManager } = await features.gameInstall()
-      return GameInstallManager.chooseFolder()
-    })
-
-    secureIpcHandle(
-      ElectronAPIEventKeys.GameInstallOpenOfficial,
-      async (_, target: GameInstallOpenTarget) => {
-        if (target !== 'updater' && target !== 'egl' && target !== 'xbox') {
-          return { ok: false, method: 'none' }
+      secureIpcHandle(
+        ElectronAPIEventKeys.GameInstallStatus,
+        async (_, forceLatest?: boolean) => {
+          const { GameInstallManager } = await features.gameInstall()
+          return GameInstallManager.getStatus(forceLatest === true)
         }
+      )
 
+      secureIpcHandle(ElectronAPIEventKeys.GameInstallDetect, async () => {
         const { GameInstallManager } = await features.gameInstall()
-        return GameInstallManager.openOfficialApp(target)
-      }
-    )
+        return GameInstallManager.detectAndApply()
+      })
+
+      secureIpcHandle(ElectronAPIEventKeys.GameInstallChooseFolder, async () => {
+        const { GameInstallManager } = await features.gameInstall()
+        return GameInstallManager.chooseFolder()
+      })
+
+      secureIpcHandle(
+        ElectronAPIEventKeys.GameInstallOpenOfficial,
+        async (_, target: GameInstallOpenTarget) => {
+          if (target !== 'updater' && target !== 'egl' && target !== 'xbox') {
+            return { ok: false, method: 'none' }
+          }
+
+          const { GameInstallManager } = await features.gameInstall()
+          return GameInstallManager.openOfficialApp(target)
+        }
+      )
+    }
 
     secureIpcOn(
       ElectronAPIEventKeys.AccountsOrderingSync,
@@ -651,10 +667,12 @@ process.on('uncaughtExceptionMonitor', (error) => {
       }
     )
 
-    secureIpcOn(ElectronAPIEventKeys.CustomProcessKill, async () => {
-      const { CustomProcess } = await features.customProcess()
-      await CustomProcess.kill()
-    })
+    if (process.platform === 'win32') {
+      secureIpcOn(ElectronAPIEventKeys.CustomProcessKill, async () => {
+        const { CustomProcess } = await features.customProcess()
+        await CustomProcess.kill()
+      })
+    }
 
     /**
      * General Methods
@@ -683,7 +701,7 @@ process.on('uncaughtExceptionMonitor', (error) => {
     })
 
     secureIpcOn(ElectronAPIEventKeys.CloseWindow, () => {
-      if (SystemTray.isActive) {
+      if (SystemTray.isActive && process.platform !== 'darwin') {
         MainWindow.closeApp()
       } else {
         MainWindow.instance.close()
@@ -873,13 +891,15 @@ process.on('uncaughtExceptionMonitor', (error) => {
      * Launcher
      */
 
-    secureIpcOn(
-      ElectronAPIEventKeys.LauncherStart,
-      async (_, account: AccountData) => {
-        const { FortniteLauncher } = await features.launcher()
-        await FortniteLauncher.start(account)
-      }
-    )
+    if (process.platform === 'win32') {
+      secureIpcOn(
+        ElectronAPIEventKeys.LauncherStart,
+        async (_, account: AccountData) => {
+          const { FortniteLauncher } = await features.launcher()
+          await FortniteLauncher.start(account)
+        }
+      )
+    }
 
     /**
      * STW Operations
@@ -894,44 +914,46 @@ process.on('uncaughtExceptionMonitor', (error) => {
      * FN Launch
      */
 
-    secureIpcHandle(ElectronAPIEventKeys.FnLaunchSettingsRequest, async () => {
-      const { getLaunchSettings } = await features.fnLaunch()
-      return getLaunchSettings()
-    })
+    if (process.platform === 'win32') {
+      secureIpcHandle(ElectronAPIEventKeys.FnLaunchSettingsRequest, async () => {
+        const { getLaunchSettings } = await features.fnLaunch()
+        return getLaunchSettings()
+      })
 
-    secureIpcHandle(
-      ElectronAPIEventKeys.FnLaunchSettingsUpdate,
-      async (_, settings: FnLaunchSettings) => {
-        const { saveLaunchSettings } = await features.fnLaunch()
-        await saveLaunchSettings(settings)
+      secureIpcHandle(
+        ElectronAPIEventKeys.FnLaunchSettingsUpdate,
+        async (_, settings: FnLaunchSettings) => {
+          const { saveLaunchSettings } = await features.fnLaunch()
+          await saveLaunchSettings(settings)
 
-        return { success: true }
-      }
-    )
+          return { success: true }
+        }
+      )
 
-    secureIpcHandle(
-      ElectronAPIEventKeys.FnLaunchGameSettingsRequest,
-      async () => {
-        const { getGameSettings } = await features.fnLaunch()
-        return getGameSettings()
-      }
-    )
+      secureIpcHandle(
+        ElectronAPIEventKeys.FnLaunchGameSettingsRequest,
+        async () => {
+          const { getGameSettings } = await features.fnLaunch()
+          return getGameSettings()
+        }
+      )
 
-    secureIpcHandle(
-      ElectronAPIEventKeys.FnLaunchGameSettingsUpdate,
-      async (_, partial: Partial<GameSettings>) => {
-        const { saveGameSettings } = await features.fnLaunch()
-        return saveGameSettings(partial)
-      }
-    )
+      secureIpcHandle(
+        ElectronAPIEventKeys.FnLaunchGameSettingsUpdate,
+        async (_, partial: Partial<GameSettings>) => {
+          const { saveGameSettings } = await features.fnLaunch()
+          return saveGameSettings(partial)
+        }
+      )
 
-    secureIpcHandle(
-      ElectronAPIEventKeys.FnLaunchGameSettingsRestore,
-      async () => {
-        const { restoreGameSettingsBackup } = await features.fnLaunch()
-        return restoreGameSettingsBackup()
-      }
-    )
+      secureIpcHandle(
+        ElectronAPIEventKeys.FnLaunchGameSettingsRestore,
+        async () => {
+          const { restoreGameSettingsBackup } = await features.fnLaunch()
+          return restoreGameSettingsBackup()
+        }
+      )
+    }
 
     secureIpcOn(
       ElectronAPIEventKeys.AccountHealthRequest,
@@ -1073,24 +1095,26 @@ process.on('uncaughtExceptionMonitor', (error) => {
      * its tokens are looked up here, and the island is checked again in the
      * launcher's argument builder.
      */
-    secureIpcOn(
-      ElectronAPIEventKeys.LauncherStartMode,
-      async (_, accountId: unknown, island: unknown) => {
-        const { AccountsManager } = await features.accounts()
-        const account =
-          typeof accountId === 'string' ? AccountsManager.getAccountById(accountId) : undefined
-        const { isIslandOverride } = await import('./core/launcher-arguments')
+    if (process.platform === 'win32') {
+      secureIpcOn(
+        ElectronAPIEventKeys.LauncherStartMode,
+        async (_, accountId: unknown, island: unknown) => {
+          const { AccountsManager } = await features.accounts()
+          const account =
+            typeof accountId === 'string' ? AccountsManager.getAccountById(accountId) : undefined
+          const { isIslandOverride } = await import('./core/launcher-arguments')
 
-        if (!account) {
-          return
+          if (!account) {
+            return
+          }
+
+          const { FortniteLauncher } = await features.launcher()
+          await FortniteLauncher.start(account, {
+            islandOverride: isIslandOverride(island) ? island : null,
+          })
         }
-
-        const { FortniteLauncher } = await features.launcher()
-        await FortniteLauncher.start(account, {
-          islandOverride: isIslandOverride(island) ? island : null,
-        })
-      }
-    )
+      )
+    }
 
     secureIpcOn(
       ElectronAPIEventKeys.RewindFactsRequest,
@@ -2255,6 +2279,10 @@ process.on('uncaughtExceptionMonitor', (error) => {
   })
 
   app.on('activate', async () => {
+    if (process.platform === 'darwin' && MainWindow.instance && !MainWindow.instance.isDestroyed()) {
+      MainWindow.showAndFocus()
+      return
+    }
     // On OS X it's common to re-create a window in the app when the
     // dock icon is clicked and there are no other windows open.
     if (BrowserWindow.getAllWindows().length === 0) {

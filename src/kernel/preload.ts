@@ -91,6 +91,7 @@ const initialAppearance = {
 }
 
 export const availableElectronAPIs = {
+  supportsLocalGame: process.platform === 'win32',
   initialAppearance,
   ...accountExtrasActions,
   ...accountHealthActions,

@@ -1,3 +1,4 @@
+import { supportsLocalGame } from '../config/platform'
 import { createRoute, Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { PanelSectionHeader } from '../components/page'
@@ -43,7 +44,7 @@ export function IndexComponent() {
         side={
           <>
             <AutomationChips />
-            <HomeGameInstall />
+            {supportsLocalGame && <HomeGameInstall />}
           </>
         }
       />

@@ -7,7 +7,7 @@
   <img src="src/assets/brand/penny-head.png" alt="Penny" width="96" height="96" />
 </p>
 
-Windows desktop app for managing Fortnite Save the World accounts: launch the official game, watch mission alerts, and run STW tools from one window.
+Manage Fortnite Save the World accounts, watch mission alerts, and run STW tools on Windows and macOS. Windows also supports launching the official game.
 
 Penny is a GPL-3.0 fork of [Aerial Launcher](https://github.com/Ciensprog/Aerial-Launcher) by **Ciensprog** (itself based on Potato Launcher). Maintained by **Ahmed** ([ahmed5939](https://github.com/ahmed5939)). All credit for the original application goes to Ciensprog and contributors.
 
@@ -15,7 +15,15 @@ Penny is a GPL-3.0 fork of [Aerial Launcher](https://github.com/Ciensprog/Aerial
 
 ## Installation
 
-Download the latest installer from the [Releases page](https://github.com/ahmed5939/penny-launcher/releases), or build it yourself from source (see [Development](#development)).
+On Windows, download the latest installer from the [Releases page](https://github.com/ahmed5939/penny-launcher/releases), or build it yourself from source (see [Development](#development)).
+
+### macOS
+
+Build on a Mac with Node.js 24. Run `npm ci` and then `npm run make` to build for the Mac's native architecture. On Apple Silicon, open `out/Penny-darwin-arm64/Penny.app`. The ZIP is in `out/make/zip/darwin/arm64/`. The build is ad hoc signed for local use and has no Apple notarization. Rebuild from source for updates.
+
+Penny stores its data in `~/Library/Application Support/penny-launcher-data`. Closing the window keeps background jobs active. Click the Dock icon to reopen it or press Command-Q to quit.
+
+The Mac version omits local Fortnite installation, launch and process controls, game configuration editing, and the quest overlay. Account management, mission alerts and online STW tools remain available.
 
 ### Good To Know
 
@@ -40,7 +48,7 @@ Or use **Add account → Import from Aerial** on a PC that already has Aerial in
 
 #### Update Application
 
-When a new version is available, you will see a notification on the home screen.
+On Windows, when a new version is available, you will see a notification on the home screen.
 
 ## Features
 

@@ -9,6 +9,12 @@ import { getAppReleases } from '../../services/endpoints/repository'
 
 export class Application {
   static async checkVersion() {
+    // The release workflow currently publishes only Windows installers.
+    if (process.platform === 'darwin') {
+      MainWindow.instance.webContents.send(ElectronAPIEventKeys.ResponseNewVersionStatus, null)
+      return
+    }
+
     try {
       const currentVersion = `v${packageJson.version}`
 

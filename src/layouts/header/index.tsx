@@ -1,3 +1,4 @@
+import { supportsLocalGame } from '../../config/platform'
 import { Link, useRouterState } from '@tanstack/react-router'
 import { useShallow } from 'zustand/react/shallow'
 import { Contact, FolderOpen, Rocket, Square, Search } from 'lucide-react'
@@ -88,7 +89,7 @@ export function Header({ onOpenPalette }: { onOpenPalette: () => void }) {
         <AccountSwitcher />
 
         {/* Home has the big Play button; two launch buttons on one screen is one too many. */}
-        {!onHome && <LaunchGameButton />}
+        {supportsLocalGame && !onHome && <LaunchGameButton />}
 
         <FriendsToggle />
 

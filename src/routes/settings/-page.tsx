@@ -1,3 +1,4 @@
+import { supportsLocalGame } from '../../config/platform'
 import { Cog, LoaderCircle, Lock } from 'lucide-react'
 import { useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
@@ -154,7 +155,7 @@ function Content() {
       value={tab}
       tabs={[
         { value: 'app', label: t('app-settings.title') },
-        { value: 'overlay', label: t('overlay.title') },
+        ...(supportsLocalGame ? [{ value: 'overlay', label: t('overlay.title') }] : []),
         { value: 'menu', label: t('custom-menu.title') },
         { value: 'accounts', label: t('account-customization.title') },
       ]}
