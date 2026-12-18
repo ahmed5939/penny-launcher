@@ -19,8 +19,46 @@ vi.mock('../../../components/ui/dialog', () => {
 })
 
 import { AutoFillReview } from './-auto-fill'
+import { useSquads } from './-hooks'
+import { SquadCard } from './-squad-card'
 
 const emt = 'Squad_Attribute_Medicine_EMTSquad'
+
+function ScoutingPartyCard({ indices }: { indices: Array<number> }) {
+  const id = 'Squad_Attribute_Scavenging_ScoutingParty'
+  const { squads, records } = useSquads(
+    { accountId: 'test', survivors: [], unlockedSlots: { [id]: indices } },
+    () => undefined
+  )
+  const squad = squads.find((entry) => entry.id === id)!
+
+  return <SquadCard
+    isAssigning={false}
+    onAutoFill={vi.fn()}
+    onClear={vi.fn()}
+    onPick={vi.fn()}
+    records={records}
+    squad={squad}
+  />
+}
+
+describe('squad availability', () => {
+  it('disables auto-fill and shows no pickers for a locked squad', () => {
+    const card = renderToStaticMarkup(<ScoutingPartyCard indices={[]} />)
+    expect(card).toMatch(/<button[^>]*disabled=""/)
+    expect(card).not.toContain('Pick a')
+    expect(card).not.toContain('No lead')
+  })
+
+  it('offers just the two available slots when the lead is locked', () => {
+    const card = renderToStaticMarkup(<ScoutingPartyCard indices={[1, 2]} />)
+    expect(card).not.toContain('disabled=""')
+    expect(card.match(/Pick a survivor/g)).toHaveLength(2)
+    expect(card).toContain('2 empty')
+    expect(card).not.toContain('Pick a lead')
+    expect(card).not.toContain('No lead')
+  })
+})
 
 function plan(before: number, after: number): FillPlan<DecoratedSurvivor> {
   return {

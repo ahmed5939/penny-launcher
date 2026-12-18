@@ -32,7 +32,6 @@ import {
 import {
   squadAttributeStats,
   squadLeaderSlotIndex,
-  squadSlotCount,
   survivorSquads,
 } from '../../../config/constants/fortnite/squads'
 
@@ -74,6 +73,7 @@ export type SquadView = {
   label: string
   attribute: SquadDefinition['attribute']
   stat: FortStatKey
+  /** Unlocked slots only. The first one may be a support. */
   slots: Array<SquadSlotView>
   lead: DecoratedSurvivor | null
   /** What the squad adds to its F.O.R.T. stat. */
@@ -285,9 +285,9 @@ export function useSquads(payload: SquadsPayload, onAssigned: () => void) {
         const members = slotMapOf(decorated, squad.id)
         const lead = members.get(squadLeaderSlotIndex) ?? null
 
-        const slots: Array<SquadSlotView> = Array.from(
-          { length: squadSlotCount },
-          (_, slotIndex) => {
+        const unlocked = payload.unlockedSlots[squad.id] ?? []
+        const slots: Array<SquadSlotView> = unlocked.map(
+          (slotIndex) => {
             const survivor = members.get(slotIndex) ?? null
             const isLeadSlot = slotIndex === squadLeaderSlotIndex
 
@@ -319,14 +319,14 @@ export function useSquads(payload: SquadsPayload, onAssigned: () => void) {
           total: squadTotal(members, squad.id),
           filled: members.size,
           issues: {
-            empty: squadSlotCount - members.size,
+            empty: slots.filter((slot) => !slot.survivor).length,
             mismatched: slots.filter((slot) => slot.matchesLead === false)
               .length,
-            wrongJob: slots[squadLeaderSlotIndex].matchesJob === false,
+            wrongJob: slots.some((slot) => slot.matchesJob === false),
           },
         }
       }),
-    [decorated]
+    [decorated, payload.unlockedSlots]
   )
 
   const fort = useMemo(() => {
@@ -359,7 +359,7 @@ export function useSquads(payload: SquadsPayload, onAssigned: () => void) {
       pendingSlot
         ? (squads
             .find((squad) => squad.id === pendingSlot.squadId)
-            ?.slots[pendingSlot.slotIndex] ?? null)
+            ?.slots.find((slot) => slot.slotIndex === pendingSlot.slotIndex) ?? null)
         : null,
     [pendingSlot, squads]
   )
@@ -410,7 +410,7 @@ export function useSquads(payload: SquadsPayload, onAssigned: () => void) {
 
   /** Works out an auto-fill and shows it; nothing moves until it is applied. */
   const previewFill = (squadIds: Array<string>) => {
-    setFill({ squadIds, plan: planAutoFill(decorated, squadIds) })
+    setFill({ squadIds, plan: planAutoFill(decorated, squadIds, payload.unlockedSlots) })
   }
 
   const applyFill = () => {

@@ -1,4 +1,4 @@
-import type { SquadAssignment, SquadSurvivor } from '../../../kernel/core/squads'
+import type { SquadAssignment, SquadSurvivor, SquadsPayload } from '../../../kernel/core/squads'
 
 import {
   supportBonus,
@@ -8,7 +8,6 @@ import {
 import {
   squadLeadJobs,
   squadLeaderSlotIndex,
-  squadSlotCount,
 } from '../../../config/constants/fortnite/squads'
 
 /**
@@ -206,8 +205,11 @@ function byRating<S extends ModelSurvivor>(a: S, b: S) {
  */
 export function planAutoFill<S extends ModelSurvivor>(
   survivors: ReadonlyArray<S>,
-  squadIds: ReadonlyArray<string>
+  requestedIds: ReadonlyArray<string>,
+  unlockedSlots: SquadsPayload['unlockedSlots']
 ): FillPlan<S> {
+  const squadIds = requestedIds.filter((id) => unlockedSlots[id]?.length)
+  const leadSquads = squadIds.filter((id) => unlockedSlots[id].includes(squadLeaderSlotIndex))
   const targets = new Set(squadIds)
   const pool = survivors.filter(
     (survivor) => survivor.squadId === null || targets.has(survivor.squadId)
@@ -230,19 +232,19 @@ export function planAutoFill<S extends ModelSurvivor>(
       )
       .sort(byRating)
 
-  squadIds.forEach((squadId) => {
+  leadSquads.forEach((squadId) => {
     const lead = current.get(squadId)?.get(squadLeaderSlotIndex)
 
     if (lead && leadJobMatches(lead, squadId)) take(squadId, lead)
   })
-  squadIds.forEach((squadId) => {
+  leadSquads.forEach((squadId) => {
     if (!leads.has(squadId)) {
       const best = freeLeads(squadId)[0]
 
       if (best) take(squadId, best)
     }
   })
-  squadIds.forEach((squadId) => {
+  leadSquads.forEach((squadId) => {
     if (!leads.has(squadId)) {
       const lead = current.get(squadId)?.get(squadLeaderSlotIndex)
 
@@ -250,18 +252,24 @@ export function planAutoFill<S extends ModelSurvivor>(
     }
   })
 
+  // Limit each squad before ranking, so locked slots never consume a survivor.
+  const squads = squadIds.map((squadId) => ({
+    squadId,
+    supportSlots: unlockedSlots[squadId].filter((index) => index !== squadLeaderSlotIndex),
+    members: [] as Array<S>,
+  }))
   const pairs = pool
     .filter((survivor) => !survivor.isLead)
     .flatMap((survivor) => {
       const rating = ratingOf(survivor)
 
-      return squadIds.map((squadId) => {
-        const lead = leads.get(squadId)
+      return squads.map((squad) => {
+        const lead = leads.get(squad.squadId)
 
         return {
-          squadId,
+          squad,
           survivor,
-          stays: survivor.squadId === squadId,
+          stays: survivor.squadId === squad.squadId,
           score:
             rating +
             (lead ? supportBonus(lead.templateId, personalitiesMatch(survivor, lead), rating) : 0),
@@ -275,38 +283,30 @@ export function planAutoFill<S extends ModelSurvivor>(
         a.survivor.itemId.localeCompare(b.survivor.itemId)
     )
 
-  const supportSlots = squadSlotCount - 1
-  const chosen = new Map(squadIds.map((squadId) => [squadId, [] as Array<S>]))
-
-  pairs.forEach(({ squadId, survivor }) => {
-    const list = chosen.get(squadId) as Array<S>
-
-    if (used.has(survivor.itemId) || list.length >= supportSlots) return
+  pairs.forEach(({ squad, survivor }) => {
+    if (used.has(survivor.itemId) || squad.members.length >= squad.supportSlots.length) return
 
     used.add(survivor.itemId)
-    list.push(survivor)
+    squad.members.push(survivor)
   })
 
   const assign: Array<SquadAssignment> = []
 
-  const changes = squadIds.map((squadId): FillChange<S> => {
+  const changes = squads.map(({ squadId, members, supportSlots }): FillChange<S> => {
     const before = current.get(squadId) as SlotMap<S>
     const slots: SlotMap<S> = new Map()
     const lead = leads.get(squadId)
-    const members = chosen.get(squadId) as Array<S>
 
     if (lead) slots.set(squadLeaderSlotIndex, lead)
 
     // Whoever stays keeps their slot; newcomers take the free ones in order.
     const staying = members.filter(
-      (survivor) => survivor.squadId === squadId && survivor.slotIndex > squadLeaderSlotIndex
+      (survivor) => survivor.squadId === squadId && supportSlots.includes(survivor.slotIndex)
     )
 
     staying.forEach((survivor) => slots.set(survivor.slotIndex, survivor))
 
-    const free = Array.from({ length: supportSlots }, (_, index) => index + 1).filter(
-      (slotIndex) => !slots.has(slotIndex)
-    )
+    const free = supportSlots.filter((slotIndex) => !slots.has(slotIndex))
 
     members
       .filter((survivor) => !staying.includes(survivor))
@@ -314,7 +314,7 @@ export function planAutoFill<S extends ModelSurvivor>(
 
     const placed = assign.length
 
-    for (let slotIndex = 0; slotIndex < squadSlotCount; slotIndex++) {
+    for (const slotIndex of unlockedSlots[squadId]) {
       const was = before.get(slotIndex)
       const now = slots.get(slotIndex)
 

@@ -17,48 +17,102 @@ export type SquadDefinition = {
   label: string
   /** Which of the four homebase attributes this squad feeds. */
   attribute: 'arms' | 'medicine' | 'scavenging' | 'synthesis'
+  /** Storm Shield reward suffix → the exact slot indices it opens. */
+  slotUnlocks: Record<string, Array<number>>
 }
 
+/**
+ * HomebaseNode:questreward_* items in the campaign profile. Scouting Party
+ * starts with supports 1 and 2 before the lead becomes available.
+ * @see https://github.com/PegLegFN/PegLegResources/blob/major/GameAssets/NamedItems/HomebaseNode.json
+ * @see https://github.com/PegLegFN/PegLeg/blob/HEAD/Scenes/Desktop/Views/desktopSurvivorLoadoutView.tscn
+ */
 export const survivorSquads: Array<SquadDefinition> = [
   {
     id: 'Squad_Attribute_Medicine_EMTSquad',
     label: 'EMT Squad',
     attribute: 'medicine',
+    slotUnlocks: {
+      stonewood_squad_ssd5: [0, 1, 2, 3],
+      cannyvalley_squad_ssd3: [4, 5, 6],
+      cannyvalley_squad_ssd6: [7],
+    },
   },
   {
     id: 'Squad_Attribute_Arms_FireTeamAlpha',
     label: 'Fire Team Alpha',
     attribute: 'arms',
+    slotUnlocks: {
+      stonewood_squad_ssd4: [0, 1, 2, 3],
+      cannyvalley_squad_ssd2: [4, 5, 6],
+      cannyvalley_squad_ssd5: [7],
+    },
   },
   {
     id: 'Squad_Attribute_Scavenging_Gadgeteers',
     label: 'Gadgeteers',
     attribute: 'scavenging',
+    slotUnlocks: {
+      plankerton_squad_ssd1: [0, 1, 2],
+      plankerton_squad_ssd5: [3],
+      twinepeaks_squad_ssd1: [4, 5, 6],
+      twinepeaks_squad_ssd5: [7],
+    },
   },
   {
     id: 'Squad_Attribute_Synthesis_CorpsofEngineering',
     label: 'Corps of Engineering',
     attribute: 'synthesis',
+    slotUnlocks: {
+      stonewood_squad_ssd6: [0, 1, 2, 3],
+      cannyvalley_squad_ssd4: [4, 5, 6],
+      cannyvalley_squad_ssd6: [7],
+    },
   },
   {
     id: 'Squad_Attribute_Medicine_TrainingTeam',
     label: 'Training Team',
     attribute: 'medicine',
+    slotUnlocks: {
+      plankerton_squad_ssd3: [0, 1, 2],
+      plankerton_squad_ssd6: [3],
+      twinepeaks_squad_ssd3: [4, 5, 6],
+      twinepeaks_squad_ssd6: [7],
+    },
   },
   {
     id: 'Squad_Attribute_Arms_CloseAssaultSquad',
     label: 'Close Assault Squad',
     attribute: 'arms',
+    slotUnlocks: {
+      plankerton_squad_ssd2: [0, 1, 2],
+      plankerton_squad_ssd5: [3],
+      twinepeaks_squad_ssd2: [4, 5, 6],
+      twinepeaks_squad_ssd5: [7],
+    },
   },
   {
     id: 'Squad_Attribute_Scavenging_ScoutingParty',
     label: 'Scouting Party',
     attribute: 'scavenging',
+    slotUnlocks: {
+      stonewood_squad_ssd1: [1, 2],
+      stonewood_squad_ssd2: [0],
+      stonewood_squad_ssd3: [3],
+      cannyvalley_squad_ssd1: [4, 5, 6],
+      cannyvalley_squad_ssd5: [7],
+    },
   },
   {
     id: 'Squad_Attribute_Synthesis_TheThinkTank',
     label: 'The Think Tank',
     attribute: 'synthesis',
+    slotUnlocks: {
+      plankerton_squad_ssd4: [0, 1, 2],
+      plankerton_squad_ssd6: [3],
+      twinepeaks_squad_ssd4: [4, 5, 6],
+      twinepeaks_squad_ssd6: [7],
+    },
   },
 ]
 

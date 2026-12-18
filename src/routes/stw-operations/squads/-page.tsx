@@ -26,10 +26,7 @@ import { SetBonusStrip } from './-squad-parts'
 import { useSquads, useSquadsResource } from './-hooks'
 
 import { fortStats } from '../../../config/constants/fortnite/fort'
-import {
-  squadSlotCount,
-  survivorSquads,
-} from '../../../config/constants/fortnite/squads'
+import { survivorSquads } from '../../../config/constants/fortnite/squads'
 
 type Tab = 'squads' | 'planner'
 
@@ -100,6 +97,7 @@ function Squads({
   } = useSquads(payload, onAssigned)
 
   const [tab, setTab] = useState<Tab>('squads')
+  const totalSlots = squads.reduce((sum, squad) => sum + squad.slots.length, 0)
   const pendingSquad = pendingSlot
     ? squads.find((entry) => entry.id === pendingSlot.squadId)
     : null
@@ -120,10 +118,10 @@ function Squads({
           <div className="flex items-center gap-3">
             <span className="text-xs text-muted-foreground">
               <span className="figure">{totalFilled}</span> of{' '}
-              {squadSlotCount * allSquadIds.length} slots filled
+              {totalSlots} unlocked slots filled
             </span>
             <Button
-              disabled={isAssigning}
+              disabled={isAssigning || totalSlots === 0}
               onClick={() => previewFill(allSquadIds)}
             >
               <Wand2 className="size-4" />
@@ -186,6 +184,7 @@ function Squads({
             onAssign={handleAssignTo}
             records={records}
             survivors={survivors}
+            unlockedSlots={payload.unlockedSlots}
           />
         </PageTabPanel>
       </PageTabs>
