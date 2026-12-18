@@ -9,7 +9,7 @@ export class AppUpdater {
     if (
       AppUpdater.timer ||
       !app.isPackaged ||
-      !['darwin', 'win32'].includes(process.platform)
+      process.platform !== 'win32'
     ) {
       return
     }

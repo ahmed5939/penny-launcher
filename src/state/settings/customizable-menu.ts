@@ -1,3 +1,4 @@
+import { supportsLocalGame } from '../../config/platform'
 import type { CustomizableMenuSettings } from '../../types/settings'
 
 import { immer } from 'zustand/middleware/immer'
@@ -49,7 +50,7 @@ export const customizableMenuSettingsRelations: Record<
     'epicGamesSettings',
     'eula',
   ],
-  advancedMode: ['matchmakingTrack', 'serverStatus', 'worldInfo', 'fnLaunch'],
+  advancedMode: ['matchmakingTrack', 'serverStatus', 'worldInfo', ...(supportsLocalGame ? ['fnLaunch' as const] : [])],
   myAccounts: [
     'authorizationCode',
     'exchangeCode',

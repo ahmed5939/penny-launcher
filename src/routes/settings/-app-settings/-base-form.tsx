@@ -1,3 +1,4 @@
+import { supportsLocalGame } from '../../../config/platform'
 import type { ReactNode } from 'react'
 
 import { FolderOpen, ScanSearch } from 'lucide-react'
@@ -51,86 +52,90 @@ export function AppSettingsBaseForm() {
         onSubmit={form.handleSubmit(onSubmit)}
       >
         <SettingsSection title={t('app-settings.form.sections.game')}>
-          <FormField
-            control={form.control}
-            name="path"
-            render={({ field }) => (
-              <FieldRow
-                hint={t('app-settings.form.path.note')}
-                label={t('app-settings.form.path.label')}
-                stacked
-              >
-                <FormItem className="space-y-1.5">
-                  <div className="flex gap-2">
-                    <FormControl>
-                      <Input
-                        {...field}
-                        aria-label={t('app-settings.form.path.label')}
-                        className="min-w-0 flex-1"
-                        id="path"
-                        spellCheck={false}
-                      />
-                    </FormControl>
-                    <Button
-                      onClick={onDetectPath}
-                      type="button"
-                      variant="secondary"
-                    >
-                      <ScanSearch className="size-4" />
-                      {t('general:actions.detect')}
-                    </Button>
-                    <Button
-                      onClick={onChooseFolder}
-                      type="button"
-                      variant="secondary"
-                    >
-                      <FolderOpen className="size-4" />
-                      {t('app-settings.form.path.browse')}
-                    </Button>
-                  </div>
-                  {pathChecked && (
-                    <p
-                      className={cn(
-                        'flex items-center gap-2 text-xs',
-                        status.configuredPathValid
-                          ? 'text-success'
-                          : 'text-warning'
+          {supportsLocalGame && (
+            <>
+              <FormField
+                control={form.control}
+                name="path"
+                render={({ field }) => (
+                  <FieldRow
+                    hint={t('app-settings.form.path.note')}
+                    label={t('app-settings.form.path.label')}
+                    stacked
+                  >
+                    <FormItem className="space-y-1.5">
+                      <div className="flex gap-2">
+                        <FormControl>
+                          <Input
+                            {...field}
+                            aria-label={t('app-settings.form.path.label')}
+                            className="min-w-0 flex-1"
+                            id="path"
+                            spellCheck={false}
+                          />
+                        </FormControl>
+                        <Button
+                          onClick={onDetectPath}
+                          type="button"
+                          variant="secondary"
+                        >
+                          <ScanSearch className="size-4" />
+                          {t('general:actions.detect')}
+                        </Button>
+                        <Button
+                          onClick={onChooseFolder}
+                          type="button"
+                          variant="secondary"
+                        >
+                          <FolderOpen className="size-4" />
+                          {t('app-settings.form.path.browse')}
+                        </Button>
+                      </div>
+                      {pathChecked && (
+                        <p
+                          className={cn(
+                            'flex items-center gap-2 text-xs',
+                            status.configuredPathValid
+                              ? 'text-success'
+                              : 'text-warning'
+                          )}
+                        >
+                          <StatusDot
+                            tone={status.configuredPathValid ? 'active' : 'warning'}
+                          />
+                          {status.configuredPathValid
+                            ? t('app-settings.form.path.found')
+                            : t('app-settings.form.path.missing')}
+                        </p>
                       )}
-                    >
-                      <StatusDot
-                        tone={status.configuredPathValid ? 'active' : 'warning'}
-                      />
-                      {status.configuredPathValid
-                        ? t('app-settings.form.path.found')
-                        : t('app-settings.form.path.missing')}
-                    </p>
-                  )}
-                  <FormMessage />
-                </FormItem>
-              </FieldRow>
-            )}
-          />
-          <FormField
-            control={form.control}
-            name="customProcess"
-            render={({ field }) => (
-              <FieldRow
-                hint={t('app-settings.form.custom-process.note')}
-                label={t('app-settings.form.custom-process.label')}
-              >
-                <RowControl>
-                  <FormControl>
-                    <Input
-                      {...field}
-                      aria-label={t('app-settings.form.custom-process.label')}
-                      className="w-64"
-                      spellCheck={false}
-                    />
-                  </FormControl>
-                </RowControl>
-              </FieldRow>
-            )}
-          />
+                      <FormMessage />
+                    </FormItem>
+                  </FieldRow>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="customProcess"
+                render={({ field }) => (
+                  <FieldRow
+                    hint={t('app-settings.form.custom-process.note')}
+                    label={t('app-settings.form.custom-process.label')}
+                  >
+                    <RowControl>
+                      <FormControl>
+                        <Input
+                          {...field}
+                          aria-label={t('app-settings.form.custom-process.label')}
+                          className="w-64"
+                          spellCheck={false}
+                        />
+                      </FormControl>
+                    </RowControl>
+                  </FieldRow>
+                )}
+              />
+            </>
+          )}
           <FormField
             control={form.control}
             name="userAgent"

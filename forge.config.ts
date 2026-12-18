@@ -1,11 +1,14 @@
 import type { ForgeConfig } from '@electron-forge/shared-types'
 
+import { MakerDeb } from '@electron-forge/maker-deb'
+import { MakerZIP } from '@electron-forge/maker-zip'
 import { MakerSquirrel } from '@electron-forge/maker-squirrel'
 import { AutoUnpackNativesPlugin } from '@electron-forge/plugin-auto-unpack-natives'
 import { FusesPlugin } from '@electron-forge/plugin-fuses'
 import { VitePlugin } from '@electron-forge/plugin-vite'
 import { FuseV1Options, FuseVersion } from '@electron/fuses'
 
+import { execFileSync } from 'node:child_process'
 import { cp, readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -21,6 +24,36 @@ const windowsSigning = windowsCertificateFile
       certificatePassword: windowsCertificatePassword,
     }
   : null
+
+/**
+ * Forge packages for the platform it runs on, and each platform needs its
+ * own icon format and its own Sharp libraries left outside app.asar.
+ * Windows keeps the exact settings it shipped with before macOS and Linux
+ * support, so its installer and updates do not change.
+ */
+const platformPackaging =
+  process.platform === 'darwin'
+    ? {
+        asar: { unpack: '**/node_modules/@img/sharp-*/lib/*.dylib' },
+        icon: 'icon-transparent.icns',
+        appBundleId: 'com.github.ahmed5939.penny-launcher',
+      }
+    : process.platform === 'linux'
+      ? {
+          asar: { unpack: '**/node_modules/@img/sharp-*/lib/*.so*' },
+          icon: 'icon-transparent.png',
+        }
+      : {
+          /**
+           * AutoUnpackNativesPlugin adds the glob for native `.node` files, but
+           * sharp's Windows addon also loads libvips DLLs from the same directory.
+           * DLLs cannot be loaded from inside app.asar, so unpack them alongside
+           * sharp-win32-*.node. Without this, packaged Windows builds fail during
+           * startup with ERR_DLOPEN_FAILED even though the addon itself is present.
+           */
+          asar: { unpack: '**/node_modules/@img/sharp-win32-*/lib/*.dll' },
+          icon: 'icon-transparent.ico',
+        }
 
 /**
  * Copy the main process's runtime dependencies into the packaged app.
@@ -142,22 +175,21 @@ async function copyMainProcessDependencies(buildPath: string) {
 
 const config: ForgeConfig = {
   hooks: {
+    // Fuse changes and Info.plist edits invalidate Electron's original signature.
+    postPackage: async (config, { platform, outputPaths }) => {
+      if (platform !== 'darwin' || config.packagerConfig?.osxSign) return
+      for (const output of outputPaths) {
+        const bundle = path.join(output, packageJson.productName + '.app')
+        execFileSync('codesign', ['--force', '--deep', '--sign', '-', bundle])
+        execFileSync('codesign', ['--verify', '--deep', '--strict', bundle])
+      }
+    },
     packageAfterPrune: async (_forgeConfig, buildPath) => {
       await copyMainProcessDependencies(buildPath)
     },
   },
   packagerConfig: {
-    /**
-     * AutoUnpackNativesPlugin adds the glob for native `.node` files, but
-     * sharp's Windows addon also loads libvips DLLs from the same directory.
-     * DLLs cannot be loaded from inside app.asar, so unpack them alongside
-     * sharp-win32-*.node. Without this, packaged Windows builds fail during
-     * startup with ERR_DLOPEN_FAILED even though the addon itself is present.
-     */
-    asar: {
-      unpack: '**/node_modules/@img/sharp-win32-*/lib/*.dll',
-    },
-    icon: 'icon-transparent.ico',
+    ...platformPackaging,
     ...(windowsSigning ? { windowsSign: windowsSigning } : {}),
     /**
      * Marketplace packages are plain, readable CommonJS folders. They must
@@ -182,6 +214,23 @@ const config: ForgeConfig = {
     onlyModules: [],
   },
   makers: [
+    // Each maker runs only on its own platforms, so Windows still makes just Squirrel.
+    new MakerZIP({}, ['darwin', 'linux']),
+    new MakerDeb(
+      {
+        options: {
+          // The packaged binary is named after productName, not the npm name.
+          bin: packageJson.productName,
+          name: packageJson.name,
+          productName: packageJson.productName,
+          icon: 'icon-transparent.png',
+          categories: ['Game', 'Utility'],
+          maintainer: 'ahmed5939',
+          homepage: 'https://github.com/ahmed5939/penny-launcher',
+        },
+      },
+      ['linux']
+    ),
     new MakerSquirrel({
       /**
        * Squirrel only accepts a remote URL here — it becomes the

@@ -5,13 +5,14 @@ const mock = vi.hoisted(() => ({
   pngEmpty: false,
   trayArgs: [] as Array<unknown>,
   trayListeners: new Map<string, () => void>(),
-  menuTemplate: [] as Array<{ label?: string; click?: () => void }>,
+  menuTemplate: [] as Array<{ label?: string; visible?: boolean; click?: () => void }>,
   logError: vi.fn(),
 }))
 
 vi.mock('./app-icon', () => ({
   loadAppNativeImage: vi.fn((name: string) => ({
     name,
+    resize: () => ({ name }),
     isEmpty: () =>
       name === 'icon-transparent.ico' ? mock.icoEmpty : mock.pngEmpty,
   })),
@@ -100,4 +101,17 @@ it('stays out of tray mode when no icon can be loaded', async () => {
   expect(mock.trayArgs).toHaveLength(0)
   expect(SystemTray.isActive).toBe(false)
   expect(mock.logError).toHaveBeenCalledTimes(1)
+})
+
+it('only shows local Fortnite and overlay actions on Windows', async () => {
+  const { SystemTray } = await import('./system-tray')
+  await SystemTray.create({ onOpen: vi.fn(async () => {}) })
+
+  const actions = mock.menuTemplate.filter((item) =>
+    item.label?.match(/^(Launch Fortnite|Toggle quest overlay)/)
+  )
+  expect(actions).toHaveLength(2)
+  for (const action of actions) {
+    expect(action.visible).toBe(process.platform === 'win32')
+  }
 })

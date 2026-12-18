@@ -1,3 +1,4 @@
+import { supportsLocalGame } from './platform'
 import type { LucideIcon } from 'lucide-react'
 import type { CustomizableMenuSettings } from '../types/settings'
 
@@ -504,12 +505,12 @@ export const navSections: Array<NavSection> = [
         label: 'sidebar:advanced-mode.options.islands',
         to: '/advanced-mode/islands',
       },
-      {
-        can: 'fnLaunch',
+      ...(supportsLocalGame ? [{
+        can: 'fnLaunch' as const,
         icon: Monitor,
         label: 'sidebar:advanced-mode.options.game-settings',
-        to: '/advanced-mode/game-settings',
-      },
+        to: '/advanced-mode/game-settings' as const,
+      }] : []),
     ],
   },
   {

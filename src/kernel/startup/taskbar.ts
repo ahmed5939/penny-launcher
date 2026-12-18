@@ -92,7 +92,7 @@ export class Taskbar {
   static setThumbarButtons(isBusy: boolean) {
     const target = Taskbar.target
 
-    if (!target) {
+    if (!target || process.platform !== 'win32') {
       return
     }
 

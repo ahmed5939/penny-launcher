@@ -1,3 +1,4 @@
+import { supportsLocalGame } from '../../config/platform'
 import type { ReactNode } from 'react'
 
 import { Link } from '@tanstack/react-router'
@@ -116,6 +117,8 @@ export function HomeHero({ today }: { today?: HeroToday }) {
             )}
             {!hasAccounts ? (
               t('home.eyebrow')
+            ) : !supportsLocalGame && displayName && !signInExpired ? (
+              'Penny'
             ) : customProcessIsRunning ? (
               t('home.playing')
             ) : notInstalled ? (
@@ -162,7 +165,7 @@ export function HomeHero({ today }: { today?: HeroToday }) {
             ) : null}
           </div>
 
-          <div className="mt-5 flex flex-wrap items-center gap-2.5">
+          <div className="mt-5 flex flex-wrap items-center gap-2.5 empty:hidden">
             {!hasAccounts ? (
               <Button
                 className="h-11 px-7 text-sm font-semibold"
@@ -176,7 +179,7 @@ export function HomeHero({ today }: { today?: HeroToday }) {
                   {t('home.add-account')}
                 </Link>
               </Button>
-            ) : notInstalled && !customProcessIsRunning ? (
+            ) : !supportsLocalGame ? null : notInstalled && !customProcessIsRunning ? (
               <>
                 <Button
                   className="h-12 px-8 text-base font-semibold"
@@ -205,7 +208,7 @@ export function HomeHero({ today }: { today?: HeroToday }) {
               </Button>
             )}
 
-            {customProcessIsRunning && (
+            {supportsLocalGame && customProcessIsRunning && (
               <Button
                 className={cn(
                   'h-12 px-5 text-sm font-semibold',

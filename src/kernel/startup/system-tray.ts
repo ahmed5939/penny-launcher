@@ -1,5 +1,5 @@
 import { RuntimeLog } from '../runtime-log'
-import { Menu, Tray } from 'electron'
+import { app, Menu, Tray } from 'electron'
 
 import type { TrayLaunchSummary } from '../core/discord-presence'
 import { loadAppNativeImage } from './app-icon'
@@ -53,11 +53,11 @@ export class SystemTray {
         throw new Error('Tray icon image could not be loaded.')
       }
 
-      SystemTray.current = new Tray(icon)
+      SystemTray.current = new Tray(process.platform === 'darwin' ? icon.resize({ width: 18, height: 18 }) : icon)
 
       SystemTray.buildMenu(onOpen)
       SystemTray.current.setToolTip('Penny')
-      SystemTray.current.setTitle('Penny')
+      if (process.platform !== 'darwin') SystemTray.current.setTitle('Penny')
 
       SystemTray.current.addListener('click', () => {
         void onOpen().catch((error) => {
@@ -115,6 +115,7 @@ export class SystemTray {
         },
         { type: 'separator' },
         {
+          visible: process.platform === 'win32',
           label: launchLabel,
           type: 'normal',
           enabled: launchEnabled,
@@ -125,6 +126,7 @@ export class SystemTray {
           },
         },
         {
+          visible: process.platform === 'win32',
           label: 'Toggle quest overlay  Ctrl+Shift+Q',
           type: 'normal',
           click: () => {
@@ -146,6 +148,7 @@ export class SystemTray {
           label: 'Exit',
           type: 'normal',
           click: () => {
+            if (process.platform === 'darwin') return app.quit()
             void import('./windows/main').then(({ MainWindow }) =>
               MainWindow.closeApp()
             )

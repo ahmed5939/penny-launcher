@@ -1,3 +1,4 @@
+import { supportsLocalGame } from '../../config/platform'
 import type { SegmentedOption } from '../../components/page'
 import type { AccountPlaytime } from '../playtime/model'
 import type { AccountLibraryOverview, CollectionGame, CollectionSort } from './collection'
@@ -127,17 +128,19 @@ function FortniteHero({ fortnite, overviews, playtime }: Omit<Props, 'isReading'
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">{hours.join(' · ') || ' '}</span>
                 </span>
-                <Button
-                  aria-label={`Play Fortnite on ${name}`}
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    window.electronAPI.launcherStartMode(id, null)
-                    toast.info(`Starting Fortnite on ${name}…`)
-                  }}
-                >
-                  <Play className="size-3.5" />
-                </Button>
+                {supportsLocalGame && (
+                  <Button
+                    aria-label={`Play Fortnite on ${name}`}
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      window.electronAPI.launcherStartMode(id, null)
+                      toast.info(`Starting Fortnite on ${name}…`)
+                    }}
+                  >
+                    <Play className="size-3.5" />
+                  </Button>
+                )}
               </li>
             )
           })}
@@ -186,7 +189,7 @@ function ModesShelf({ fortnite, overviews, playtime }: Omit<Props, 'isReading' |
                   <span className={cn('mt-0.5 block text-caption', total > 0 ? 'figure font-semibold text-white' : 'text-white/60')}>
                     {total > 0
                       ? `${formatPlaytime(total)}${index === 0 ? ' on PC' : ''}${played > 1 ? ` · ${played} accounts` : ''}`
-                      : 'Play'}
+                      : supportsLocalGame ? 'Play' : 'Details'}
                   </span>
                 </span>
               </button>

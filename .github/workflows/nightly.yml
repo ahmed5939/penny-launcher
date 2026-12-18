@@ -12,6 +12,9 @@ jobs:
   nightly:
     name: Build and publish nightly
     runs-on: windows-2022
+    outputs:
+      skip: ${{ steps.changes.outputs.skip }}
+      version: ${{ steps.stamp.outputs.version }}
     steps:
       - uses: actions/checkout@v7
 
@@ -43,6 +46,7 @@ jobs:
       # Squirrel versions go through legacy NuGet parsing, so the prerelease
       # label must stay a single alphanumeric run — no dots, no extra hyphens.
       - name: Stamp nightly version
+        id: stamp
         if: steps.changes.outputs.skip == 'false'
         shell: bash
         run: |
@@ -58,6 +62,7 @@ jobs:
           npm version --no-git-tag-version "$NIGHTLY_VERSION"
           echo "NIGHTLY_VERSION=$NIGHTLY_VERSION" >> "$GITHUB_ENV"
           echo "NIGHTLY_DATE=$DATE" >> "$GITHUB_ENV"
+          echo "version=$NIGHTLY_VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Build installer
         if: steps.changes.outputs.skip == 'false'
@@ -74,5 +79,43 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "Nightly $NIGHTLY_DATE" \
             --notes "$(printf 'Automated nightly build of `main` @ %s.\n\nVersion: `%s`\n\nNightly builds are unstable and for testing only — use the latest stable release otherwise.' "$GITHUB_SHA" "$NIGHTLY_VERSION")"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # The Windows job above creates the nightly release. macOS and Linux build
+  # the same version afterwards and add their files to it.
+  nightly-other:
+    name: Add ${{ matrix.name }} build to nightly
+    needs: nightly
+    if: needs.nightly.outputs.skip == 'false'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+          - name: Linux
+            os: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install Debian packaging tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fakeroot dpkg
+      - name: Install dependencies
+        run: npm ci
+      - name: Stamp nightly version
+        run: npm version --no-git-tag-version "${{ needs.nightly.outputs.version }}"
+      - name: Build
+        run: npm run make
+      - name: Add to nightly release
+        shell: bash
+        run: |
+          find out/make -type f \( -name '*.zip' -o -name '*.deb' \) -print0 |
+            xargs -0 gh release upload nightly --clobber --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}

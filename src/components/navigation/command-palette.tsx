@@ -1,3 +1,4 @@
+import { supportsLocalGame } from '../../config/platform'
 import { useNavigate } from '@tanstack/react-router'
 import {
   Monitor,
@@ -155,24 +156,26 @@ export function CommandPalette({
             <PanelLeft className="size-4" />
             {t('sidebar:toggle-pane')} (Ctrl+B)
           </CommandItem>
-          <CommandItem
-            className="gap-2"
-            disabled={!game.isRunning && !game.canLaunch}
-            onSelect={() => {
-              if (game.isRunning) game.close()
-              else game.launch()
-              onOpenChange(false)
-            }}
-          >
-            {game.isRunning ? (
-              <Square className="size-4" />
-            ) : (
-              <Rocket className="size-4" />
-            )}
-            {game.isRunning
-              ? t('general:close-game.button')
-              : t('general:launch-game.button')}
-          </CommandItem>
+          {supportsLocalGame && (
+            <CommandItem
+              className="gap-2"
+              disabled={!game.isRunning && !game.canLaunch}
+              onSelect={() => {
+                if (game.isRunning) game.close()
+                else game.launch()
+                onOpenChange(false)
+              }}
+            >
+              {game.isRunning ? (
+                <Square className="size-4" />
+              ) : (
+                <Rocket className="size-4" />
+              )}
+              {game.isRunning
+                ? t('general:close-game.button')
+                : t('general:launch-game.button')}
+            </CommandItem>
+          )}
           <CommandItem
             className="gap-2"
             onSelect={() => {

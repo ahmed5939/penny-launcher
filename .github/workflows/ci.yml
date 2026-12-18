@@ -39,3 +39,36 @@ jobs:
         run: npm ci
       - name: Package
         run: npm run package
+
+  # Windows stays on the package smoke test above. macOS and Linux make their
+  # full distributables, so a pull request shows they still build and leaves
+  # the outputs to download from the run.
+  make:
+    name: Make (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+          - name: Linux
+            os: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install Debian packaging tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fakeroot dpkg
+      - name: Install dependencies
+        run: npm ci
+      - name: Make
+        run: npm run make
+      - uses: actions/upload-artifact@v6
+        with:
+          name: penny-${{ runner.os }}
+          path: out/make/
+          if-no-files-found: error

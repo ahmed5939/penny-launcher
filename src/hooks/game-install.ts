@@ -1,3 +1,4 @@
+import { supportsLocalGame } from '../config/platform'
 import { useCallback, useEffect } from 'react'
 import { create } from 'zustand'
 
@@ -28,6 +29,7 @@ export function useGameInstall(options?: { autoLoad?: boolean }) {
 
   const refresh = useCallback(
     async (forceLatest = false) => {
+      if (!supportsLocalGame) return null
       if (pendingRefresh && !forceLatest) {
         return pendingRefresh
       }
