@@ -6,7 +6,7 @@ import { MainWindow } from '../startup/windows/main'
 import { Authentication } from './authentication'
 
 import { prettifyWorkerTrait } from '../../config/constants/fortnite/items'
-import { survivorSquads } from '../../config/constants/fortnite/squads'
+import { squadSlotCount, survivorSquads } from '../../config/constants/fortnite/squads'
 
 import {
   getQueryProfile,
@@ -45,6 +45,8 @@ export type SquadSurvivor = {
 export type SquadsPayload = {
   accountId: string
   errorMessage?: string
+  /** Available slot indices by canonical squad ID, including empty slots. */
+  unlockedSlots: Record<string, Array<number>>
   /** Every survivor the account owns, assigned or not. */
   survivors: Array<SquadSurvivor>
 }
@@ -85,6 +87,7 @@ export class Squads {
           accountId: account.accountId,
           errorMessage:
             error?.response?.data?.errorMessage ?? 'Unknown Error',
+          unlockedSlots: {},
           survivors: [],
         } as SquadsPayload
       )
@@ -94,6 +97,7 @@ export class Squads {
   private static async getSurvivors(account: AccountData) {
     const payload: SquadsPayload = {
       accountId: account.accountId,
+      unlockedSlots: {},
       survivors: [],
     }
     const accessToken = await Authentication.verifyAccessToken(account)
@@ -109,9 +113,15 @@ export class Squads {
       accountId: account.accountId,
     })
     const items = response.data.profileChanges[0]?.profile.items ?? {}
+    const rewards = new Set<string>()
 
     Object.entries(items).forEach(([itemId, item]) => {
-      if (!item.templateId.startsWith('Worker:')) {
+      const templateId = item.templateId.toLowerCase()
+
+      if (templateId.startsWith('homebasenode:questreward_') && (item.quantity ?? 1) > 0) {
+        rewards.add(templateId)
+      }
+      if (!templateId.startsWith('worker:')) {
         return
       }
 
@@ -145,10 +155,27 @@ export class Squads {
         personality: prettifyWorkerTrait(attributes.personality),
         setBonus: prettifyWorkerTrait(attributes.set_bonus),
         managerSynergy: prettifyWorkerTrait(attributes.managerSynergy),
-        isLead: item.templateId.toLowerCase().includes('manager'),
+        isLead: templateId.includes('manager'),
         portrait: attributes.portrait ?? null,
       })
     })
+
+    for (const { id, slotUnlocks } of survivorSquads) {
+      const unlocked = new Set<number>()
+      for (const [reward, indices] of Object.entries(slotUnlocks)) {
+        if (rewards.has(`homebasenode:questreward_${reward}`)) {
+          indices.forEach((index) => unlocked.add(index))
+        }
+      }
+
+      // An occupant proves just its own slot is usable, even if a reward is absent.
+      for (const { squadId, slotIndex } of payload.survivors) {
+        if (squadId === id && Number.isInteger(slotIndex) && slotIndex >= 0 && slotIndex < squadSlotCount) {
+          unlocked.add(slotIndex)
+        }
+      }
+      payload.unlockedSlots[id] = [...unlocked].sort((a, b) => a - b)
+    }
 
     return payload
   }

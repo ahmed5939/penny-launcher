@@ -1,6 +1,7 @@
 import type { DecoratedSurvivor, PendingSlot } from './-hooks'
 import type { Lineup, LineupSlot, SupportPlan } from './-lineups'
 import type { ItemRecordMap } from '../../../kernel/core/item-database'
+import type { SquadsPayload } from '../../../kernel/core/squads'
 
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -42,11 +43,13 @@ export function LineupPlanner({
   onAssign,
   records,
   survivors,
+  unlockedSlots,
 }: {
   isAssigning: boolean
   onAssign: (characterId: string, target: PendingSlot) => void
   records: ItemRecordMap
   survivors: Array<DecoratedSurvivor>
+  unlockedSlots: SquadsPayload['unlockedSlots']
 }) {
   const [scope, setScope] = useState<Scope>('damage')
   /**
@@ -140,6 +143,7 @@ export function LineupPlanner({
             <LeadCell
               isAssigning={isAssigning}
               key={slot.lead.key}
+              locked={!unlockedSlots[slot.lead.squadId]?.includes(squadLeaderSlotIndex)}
               onAssign={(characterId, target) => {
                 show(current)
                 onAssign(characterId, target)
@@ -161,11 +165,13 @@ export function LineupPlanner({
 
 function LeadCell({
   isAssigning,
+  locked,
   onAssign,
   records,
   slot,
 }: {
   isAssigning: boolean
+  locked: boolean
   onAssign: (characterId: string, target: PendingSlot) => void
   records: ItemRecordMap
   slot: LineupSlot<DecoratedSurvivor>
@@ -223,6 +229,8 @@ function LeadCell({
         <Chip className="self-start" tone="success">
           Leading
         </Chip>
+      ) : state === 'owned' && locked ? (
+        <Chip className="self-start">Lead locked</Chip>
       ) : state === 'owned' && copy ? (
         <Button
           className="h-6 self-start px-2 text-xs"

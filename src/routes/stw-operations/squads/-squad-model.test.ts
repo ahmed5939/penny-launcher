@@ -13,6 +13,9 @@ import {
 
 const emt = 'Squad_Attribute_Medicine_EMTSquad'
 const fireTeam = 'Squad_Attribute_Arms_FireTeamAlpha'
+const scouting = 'Squad_Attribute_Scavenging_ScoutingParty'
+const allSlots = [0, 1, 2, 3, 4, 5, 6, 7]
+const fullyUnlocked = { [emt]: allSlots, [fireTeam]: allSlots }
 
 let next = 0
 
@@ -120,13 +123,60 @@ describe('rankCandidates', () => {
 })
 
 describe('planAutoFill', () => {
+  it('fills just the first two Scouting Party supports before the lead unlocks', () => {
+    const supports = [legendary('Competitive'), legendary('Dreamer'), legendary('Dreamer')]
+    const plan = planAutoFill([mythicDoctor(), ...supports], [scouting], { [scouting]: [1, 2] })
+
+    expect(plan.assignments).toEqual([
+      { characterId: supports[0].itemId, squadId: scouting, slotIndex: 1 },
+      { characterId: supports[1].itemId, squadId: scouting, slotIndex: 2 },
+    ])
+    expect(plan.changes[0].after).toBe(260)
+    expect(plan.moved).toBe(2)
+  })
+
+  it('reserves leads and supports only for open destinations across squads', () => {
+    const doctor = mythicDoctor()
+    const supports = [legendary('Competitive'), legendary('Competitive'), legendary('Competitive')]
+    const plan = planAutoFill([doctor, ...supports], [scouting, emt, fireTeam], {
+      [scouting]: [],
+      [emt]: [0, 1],
+      [fireTeam]: [0, 1, 2],
+    })
+
+    expect(plan.assignments).toEqual([
+      { characterId: doctor.itemId, squadId: emt, slotIndex: 0 },
+      { characterId: supports[0].itemId, squadId: emt, slotIndex: 1 },
+      { characterId: supports[1].itemId, squadId: fireTeam, slotIndex: 1 },
+      { characterId: supports[2].itemId, squadId: fireTeam, slotIndex: 2 },
+    ])
+    expect(plan.changes.map((change) => change.squadId)).toEqual([emt, fireTeam])
+  })
+
+  it('keeps a support in place and fills the exact remaining index across a gap', () => {
+    const staying = legendary('Dreamer', { squadId: emt, slotIndex: 4 })
+    const newcomer = legendary('Dreamer')
+    const plan = planAutoFill([staying, newcomer], [emt], { [emt]: [0, 4, 7] })
+
+    expect(plan.changes[0].slots.get(4)).toBe(staying)
+    expect(plan.assignments).toEqual([
+      { characterId: newcomer.itemId, squadId: emt, slotIndex: 7 },
+    ])
+  })
+
+  it('has no moves when all requested squads are locked', () => {
+    const plan = planAutoFill([mythicDoctor(), legendary('Dreamer')], [emt, fireTeam], { [emt]: [] })
+
+    expect(plan).toEqual({ assignments: [], changes: [], moved: 0 })
+  })
+
   it('fills an empty squad from the vault, best first', () => {
     const lead = mythicDoctor()
     const vault = [
       ...Array.from({ length: 7 }, () => legendary('Competitive')),
       legendary('Dreamer'),
     ]
-    const plan = planAutoFill([lead, ...vault], [emt])
+    const plan = planAutoFill([lead, ...vault], [emt], fullyUnlocked)
     const [change] = plan.changes
 
     expect(plan.moved).toBe(8)
@@ -141,7 +191,7 @@ describe('planAutoFill', () => {
     const members = Array.from({ length: 7 }, (_, index) =>
       legendary('Competitive', { slotIndex: index + 1, squadId: emt })
     )
-    const plan = planAutoFill([lead, ...members, legendary('Competitive')], [emt])
+    const plan = planAutoFill([lead, ...members, legendary('Competitive')], [emt], fullyUnlocked)
 
     expect(plan.moved).toBe(0)
     expect(plan.assignments).toEqual([])
@@ -154,7 +204,7 @@ describe('planAutoFill', () => {
     )
     const mismatched = legendary('Dreamer', { slotIndex: 4, squadId: emt })
     const better = legendary('Competitive')
-    const plan = planAutoFill([lead, ...members, mismatched, better], [emt])
+    const plan = planAutoFill([lead, ...members, mismatched, better], [emt], fullyUnlocked)
 
     expect(plan.assignments).toEqual([
       { characterId: better.itemId, squadId: emt, slotIndex: 4 },
@@ -165,7 +215,7 @@ describe('planAutoFill', () => {
   it('fills spare slots without moving anyone already placed', () => {
     const lead = mythicDoctor({ slotIndex: 0, squadId: emt })
     const mismatched = legendary('Dreamer', { slotIndex: 4, squadId: emt })
-    const plan = planAutoFill([lead, mismatched, legendary('Competitive')], [emt])
+    const plan = planAutoFill([lead, mismatched, legendary('Competitive')], [emt], fullyUnlocked)
 
     expect(plan.moved).toBe(1)
     expect(plan.changes[0].slots.get(4)).toBe(mismatched)
@@ -173,7 +223,7 @@ describe('planAutoFill', () => {
 
   it('never takes survivors from squads it was not asked to fill', () => {
     const elsewhere = legendary('Competitive', { slotIndex: 1, squadId: fireTeam })
-    const plan = planAutoFill([mythicDoctor(), elsewhere], [emt])
+    const plan = planAutoFill([mythicDoctor(), elsewhere], [emt], fullyUnlocked)
 
     expect([...plan.changes[0].slots.values()]).not.toContain(elsewhere)
   })
@@ -186,7 +236,7 @@ describe('planAutoFill', () => {
       squadId: emt,
     })
     const doctor = mythicDoctor()
-    const plan = planAutoFill([misplaced, doctor], [emt, fireTeam])
+    const plan = planAutoFill([misplaced, doctor], [emt, fireTeam], fullyUnlocked)
     const after = (squadId: string) =>
       plan.changes.find((change) => change.squadId === squadId)?.slots.get(0)
 
@@ -201,7 +251,7 @@ describe('planAutoFill', () => {
       slotIndex: 0,
       squadId: emt,
     })
-    const plan = planAutoFill([doctor, soldier], [emt, fireTeam])
+    const plan = planAutoFill([doctor, soldier], [emt, fireTeam], fullyUnlocked)
 
     expect(plan.assignments).toEqual([
       { characterId: doctor.itemId, squadId: emt, slotIndex: 0 },
@@ -212,7 +262,7 @@ describe('planAutoFill', () => {
 
   it('reports totals that match a fresh read of the result', () => {
     const lead = mythicDoctor({ slotIndex: 0, squadId: emt })
-    const plan = planAutoFill([lead, legendary('Competitive'), legendary('Dreamer')], [emt])
+    const plan = planAutoFill([lead, legendary('Competitive'), legendary('Dreamer')], [emt], fullyUnlocked)
     const [change] = plan.changes
 
     expect(change.before).toBe(squadTotal(slotMapOf([lead], emt), emt))

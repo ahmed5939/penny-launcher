@@ -1,7 +1,7 @@
 import type { SquadIssues, SquadSlotView, SquadView } from './-hooks'
 import type { ItemRecordMap } from '../../../kernel/core/item-database'
 
-import { Crown, Plus, Wand2, X } from 'lucide-react'
+import { Crown, Lock, Plus, Wand2, X } from 'lucide-react'
 
 import { badgeUrl } from '../../../components/items/artboard'
 import { Chip, Panel } from '../../../components/page'
@@ -21,6 +21,7 @@ import {
   squadLabelsById,
   squadLeadJobs,
   squadLeaderSlotIndex,
+  squadSlotCount,
 } from '../../../config/constants/fortnite/squads'
 
 import { cn } from '../../../lib/utils'
@@ -37,11 +38,11 @@ function leadShortName(lead: SquadView['lead']) {
 }
 
 /** What needs fixing in a squad, worst first. */
-function issueLabels(issues: SquadIssues, hasLead: boolean) {
+function issueLabels(issues: SquadIssues, needsLead: boolean) {
   const labels: Array<string> = []
-  const emptySupports = issues.empty - (hasLead ? 0 : 1)
+  const emptySupports = issues.empty - Number(needsLead)
 
-  if (!hasLead) labels.push('No lead')
+  if (needsLead) labels.push('No lead')
   if (issues.wrongJob) labels.push('Wrong lead')
   if (emptySupports > 0) labels.push(`${emptySupports} empty`)
   if (issues.mismatched > 0) labels.push(`${issues.mismatched} mismatched`)
@@ -58,8 +59,7 @@ function homeSquadFor(job: string | null) {
 }
 
 /**
- * One squad, the way the game lays it out: the lead, then the seven
- * supports, each saying what it adds to the squad's stat and why. The
+ * One squad, with each unlocked slot showing what it adds and why. The
  * header says what the squad adds and what is wrong with it, so all eight
  * can sit on the page at once and the one to fix still stands out.
  */
@@ -78,8 +78,12 @@ export function SquadCard({
   records: ItemRecordMap
   squad: SquadView
 }) {
-  const issues = issueLabels(squad.issues, Boolean(squad.lead))
-  const status = issues.length > 0 ? issues.join(' · ') : `Led by ${leadShortName(squad.lead)}`
+  const locked = squad.slots.length === 0
+  const needsLead = !squad.lead && squad.slots.some((slot) => slot.slotIndex === squadLeaderSlotIndex)
+  const issues = issueLabels(squad.issues, needsLead)
+  const status = locked
+    ? 'Squad locked'
+    : issues.join(' · ') || (squad.lead ? `Led by ${leadShortName(squad.lead)}` : 'Lead locked')
   const sets = tallySets(
     squad.slots.map((slot) => ({
       slotIndex: slot.slotIndex,
@@ -115,10 +119,10 @@ export function SquadCard({
         <Button
           aria-label={`Auto-fill ${squad.label}`}
           className="shrink-0"
-          disabled={isAssigning}
+          disabled={isAssigning || locked}
           onClick={onAutoFill}
           size="sm"
-          title="Fill this squad with its best survivors"
+          title={locked ? 'Complete Storm Shield Defenses to unlock this squad' : 'Fill this squad with its best survivors'}
           variant="outline"
         >
           <Wand2 className="size-3.5" />
@@ -126,7 +130,7 @@ export function SquadCard({
         </Button>
       </header>
 
-      <ul className="flex-1 divide-y divide-border/20 px-2 py-1">
+      <ul className="flex-1 divide-y divide-border/20 px-2 py-1" hidden={locked}>
         {squad.slots.map((slot) => (
           <SlotRow
             isAssigning={isAssigning}
@@ -138,6 +142,12 @@ export function SquadCard({
             squadLabel={squad.label}
           />
         ))}
+        {squad.slots.length < squadSlotCount && (
+          <li className="flex items-center gap-2 px-1.5 py-2 text-xs text-muted-foreground">
+            <Lock className="size-3.5" />
+            {squadSlotCount - squad.slots.length} locked
+          </li>
+        )}
       </ul>
 
       {sets.length > 0 && (
