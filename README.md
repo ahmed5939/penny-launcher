@@ -7,7 +7,7 @@
   <img src="src/assets/brand/penny-head.png" alt="Penny" width="96" height="96" />
 </p>
 
-Manage Fortnite Save the World accounts, watch mission alerts, and run STW tools on Windows and macOS. Windows also supports launching the official game.
+Manage Fortnite Save the World accounts, watch mission alerts, and run STW tools on Windows, macOS and Linux. Windows also supports launching the official game.
 
 Penny is a GPL-3.0 fork of [Aerial Launcher](https://github.com/Ciensprog/Aerial-Launcher) by **Ciensprog** (itself based on Potato Launcher). Maintained by **Ahmed** ([ahmed5939](https://github.com/ahmed5939)). All credit for the original application goes to Ciensprog and contributors.
 
@@ -24,6 +24,12 @@ Build on a Mac with Node.js 24. Run `npm ci` and then `npm run make` to build fo
 Penny stores its data in `~/Library/Application Support/penny-launcher-data`. Closing the window keeps background jobs active. Click the Dock icon to reopen it or press Command-Q to quit.
 
 The Mac version omits local Fortnite installation, launch and process controls, game configuration editing, and the quest overlay. Account management, mission alerts and online STW tools remain available.
+
+### Linux
+
+Build on Linux with Node.js 24. Install `dpkg` and `fakeroot`, run `npm ci` and then `npm run make`. The `.deb` package is in `out/make/deb/x64/` and the ZIP is in `out/make/zip/linux/x64/`. Rebuild from source for updates.
+
+Penny stores its data in `~/.config/penny-launcher-data`. Like the Mac version, it omits local Fortnite controls and the quest overlay.
 
 ### Good To Know
 

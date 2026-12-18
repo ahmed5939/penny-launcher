@@ -10,7 +10,7 @@ import { getAppReleases } from '../../services/endpoints/repository'
 export class Application {
   static async checkVersion() {
     // The release workflow currently publishes only Windows installers.
-    if (process.platform === 'darwin') {
+    if (process.platform !== 'win32') {
       MainWindow.instance.webContents.send(ElectronAPIEventKeys.ResponseNewVersionStatus, null)
       return
     }
