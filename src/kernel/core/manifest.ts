@@ -10,6 +10,8 @@ export class Manifest {
   private static pending: ReturnType<typeof Manifest.readData> | null = null
 
   private static async readData() {
+    if (process.platform !== 'win32') return null
+
     try {
       const manifestsDirectory = eglManifestsDirectory
 
