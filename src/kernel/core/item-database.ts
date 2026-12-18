@@ -20,7 +20,7 @@ import { MainWindow } from '../startup/windows/main'
  * Bump when the narrowed shape changes — an older cache is then discarded
  * rather than being read back into a record the renderer cannot use.
  */
-const cacheVersion = 11
+const cacheVersion = 12
 
 /** Re-download roughly weekly; the source only moves when Fortnite patches. */
 const cacheMaxAgeMs = 7 * 24 * 60 * 60 * 1000
@@ -115,6 +115,10 @@ type RawNamedItem = Partial<{
   Category: string
   CommanderPerk: string
   CommanderPerkDescription: string
+  CraftingRecipe: { Cost?: Record<string, number> }
+  ItemName: string
+  ItemDescription: string
+  // Older PegLeg exports used these fields.
   CraftingCost: Record<string, number>
   Description: string
   DisplayName: string
@@ -377,15 +381,16 @@ export class ItemDatabase {
         )
 
         Object.entries(response.data).forEach(([templateId, item]) => {
-          if (!item?.DisplayName) {
+          const name = item?.ItemName?.trim() || item?.DisplayName?.trim()
+          if (!name) {
             return
           }
 
           records[templateId.toLowerCase()] = {
             /* PegLeg's ammo rows read "Ammo: Heavy Bullets"; the game's backpack says "Heavy Bullets". */
-            name: templateId.startsWith('Ammo:') ? item.DisplayName.replace(/^Ammo\s*:\s*/, '') : item.DisplayName,
+            name: templateId.startsWith('Ammo:') ? name.replace(/^Ammo\s*:\s*/, '') : name,
             subType: item.SubType ?? null,
-            description: item.Description ?? null,
+            description: item.ItemDescription ?? item.Description ?? null,
             rarity: item.Rarity ?? null,
             tier: item.Tier ?? 0,
             image:
@@ -411,7 +416,7 @@ export class ItemDatabase {
             perkTemplate: item.HeroPerkTemplate ?? null,
             commanderPerkTemplate: item.CommanderPerkTemplate ?? null,
             abilities: item.HeroAbilities ?? [],
-            craftingCost: item.CraftingCost ?? {},
+            craftingCost: item.CraftingRecipe?.Cost ?? item.CraftingCost ?? {},
             tierUpCost: item.TierUpRecipe?.Cost ?? {},
             tierUpResult: item.TierUpRecipe?.Result ?? null,
             alternateTierUpResult: item.AlternateTierUpRecipe?.Result ?? null,

@@ -81,6 +81,14 @@ describe('Shop upgrade presentation', () => {
     expect(result.art?.imgUrl).toBeUndefined()
   })
 
+  it('uses the database for empty titles and raw schematic IDs', () => {
+    const id = 'Schematic:SID_Assault_ArtDeco_SR_Crystal_T04'
+    const records = { [id.toLowerCase()]: record('The Floor Flusher') }
+    for (const title of ['', id.toLowerCase(), '[VIRTUAL]1 x Schematic']) {
+      expect(shopOfferPresentation(offer(id, title), records).name).toBe('The Floor Flusher')
+    }
+  })
+
   it('keeps a readable offer title and uses database names when available', () => {
     expect(
       shopOfferPresentation(offer(loadout, 'Additional Hero Loadout Slot'), {})

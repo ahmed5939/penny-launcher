@@ -14,11 +14,10 @@ export function shopOfferPresentation(
   const art = subject
     ? resolveItemArt(subject.templateId, records, subject.portrait)
     : null
-  const name = isInternalShopTitle(offer.title)
-    ? art?.preferName
-      ? art.name
-      : offer.title
-    : offer.title
+  const title = offer.title.trim()
+  const useItemName = !title || isInternalShopTitle(title) ||
+    title.toLowerCase() === subject?.templateId.toLowerCase()
+  const name = useItemName && art?.preferName ? art.name : offer.title
 
   return {
     name,
