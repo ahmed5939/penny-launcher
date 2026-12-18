@@ -19,7 +19,9 @@ On Windows, download the latest installer from the [Releases page](https://githu
 
 ### macOS
 
-Build on a Mac with Node.js 24. Run `npm ci` and then `npm run make` to build for the Mac's native architecture. On Apple Silicon, open `out/Penny-darwin-arm64/Penny.app`. The ZIP is in `out/make/zip/darwin/arm64/`. The build is ad hoc signed for local use and has no Apple notarization. Rebuild from source for updates.
+Download the `darwin-arm64` ZIP for Apple Silicon from the [Releases page](https://github.com/ahmed5939/penny-launcher/releases), unzip it and move `Penny.app` to Applications. The app is ad hoc signed and not notarized by Apple, so macOS blocks it the first time. Run `xattr -dr com.apple.quarantine /Applications/Penny.app` once, then open it normally. Download a newer release to update.
+
+To build it yourself, use a Mac with Node.js 24. Run `npm ci` and then `npm run make`. The app is in `out/Penny-darwin-arm64/` and the ZIP is in `out/make/zip/darwin/arm64/`.
 
 Penny stores its data in `~/Library/Application Support/penny-launcher-data`. Closing the window keeps background jobs active. Click the Dock icon to reopen it or press Command-Q to quit.
 
@@ -27,7 +29,9 @@ The Mac version omits local Fortnite installation, launch and process controls, 
 
 ### Linux
 
-Build on Linux with Node.js 24. Install `dpkg` and `fakeroot`, run `npm ci` and then `npm run make`. The `.deb` package is in `out/make/deb/x64/` and the ZIP is in `out/make/zip/linux/x64/`. Rebuild from source for updates.
+Download the `.deb` package (Debian, Ubuntu and similar) or the `linux-x64` ZIP from the [Releases page](https://github.com/ahmed5939/penny-launcher/releases). Install the package with `sudo apt install ./penny-launcher_*.deb`. Download a newer release to update.
+
+To build it yourself, use Node.js 24 and install `dpkg` and `fakeroot`. Run `npm ci` and then `npm run make`. The `.deb` package is in `out/make/deb/x64/` and the ZIP is in `out/make/zip/linux/x64/`.
 
 Penny stores its data in `~/.config/penny-launcher-data`. Like the Mac version, it omits local Fortnite controls and the quest overlay.
 
