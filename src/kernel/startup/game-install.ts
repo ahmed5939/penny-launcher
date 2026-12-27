@@ -7,6 +7,7 @@ import { RuntimeLog } from '../runtime-log'
 import type {
   GameFolderPickResult,
   GameInstallOpenTarget,
+  GameInstallSnapshot,
   GameInstallStatus,
   GameUpdaterResult,
 } from '../../types/game-install'
@@ -22,6 +23,7 @@ import {
   fortniteAppName,
   fortniteCatalogItemId,
   fortniteLauncherExecutable,
+  heroicWebsiteUrl,
   xboxFortniteStoreUri,
   xboxFortniteStoreUrl,
 } from '../../config/fortnite/install'
@@ -44,6 +46,14 @@ import {
   updateMethodFor,
   type GameInstallIo,
 } from '../core/game-install'
+import {
+  findHeroicCommand,
+  resolveLinuxBinariesDir,
+  scanLinuxInstalls,
+} from '../core/linux-game'
+import { linuxGameIo } from '../core/linux-game-io'
+
+const isLinux = process.platform === 'linux'
 
 const nodeIo: GameInstallIo = {
   exists: async (filePath) => {
@@ -73,14 +83,8 @@ export class GameInstallManager {
 
   static async getStatus(forceLatest = false): Promise<GameInstallStatus> {
     const settings = await readSettings()
-    const scan = await scanGameInstalls(nodeIo, {
-      settingsPath: settings.path,
-    })
-    const preferred = decorateInstallPlatform(
-      scan.preferred.found
-        ? scan.preferred
-        : missingInstallSnapshot(settings.path)
-    )
+    const scan = await scanInstalls(settings.path)
+    const preferred = preferredInstall(scan.preferred, settings.path)
 
     if (
       !scan.settingsPathValid &&
@@ -103,7 +107,9 @@ export class GameInstallManager {
         preferred.found &&
         isUpdateAvailable(preferred.version, latestVersion),
       lastCheckedAt: GameInstallManager.lastCheckedAt,
-      updateMethod: updateMethodFor(preferred.platform, preferred.found),
+      updateMethod: isLinux
+        ? 'heroic'
+        : updateMethodFor(preferred.platform, preferred.found),
     }
   }
 
@@ -128,7 +134,9 @@ export class GameInstallManager {
   static async chooseFolder(): Promise<GameFolderPickResult> {
     const settings = await readSettings()
     const response = await dialog.showOpenDialog(MainWindow.instance, {
-      defaultPath: settings.path || defaultFortniteBinariesPath,
+      defaultPath: isLinux && !path.isAbsolute(settings.path)
+        ? undefined
+        : settings.path || defaultFortniteBinariesPath,
       properties: ['openDirectory'],
       title: 'Select the Fortnite Win64 folder',
     })
@@ -137,7 +145,10 @@ export class GameInstallManager {
       return { ok: false, path: null, reason: 'canceled' }
     }
 
-    const binariesPath = await resolveFortniteBinariesDir(
+    const resolveBinariesDir = isLinux
+      ? resolveLinuxBinariesDir
+      : resolveFortniteBinariesDir
+    const binariesPath = await resolveBinariesDir(
       response.filePaths[0],
       nodeIo.exists
     )
@@ -154,6 +165,10 @@ export class GameInstallManager {
   static async openOfficialApp(
     target: GameInstallOpenTarget
   ): Promise<GameUpdaterResult> {
+    if (isLinux) {
+      return openHeroic()
+    }
+
     if (target === 'egl') {
       return openEpicUpdater()
     }
@@ -224,15 +239,24 @@ async function readSettings() {
   }
 }
 
-async function detectInstall(settings: Settings) {
-  const scan = await scanGameInstalls(nodeIo, {
-    settingsPath: settings.path,
-  })
-  const preferred = decorateInstallPlatform(
-    scan.preferred.found
-      ? scan.preferred
-      : missingInstallSnapshot(settings.path)
+function scanInstalls(settingsPath: string) {
+  return isLinux
+    ? scanLinuxInstalls(linuxGameIo, { settingsPath })
+    : scanGameInstalls(nodeIo, { settingsPath })
+}
+
+/** The Windows helpers rewrite paths with backslashes, so Linux skips them. */
+function preferredInstall(install: GameInstallSnapshot, settingsPath: string) {
+  if (isLinux) return install
+
+  return decorateInstallPlatform(
+    install.found ? install : missingInstallSnapshot(settingsPath)
   )
+}
+
+async function detectInstall(settings: Settings) {
+  const scan = await scanInstalls(settings.path)
+  const preferred = preferredInstall(scan.preferred, settings.path)
   const binariesPath = preferred.binariesPath ?? settings.path
   const latestVersion = await GameInstallManager.getLatestVersion(true)
   const appVersion =
@@ -341,6 +365,29 @@ async function openEpicUpdater(): Promise<GameUpdaterResult> {
   }
 
   return openHttpsStore(eglFortniteStoreUrl)
+}
+
+async function openHeroic(): Promise<GameUpdaterResult> {
+  const heroic = await findHeroicCommand(linuxGameIo)
+
+  if (!heroic) {
+    return openHttpsStore(heroicWebsiteUrl)
+  }
+
+  return new Promise((resolve) => {
+    const child = spawn(heroic.command, heroic.args, {
+      detached: true,
+      stdio: 'ignore',
+    })
+    child.once('spawn', () => {
+      child.unref()
+      resolve({ ok: true, method: 'heroic-app' })
+    })
+    child.once('error', (error) => {
+      RuntimeLog.error('game-install:heroic', error)
+      resolve({ ok: false, method: 'none' })
+    })
+  })
 }
 
 async function openXboxStore(): Promise<GameUpdaterResult> {

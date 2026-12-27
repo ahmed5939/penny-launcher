@@ -15,6 +15,17 @@ type Listener = (processes: Array<WatchedProcess>) => void
 const execFileAsync = promisify(execFile)
 
 /**
+ * Linux cuts process names to 15 characters and Unreal renames its main
+ * thread, so a Windows game under Proton is only recognisable by the .exe at
+ * the start of its command line.
+ */
+export function processName(descriptor: Pick<ProcessDescriptor, 'cmd' | 'name'>) {
+  if (process.platform !== 'linux') return descriptor.name
+
+  return descriptor.cmd?.match(/([^\\/]+\.exe)(?=\s|$)/i)?.[1] ?? descriptor.name
+}
+
+/**
  * One shared, non-blocking process poll for every feature that needs to know
  * whether Fortnite is alive. This replaces node-process-watcher: that addon
  * uses Node-API but does not publish prebuilds for current Node/Electron, so
@@ -94,6 +105,6 @@ export class ProcessWatcher {
   }
 
   private static toWatchedProcess(process: ProcessDescriptor): WatchedProcess {
-    return { id: process.pid, name: process.name }
+    return { id: process.pid, name: processName(process) }
   }
 }

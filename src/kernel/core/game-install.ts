@@ -36,6 +36,7 @@ const sourceRank: Record<GameInstallSource, number> = {
   'egl-installed': 2,
   'program-files': 3,
   xbox: 4,
+  heroic: 5,
   missing: 9,
 }
 

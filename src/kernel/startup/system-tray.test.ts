@@ -103,7 +103,7 @@ it('stays out of tray mode when no icon can be loaded', async () => {
   expect(mock.logError).toHaveBeenCalledTimes(1)
 })
 
-it('only shows local Fortnite and overlay actions on Windows', async () => {
+it('shows the launch action where Fortnite runs and the overlay on Windows', async () => {
   const { SystemTray } = await import('./system-tray')
   await SystemTray.create({ onOpen: vi.fn(async () => {}) })
 
@@ -111,7 +111,7 @@ it('only shows local Fortnite and overlay actions on Windows', async () => {
     item.label?.match(/^(Launch Fortnite|Toggle quest overlay)/)
   )
   expect(actions).toHaveLength(2)
-  for (const action of actions) {
-    expect(action.visible).toBe(process.platform === 'win32')
-  }
+  const [launch, overlay] = actions
+  expect(launch.visible).toBe(['win32', 'linux'].includes(process.platform))
+  expect(overlay.visible).toBe(process.platform === 'win32')
 })

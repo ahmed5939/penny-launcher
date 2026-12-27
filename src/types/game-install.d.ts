@@ -4,9 +4,10 @@ export type GameInstallSource =
   | 'egl-installed'
   | 'program-files'
   | 'xbox'
+  | 'heroic'
   | 'missing'
 
-export type GameInstallPlatform = 'egl' | 'xbox' | 'unknown'
+export type GameInstallPlatform = 'egl' | 'xbox' | 'heroic' | 'unknown'
 
 export type GameInstallSnapshot = {
   found: boolean
@@ -20,7 +21,7 @@ export type GameInstallSnapshot = {
   incomplete: boolean
 }
 
-export type GameUpdateMethod = 'egl' | 'xbox' | 'store'
+export type GameUpdateMethod = 'egl' | 'xbox' | 'heroic' | 'store'
 
 export type GameInstallStatus = {
   install: GameInstallSnapshot
@@ -34,7 +35,7 @@ export type GameInstallStatus = {
 
 export type GameUpdaterResult = {
   ok: boolean
-  method: 'egl-exe' | 'egl-protocol' | 'xbox-store' | 'https-store' | 'none'
+  method: 'egl-exe' | 'egl-protocol' | 'xbox-store' | 'heroic-app' | 'https-store' | 'none'
 }
 
 export type GameFolderPickResult = {
@@ -43,4 +44,4 @@ export type GameFolderPickResult = {
   reason: 'canceled' | 'invalid' | 'applied' | null
 }
 
-export type GameInstallOpenTarget = 'updater' | 'egl' | 'xbox'
+export type GameInstallOpenTarget = 'updater' | 'egl' | 'xbox' | 'heroic'

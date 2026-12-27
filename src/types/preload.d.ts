@@ -69,7 +69,7 @@ export type CommonNotificationCallbackResponseParam<
 
 export type LauncherNotificationCallbackResponseParam =
   CommonNotificationCallbackResponseParam<{
-    reason?: 'missing-install' | 'signed-out'
+    reason?: 'missing-install' | 'missing-proton' | 'signed-out'
   }>
 
 export type EpicGamesSettingsNotificationCallbackResponseParam =

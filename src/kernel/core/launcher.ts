@@ -19,11 +19,13 @@ import {
 } from '../../services/endpoints/oauth'
 import { getLaunchSettings, startProcessKiller } from './fn-launch'
 import { createLauncherArguments } from './launcher-arguments'
+import { createLinuxLaunchPlan } from './linux-game'
+import { linuxGameIo } from './linux-game-io'
 
 export class FortniteLauncher {
   /** `islandOverride` opens a mode straight away, as the Epic Games Launcher's mode tiles do. */
   static async start(account: AccountData, { islandOverride = null }: { islandOverride?: string | null } = {}) {
-    const sendError = (reason?: 'missing-install' | 'signed-out') => {
+    const sendError = (reason?: 'missing-install' | 'missing-proton' | 'signed-out') => {
       MainWindow.instance.webContents.send(
         ElectronAPIEventKeys.LauncherNotification,
         {
@@ -44,6 +46,16 @@ export class FortniteLauncher {
         await access(executable)
       } catch {
         sendError('missing-install')
+        return
+      }
+
+      const linuxPlan =
+        process.platform === 'linux'
+          ? await createLinuxLaunchPlan(linuxGameIo, settings.path)
+          : null
+
+      if (process.platform === 'linux' && !linuxPlan) {
+        sendError('missing-proton')
         return
       }
 
@@ -101,8 +113,9 @@ export class FortniteLauncher {
         islandOverride,
         launchArgs: launchSettings.launchArgs,
       })
-      const process = spawn(executable, args, {
+      const child = spawn(linuxPlan?.command ?? executable, [...(linuxPlan?.args ?? []), ...args], {
         cwd: settings.path,
+        env: linuxPlan?.env,
         detached: true,
         shell: false,
         stdio: 'ignore',
@@ -110,10 +123,10 @@ export class FortniteLauncher {
       })
 
       await new Promise<void>((resolve, reject) => {
-        process.once('spawn', resolve)
-        process.once('error', reject)
+        child.once('spawn', resolve)
+        child.once('error', reject)
       })
-      process.unref()
+      child.unref()
 
       // The game is up: begin the configured process-kill schedule, if any.
       startProcessKiller().catch((error) => {

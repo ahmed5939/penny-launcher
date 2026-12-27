@@ -7,7 +7,7 @@
   <img src="src/assets/brand/penny-head.png" alt="Penny" width="96" height="96" />
 </p>
 
-Manage Fortnite Save the World accounts, watch mission alerts, and run STW tools on Windows, macOS and Linux. Windows also supports launching the official game.
+Manage Fortnite Save the World accounts, watch mission alerts, and run STW tools on Windows, macOS and Linux. Windows and Linux also support launching the official game.
 
 Penny is a GPL-3.0 fork of [Aerial Launcher](https://github.com/Ciensprog/Aerial-Launcher) by **Ciensprog** (itself based on Potato Launcher). Maintained by **Ahmed** ([ahmed5939](https://github.com/ahmed5939)). All credit for the original application goes to Ciensprog and contributors.
 
@@ -33,7 +33,9 @@ Download the `.deb` package (Debian, Ubuntu and similar) or the `linux-x64` ZIP 
 
 To build it yourself, use Node.js 24 and install `dpkg` and `fakeroot`. Run `npm ci` and then `npm run make`. The `.deb` package is in `out/make/deb/x64/` and the ZIP is in `out/make/zip/linux/x64/`.
 
-Penny stores its data in `~/.config/penny-launcher-data`. Like the Mac version, it omits local Fortnite controls and the quest overlay.
+Penny stores its data in `~/.config/penny-launcher-data`. Game configuration editing and the quest overlay are Windows only.
+
+Penny can launch Fortnite on Linux when it is installed with [Heroic Games Launcher](https://heroicgameslauncher.com). It finds the game, Proton version and prefix from Heroic's settings, then starts the official launcher through `umu-run` with the account selected in Penny. Set Fortnite up in Heroic and start it there once first. Epic's Linux anti-cheat has its own system requirements, and Penny does not change or bypass them.
 
 ### Good To Know
 

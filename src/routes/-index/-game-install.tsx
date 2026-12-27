@@ -13,6 +13,8 @@ import {
 import { Button } from '../../components/ui/button'
 import { Skeleton } from '../../components/ui/skeleton'
 
+import type { GameInstallOpenTarget } from '../../types/game-install'
+
 import { useGameInstall } from '../../hooks/game-install'
 import { relativeTime } from '../../lib/dates'
 import { toast } from '../../lib/notifications'
@@ -21,6 +23,7 @@ import { toast } from '../../lib/notifications'
 const officialAppToasts = {
   updater: { ok: 'home.game.update-started', failed: 'home.game.update-failed' },
   egl: { ok: 'home.game.opened-egl', failed: 'home.game.open-egl-failed' },
+  heroic: { ok: 'home.game.opened-heroic', failed: 'home.game.open-heroic-failed' },
   xbox: { ok: 'home.game.opened-xbox', failed: 'home.game.open-xbox-failed' },
 } as const
 
@@ -44,7 +47,7 @@ export function useGameFolderActions() {
     await refresh(true)
   }
 
-  const openOfficial = async (target: 'updater' | 'egl' | 'xbox') => {
+  const openOfficial = async (target: GameInstallOpenTarget) => {
     const result = await window.electronAPI.openGameOfficialApp(target)
 
     if (result.ok) {
@@ -152,7 +155,7 @@ export function HomeGameInstall() {
           <Button
             type="button"
             disabled={loading}
-            onClick={() => void handleOpen('updater')}
+            onClick={() => void handleOpen(status.updateMethod === 'heroic' ? 'heroic' : 'updater')}
           >
             {t('home.game.update')}
           </Button>

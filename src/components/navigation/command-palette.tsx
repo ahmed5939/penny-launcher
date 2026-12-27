@@ -1,4 +1,4 @@
-import { supportsLocalGame } from '../../config/platform'
+import { supportsGameLaunch } from '../../config/platform'
 import { useNavigate } from '@tanstack/react-router'
 import {
   Monitor,
@@ -156,7 +156,7 @@ export function CommandPalette({
             <PanelLeft className="size-4" />
             {t('sidebar:toggle-pane')} (Ctrl+B)
           </CommandItem>
-          {supportsLocalGame && (
+          {supportsGameLaunch && (
             <CommandItem
               className="gap-2"
               disabled={!game.isRunning && !game.canLaunch}

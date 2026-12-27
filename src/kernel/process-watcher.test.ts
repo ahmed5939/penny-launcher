@@ -50,3 +50,24 @@ it('does not overlap scans or restart after an in-flight scan loses its listener
   expect(psList).toHaveBeenCalledTimes(1)
   expect(vi.getTimerCount()).toBe(0)
 })
+
+it('names Proton games by their .exe on Linux only', async () => {
+  const { processName } = await import('./process-watcher')
+  const platform = vi.spyOn(process, 'platform', 'get')
+  const game = {
+    cmd: 'X:\\Games\\Heroic\\Fortnite\\FortniteGame\\Binaries\\Win64\\FortniteClient-Win64-Shipping.exe -epicapp=Fortnite',
+    name: 'GameThread',
+  }
+
+  platform.mockReturnValue('linux')
+  expect(processName(game)).toBe('FortniteClient-Win64-Shipping.exe')
+  expect(processName({
+    cmd: 'python3 /usr/bin/umu-run /home/player/Fortnite/FortniteLauncher.exe -epicapp=Fortnite',
+    name: 'umu-run',
+  })).toBe('FortniteLauncher.exe')
+  expect(processName({ cmd: '/usr/bin/bash', name: 'bash' })).toBe('bash')
+
+  platform.mockReturnValue('win32')
+  expect(processName({ ...game, name: 'other.exe' })).toBe('other.exe')
+  platform.mockRestore()
+})

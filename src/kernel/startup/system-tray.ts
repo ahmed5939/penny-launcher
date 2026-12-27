@@ -1,3 +1,4 @@
+import { canLaunchGame } from '../platform'
 import { RuntimeLog } from '../runtime-log'
 import { app, Menu, Tray } from 'electron'
 
@@ -115,7 +116,7 @@ export class SystemTray {
         },
         { type: 'separator' },
         {
-          visible: process.platform === 'win32',
+          visible: canLaunchGame,
           label: launchLabel,
           type: 'normal',
           enabled: launchEnabled,

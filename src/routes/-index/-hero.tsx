@@ -1,4 +1,4 @@
-import { supportsLocalGame } from '../../config/platform'
+import { supportsGameLaunch } from '../../config/platform'
 import type { ReactNode } from 'react'
 
 import { Link } from '@tanstack/react-router'
@@ -44,6 +44,7 @@ export function HomeHero({ today }: { today?: HeroToday }) {
   const { isRunning: customProcessIsRunning, canLaunch, launch: handleLaunch, close } = useGameAction()
   const { status: install } = useGameInstall()
   const { chooseFolder, openOfficial } = useGameFolderActions()
+  const usesHeroic = install?.updateMethod === 'heroic'
   const notInstalled = install !== null && !install.install.found
 
   const elapsed = useSessionTimer(customProcessIsRunning)
@@ -117,7 +118,7 @@ export function HomeHero({ today }: { today?: HeroToday }) {
             )}
             {!hasAccounts ? (
               t('home.eyebrow')
-            ) : !supportsLocalGame && displayName && !signInExpired ? (
+            ) : !supportsGameLaunch && displayName && !signInExpired ? (
               'Penny'
             ) : customProcessIsRunning ? (
               t('home.playing')
@@ -179,7 +180,7 @@ export function HomeHero({ today }: { today?: HeroToday }) {
                   {t('home.add-account')}
                 </Link>
               </Button>
-            ) : !supportsLocalGame ? null : notInstalled && !customProcessIsRunning ? (
+            ) : !supportsGameLaunch ? null : notInstalled && !customProcessIsRunning ? (
               <>
                 <Button
                   className="h-12 px-8 text-base font-semibold"
@@ -191,9 +192,9 @@ export function HomeHero({ today }: { today?: HeroToday }) {
                 <Button
                   className="h-12 px-5 text-sm font-semibold"
                   variant="secondary"
-                  onClick={() => void openOfficial('egl')}
+                  onClick={() => void openOfficial(usesHeroic ? 'heroic' : 'egl')}
                 >
-                  {t('home.game.open-egl')}
+                  {t(usesHeroic ? 'home.game.open-heroic' : 'home.game.open-egl')}
                 </Button>
               </>
             ) : customProcessIsRunning ? null : (
@@ -208,7 +209,7 @@ export function HomeHero({ today }: { today?: HeroToday }) {
               </Button>
             )}
 
-            {supportsLocalGame && customProcessIsRunning && (
+            {supportsGameLaunch && customProcessIsRunning && (
               <Button
                 className={cn(
                   'h-12 px-5 text-sm font-semibold',

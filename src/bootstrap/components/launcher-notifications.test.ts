@@ -28,6 +28,12 @@ describe('launcherNotificationMessage', () => {
     )
   })
 
+  it('points at Heroic when Proton is not set up', () => {
+    expect(
+      launcherNotificationMessage({ account, status: false, reason: 'missing-proton' }, t)
+    ).toContain('In Heroic')
+  })
+
   it('keeps the generic error for anything else', () => {
     expect(launcherNotificationMessage({ account, status: false }, t)).toBe(
       'launch-game.notifications.error (Ahmed)'

@@ -43,6 +43,8 @@ export const eglFortniteAppUri =
 
 export const eglFortniteStoreUrl = 'https://store.epicgames.com/p/fortnite'
 
+export const heroicWebsiteUrl = 'https://heroicgameslauncher.com'
+
 /** Xbox / Microsoft Store product id for Fortnite (Play Anywhere, Nov 2025+). */
 export const xboxFortniteProductId = 'BT5P2X999VH2'
 

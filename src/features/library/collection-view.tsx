@@ -1,4 +1,4 @@
-import { supportsLocalGame } from '../../config/platform'
+import { supportsGameLaunch } from '../../config/platform'
 import type { SegmentedOption } from '../../components/page'
 import type { AccountPlaytime } from '../playtime/model'
 import type { AccountLibraryOverview, CollectionGame, CollectionSort } from './collection'
@@ -128,7 +128,7 @@ function FortniteHero({ fortnite, overviews, playtime }: Omit<Props, 'isReading'
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">{hours.join(' · ') || ' '}</span>
                 </span>
-                {supportsLocalGame && (
+                {supportsGameLaunch && (
                   <Button
                     aria-label={`Play Fortnite on ${name}`}
                     size="sm"
@@ -189,7 +189,7 @@ function ModesShelf({ fortnite, overviews, playtime }: Omit<Props, 'isReading' |
                   <span className={cn('mt-0.5 block text-caption', total > 0 ? 'figure font-semibold text-white' : 'text-white/60')}>
                     {total > 0
                       ? `${formatPlaytime(total)}${index === 0 ? ' on PC' : ''}${played > 1 ? ` · ${played} accounts` : ''}`
-                      : supportsLocalGame ? 'Play' : 'Details'}
+                      : supportsGameLaunch ? 'Play' : 'Details'}
                   </span>
                 </span>
               </button>

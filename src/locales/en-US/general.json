@@ -198,6 +198,7 @@
       "choose-folder": "Choose folder",
       "open-egl": "Open Epic Games Launcher",
       "open-xbox": "Open Xbox",
+      "open-heroic": "Open Heroic",
       "path": "Path",
       "version": "Installed",
       "latest": "Latest",
@@ -216,12 +217,15 @@
       "open-egl-failed": "Could not open Epic Games Launcher. Open it yourself and try again.",
       "opened-xbox": "Opened the Xbox app. Finish the install there.",
       "open-xbox-failed": "Could not open the Xbox app. Open it yourself and try again.",
+      "opened-heroic": "Opened Heroic Games Launcher. Finish the install or update there.",
+      "open-heroic-failed": "Could not open Heroic Games Launcher. Open it yourself and try again.",
       "folder-invalid": "That folder does not contain FortniteLauncher.exe.",
       "source-settings": "Saved path",
       "source-egl-manifest": "Epic Games Launcher",
       "source-egl-installed": "Epic Games Launcher",
       "source-program-files": "Program Files",
-      "source-xbox": "Xbox PC app"
+      "source-xbox": "Xbox PC app",
+      "source-heroic": "Heroic Games Launcher"
     }
   },
   "account-selected": "Selected account: <2>{{name}}</2>",

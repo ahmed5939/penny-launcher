@@ -22,6 +22,10 @@ export function launcherNotificationMessage(
     return t('launch-game.notifications.missing', { name })
   }
 
+  if (data.reason === 'missing-proton') {
+    return 'Could not start Proton. In Heroic, set Fortnite to use a Proton version and start it there once, then launch again.'
+  }
+
   if (data.reason === 'signed-out') {
     return `Could not launch with ${name}: its sign-in has expired. Re-add the account, then launch again.`
   }
