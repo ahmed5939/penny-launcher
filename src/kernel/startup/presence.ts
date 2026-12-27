@@ -10,7 +10,7 @@ import { checkIfCustomDisplayNameIsValid } from '../../lib/validations/propertie
 import { AccountsManager } from './accounts'
 import { MainWindow } from './windows/main'
 import { RuntimeLog } from '../runtime-log'
-import { ProcessWatcher } from '../process-watcher'
+import { processName, ProcessWatcher } from '../process-watcher'
 import { Authentication } from '../core/authentication'
 import { Manifest } from '../core/manifest'
 import { PresenceAuth } from '../core/presence-auth'
@@ -132,7 +132,7 @@ async function mintGameRefreshToken(accountId: string, signal: AbortSignal) {
 async function gameRunning() {
   const { default: psList } = await import('ps-list')
 
-  return (await psList()).some((process) => isFortniteGameProcess(process.name))
+  return (await psList()).some((process) => isFortniteGameProcess(processName(process)))
 }
 
 function watchGame(listener: (running: boolean) => void) {

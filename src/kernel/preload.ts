@@ -1,3 +1,4 @@
+import { canLaunchGame } from './platform'
 import * as worldInventoryActions from './preload-actions/world-inventory'
 import * as automationRewardsActions from './preload-actions/automation-rewards'
 // See the Electron documentation for details on how to use preload scripts:
@@ -92,6 +93,7 @@ const initialAppearance = {
 
 export const availableElectronAPIs = {
   supportsLocalGame: process.platform === 'win32',
+  supportsGameLaunch: canLaunchGame,
   initialAppearance,
   ...accountExtrasActions,
   ...accountHealthActions,

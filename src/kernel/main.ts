@@ -22,6 +22,7 @@ import type {
   GameSettings,
 } from '../types/fn-launch'
 import type { CustomizableMenuSettings, Settings } from '../types/settings'
+import { canLaunchGame } from './platform'
 import type { GameInstallOpenTarget } from '../types/game-install'
 import type { Event as ElectronEvent } from 'electron'
 import type {
@@ -614,7 +615,7 @@ process.on('uncaughtExceptionMonitor', (error) => {
       }
     )
 
-    if (process.platform === 'win32') {
+    if (canLaunchGame) {
       secureIpcHandle(ElectronAPIEventKeys.SettingsDetectPathOnly, async () => {
         const { GameInstallManager } = await features.gameInstall()
         return GameInstallManager.detect()
@@ -641,7 +642,7 @@ process.on('uncaughtExceptionMonitor', (error) => {
       secureIpcHandle(
         ElectronAPIEventKeys.GameInstallOpenOfficial,
         async (_, target: GameInstallOpenTarget) => {
-          if (target !== 'updater' && target !== 'egl' && target !== 'xbox') {
+          if (target !== 'updater' && target !== 'egl' && target !== 'xbox' && target !== 'heroic') {
             return { ok: false, method: 'none' }
           }
 
@@ -667,7 +668,7 @@ process.on('uncaughtExceptionMonitor', (error) => {
       }
     )
 
-    if (process.platform === 'win32') {
+    if (canLaunchGame) {
       secureIpcOn(ElectronAPIEventKeys.CustomProcessKill, async () => {
         const { CustomProcess } = await features.customProcess()
         await CustomProcess.kill()
@@ -891,7 +892,7 @@ process.on('uncaughtExceptionMonitor', (error) => {
      * Launcher
      */
 
-    if (process.platform === 'win32') {
+    if (canLaunchGame) {
       secureIpcOn(
         ElectronAPIEventKeys.LauncherStart,
         async (_, account: AccountData) => {
@@ -1095,7 +1096,7 @@ process.on('uncaughtExceptionMonitor', (error) => {
      * its tokens are looked up here, and the island is checked again in the
      * launcher's argument builder.
      */
-    if (process.platform === 'win32') {
+    if (canLaunchGame) {
       secureIpcOn(
         ElectronAPIEventKeys.LauncherStartMode,
         async (_, accountId: unknown, island: unknown) => {

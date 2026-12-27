@@ -1,3 +1,4 @@
+import { canLaunchGame } from '../platform'
 import { RuntimeLog } from '../runtime-log'
 import type {
   AppLanguageSettings,
@@ -76,7 +77,7 @@ export class SettingsManager {
       settings,
     )
 
-    if (process.platform === 'win32') {
+    if (canLaunchGame) {
       CustomProcess.setName(settings.customProcess)
       CustomProcess.init()
     }
@@ -132,7 +133,7 @@ export class SettingsManager {
       }
     }
 
-    if (process.platform === 'win32') CustomProcess.setName(settings.customProcess)
+    if (canLaunchGame) CustomProcess.setName(settings.customProcess)
     DiscordPresence.setEnabled(settings.discordRichPresence !== false)
     await OverlayWindow.configure(settings.overlay)
 

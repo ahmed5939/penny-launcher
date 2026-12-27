@@ -1,4 +1,4 @@
-import { supportsLocalGame } from '../../../config/platform'
+import { supportsGameLaunch } from '../../../config/platform'
 import type { ReactNode } from 'react'
 
 import { FolderOpen, ScanSearch } from 'lucide-react'
@@ -52,7 +52,7 @@ export function AppSettingsBaseForm() {
         onSubmit={form.handleSubmit(onSubmit)}
       >
         <SettingsSection title={t('app-settings.form.sections.game')}>
-          {supportsLocalGame && (
+          {supportsGameLaunch && (
             <>
               <FormField
                 control={form.control}

@@ -1,4 +1,4 @@
-import { supportsLocalGame } from '../../config/platform'
+import { supportsGameLaunch } from '../../config/platform'
 import { useGetSelectedAccount } from '../accounts'
 import { useGameInstall } from '../game-install'
 import { useCustomProcessStatus } from '../settings'
@@ -9,7 +9,7 @@ export function useGameAction({ autoLoad = false } = {}) {
   const { status } = useGameInstall({ autoLoad })
   const { customProcessIsRunning: isRunning } = useCustomProcessStatus()
   const canLaunch =
-    supportsLocalGame &&
+    supportsGameLaunch &&
     selected !== null &&
     selected.authStatus !== 'invalid' &&
     !isRunning &&
