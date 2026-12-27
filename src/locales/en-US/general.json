@@ -218,6 +218,7 @@
       "opened-xbox": "Opened the Xbox app. Finish the install there.",
       "open-xbox-failed": "Could not open the Xbox app. Open it yourself and try again.",
       "opened-heroic": "Opened Heroic Games Launcher. Finish the install or update there.",
+      "heroic-missing": "Heroic Games Launcher was not found. Install it from the website that just opened, then install Fortnite there.",
       "open-heroic-failed": "Could not open Heroic Games Launcher. Open it yourself and try again.",
       "folder-invalid": "That folder does not contain FortniteLauncher.exe.",
       "source-settings": "Saved path",

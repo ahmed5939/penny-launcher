@@ -64,8 +64,22 @@ it('names Proton games by their .exe on Linux only', async () => {
   expect(processName({
     cmd: 'python3 /usr/bin/umu-run /home/player/Fortnite/FortniteLauncher.exe -epicapp=Fortnite',
     name: 'umu-run',
-  })).toBe('FortniteLauncher.exe')
+  })).toBe('umu-run')
   expect(processName({ cmd: '/usr/bin/bash', name: 'bash' })).toBe('bash')
+  expect(processName({
+    cmd: 'Z:\\mnt\\Epic Games\\Win64\\FortniteClient-Win64-Shipping.exe -log=C:\\other.exe',
+    name: 'GameThread',
+  })).toBe('FortniteClient-Win64-Shipping.exe')
+  expect(processName({ cmd: 'FortniteClient-Win64-Shipping.exe -a', name: 'GameThread' }))
+    .toBe('FortniteClient-Win64-Shipping.exe')
+  // Programs that were only handed the game's file are not the game.
+  for (const cmd of [
+    'sha256sum /games/Win64/FortniteClient-Win64-Shipping.exe',
+    '/usr/bin/rsync -a /games/Win64/FortniteClient-Win64-Shipping.exe /backup/',
+    'C:\\windows\\system32\\notepad.exe Z:\\games\\FortniteClient-Win64-Shipping.exe',
+  ]) {
+    expect(processName({ cmd, name: 'other' })).not.toBe('FortniteClient-Win64-Shipping.exe')
+  }
 
   platform.mockReturnValue('win32')
   expect(processName({ ...game, name: 'other.exe' })).toBe('other.exe')

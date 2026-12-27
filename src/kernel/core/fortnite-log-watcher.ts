@@ -23,7 +23,18 @@ export class LogWatcher {
     )
   }
 
-  constructor(private logPath = LogWatcher.defaultLogPath()) {}
+  private static async findLogPath() {
+    if (process.platform !== 'linux') {
+      return LogWatcher.defaultLogPath()
+    }
+
+    const { locateLinuxGameLog } = await import('./linux-game-log')
+
+    return locateLinuxGameLog()
+  }
+
+  /** Without a path, the game's own log is looked up when the watcher starts. */
+  constructor(private logPath: string | null = null) {}
 
   onLine(listener: (line: string) => void) {
     this.listeners.add(listener)
@@ -35,6 +46,13 @@ export class LogWatcher {
 
   async start() {
     if (this.timer) {
+      return
+    }
+
+    this.logPath ??= await LogWatcher.findLogPath()
+
+    // Linux without a Proton prefix: there is no log to follow.
+    if (!this.logPath) {
       return
     }
 
@@ -90,14 +108,16 @@ export class LogWatcher {
   }
 
   private async poll() {
-    if (this.reading) {
+    const { logPath } = this
+
+    if (this.reading || !logPath) {
       return
     }
 
     this.reading = true
 
     try {
-      const { size } = await stat(this.logPath)
+      const { size } = await stat(logPath)
 
       if (size < this.offset) {
         // New session truncated the file; start over from the top.
@@ -111,7 +131,7 @@ export class LogWatcher {
       const chunk = await new Promise<string>((resolve, reject) => {
         let data = ''
 
-        createReadStream(this.logPath, {
+        createReadStream(logPath, {
           start: this.offset,
           end: size - 1,
           encoding: 'utf8',

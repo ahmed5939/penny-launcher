@@ -113,6 +113,22 @@ export class GameInstallManager {
     }
   }
 
+  /**
+   * The folder to launch from. The saved one is used as it is while it works;
+   * otherwise it is whichever install the Home page is showing as ready.
+   */
+  static async getLaunchPath(): Promise<string | null> {
+    const settings = await readSettings()
+
+    if (await nodeIo.exists(path.join(settings.path, fortniteLauncherExecutable))) {
+      return settings.path
+    }
+
+    const { preferred } = await scanInstalls(settings.path)
+
+    return preferred.found ? preferred.binariesPath : null
+  }
+
   static async detect(): Promise<DetectedInstall> {
     const settings = await readSettings()
     const { result } = await detectInstall(settings)

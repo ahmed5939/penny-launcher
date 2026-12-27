@@ -34,6 +34,12 @@ describe('launcherNotificationMessage', () => {
     ).toContain('In Heroic')
   })
 
+  it('says where to look when Proton closes straight away', () => {
+    expect(
+      launcherNotificationMessage({ account, status: false, reason: 'proton-failed' }, t)
+    ).toContain('fortnite-launch.log')
+  })
+
   it('keeps the generic error for anything else', () => {
     expect(launcherNotificationMessage({ account, status: false }, t)).toBe(
       'launch-game.notifications.error (Ahmed)'

@@ -17,12 +17,18 @@ const execFileAsync = promisify(execFile)
 /**
  * Linux cuts process names to 15 characters and Unreal renames its main
  * thread, so a Windows game under Proton is only recognisable by the .exe at
- * the start of its command line.
+ * the start of its command line. An .exe further along is only an argument.
+ * Windows paths may hold spaces; anything else ends at the first one.
  */
+const windowsProgram = /^"?(?:[a-z]:[\\/]|\.{0,2}\\)(?:[^"]*?[\\/])?([^\\/"]+?\.exe)(?=["\s]|$)/i
+const plainProgram = /^(?:\S*[\\/])?([^\s\\/]+\.exe)(?=\s|$)/i
+
 export function processName(descriptor: Pick<ProcessDescriptor, 'cmd' | 'name'>) {
   if (process.platform !== 'linux') return descriptor.name
 
-  return descriptor.cmd?.match(/([^\\/]+\.exe)(?=\s|$)/i)?.[1] ?? descriptor.name
+  const command = descriptor.cmd ?? ''
+
+  return (command.match(windowsProgram) ?? command.match(plainProgram))?.[1] ?? descriptor.name
 }
 
 /**

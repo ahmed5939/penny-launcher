@@ -35,7 +35,7 @@ To build it yourself, use Node.js 24 and install `dpkg` and `fakeroot`. Run `npm
 
 Penny stores its data in `~/.config/penny-launcher-data`. Game configuration editing and the quest overlay are Windows only.
 
-Penny can launch Fortnite on Linux when it is installed with [Heroic Games Launcher](https://heroicgameslauncher.com). It finds the game, Proton version and prefix from Heroic's settings, then starts the official launcher through `umu-run` with the account selected in Penny. Set Fortnite up in Heroic and start it there once first. Epic's Linux anti-cheat has its own system requirements, and Penny does not change or bypass them.
+Penny can launch Fortnite on Linux when it is installed with [Heroic Games Launcher](https://heroicgameslauncher.com). It finds the game, Proton version and prefix from Heroic's settings, then starts the official launcher through `umu-run`, or Proton itself when umu is off or missing, with the account selected in Penny. Heroic's GPU, wrapper, MangoHud, GameMode and Gamescope settings apply too. Set Fortnite up in Heroic and start it there once first. Epic's Linux anti-cheat has its own system requirements, and Penny does not change or bypass them.
 
 ### Good To Know
 

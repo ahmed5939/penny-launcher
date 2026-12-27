@@ -165,6 +165,89 @@ describe('createLinuxLaunchPlan', () => {
   })
 
   it.each([
+    ['umu is missing', {}, false],
+    ['umu is turned off in Heroic', { disableUMU: true }, true],
+  ])('runs Proton itself when %s', async (_, overrides, hasUmu) => {
+    const files: Record<string, unknown> = heroicFiles(root, overrides)
+    if (!hasUmu) delete files['/usr/bin/umu-run']
+    const plan = await createLinuxLaunchPlan(io(files), binaries, { env, roots: [root] })
+
+    expect(plan?.command).toBe(proton)
+    expect(plan?.args).toEqual(['waitforexitandrun', `${binaries}/FortniteLauncher.exe`])
+  })
+
+  it('uses Heroic’s global defaults for whatever the game does not set', async () => {
+    const files: Record<string, unknown> = {
+      ...heroicFiles(),
+      [`${root}/config.json`]: {
+        defaultSettings: { ...settings, enableFsync: false, winePrefix: '~/Prefixes/shared' },
+      },
+      // What Heroic writes for "reset to defaults".
+      [`${root}/GamesConfig/Fortnite.json`]: { Fortnite: {}, version: 'v0' },
+    }
+    const options = { env, roots: [root] }
+    const plan = await createLinuxLaunchPlan(io(files), binaries, options)
+
+    expect(plan?.env).toMatchObject({
+      PROTON_EAC_RUNTIME: `${root}/tools/runtimes/eac_runtime`,
+      PROTON_NO_FSYNC: '1',
+      WINEPREFIX: '/home/player/Prefixes/shared',
+    })
+
+    files[`${root}/GamesConfig/Fortnite.json`] = {
+      Fortnite: { eacRuntime: false, enableFsync: true, winePrefix: '~/Prefixes/Fortnite' },
+    }
+    const own = await createLinuxLaunchPlan(io(files), binaries, options)
+
+    expect(own?.env.WINEPREFIX).toBe('/home/player/Prefixes/Fortnite')
+    expect(own?.env.STEAM_COMPAT_DATA_PATH).toBe('/home/player/Prefixes/Fortnite')
+    expect(own?.env).not.toHaveProperty('PROTON_EAC_RUNTIME')
+    expect(own?.env).not.toHaveProperty('PROTON_NO_FSYNC')
+  })
+
+  it('prefers the Heroic that has this install over a leftover one', async () => {
+    const files: Record<string, unknown> = {
+      ...heroicFiles(root, { winePrefix: '/old/prefix' }),
+      ...heroicFiles(flatpakRoot, { winePrefix: '/flatpak/prefix' }),
+    }
+    const options = { env, roots: [root, flatpakRoot] }
+    delete files[`${root}/legendaryConfig/legendary/installed.json`]
+
+    expect((await createLinuxLaunchPlan(io(files), binaries, options))?.env.WINEPREFIX)
+      .toBe('/flatpak/prefix')
+
+    // Neither knows the folder: the usual order applies.
+    delete files[`${flatpakRoot}/legendaryConfig/legendary/installed.json`]
+    expect((await createLinuxLaunchPlan(io(files), binaries, options))?.env.WINEPREFIX)
+      .toBe('/old/prefix')
+  })
+
+  it('keeps the GPU choice and wrappers set in Heroic', async () => {
+    const plan = await createLinuxLaunchPlan(
+      io({
+        ...heroicFiles(root, {
+          nvidiaPrime: true,
+          useGameMode: true,
+          wrapperOptions: [{ exe: 'taskset', args: '-c 0-7' }],
+        }),
+        '/usr/bin/gamemoderun': '',
+      }),
+      binaries,
+      { env, roots: [root] }
+    )
+
+    expect([plan?.command, ...(plan?.args ?? [])]).toEqual([
+      'taskset', '-c', '0-7', '/usr/bin/gamemoderun', '/usr/bin/umu-run',
+      `${binaries}/FortniteLauncher.exe`,
+    ])
+    expect(plan?.env).toMatchObject({
+      DRI_PRIME: '1',
+      __GLX_VENDOR_LIBRARY_NAME: 'nvidia',
+      __NV_PRIME_RENDER_OFFLOAD: '1',
+    })
+  })
+
+  it.each([
     ['Heroic uses Wine instead', { wineVersion: { bin: proton, type: 'wine' } }],
     ['the Proton build was removed', { wineVersion: { bin: '/gone/proton', type: 'proton' } }],
   ])('has no plan when %s', async (_, overrides) => {

@@ -50,7 +50,9 @@ export function useGameFolderActions() {
   const openOfficial = async (target: GameInstallOpenTarget) => {
     const result = await window.electronAPI.openGameOfficialApp(target)
 
-    if (result.ok) {
+    if (target === 'heroic' && result.method === 'https-store') {
+      toast.warning(t('home.game.heroic-missing'))
+    } else if (result.ok) {
       toast.success(t(officialAppToasts[target].ok))
     } else {
       toast.error(t(officialAppToasts[target].failed))

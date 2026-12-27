@@ -26,6 +26,10 @@ export function launcherNotificationMessage(
     return 'Could not start Proton. In Heroic, set Fortnite to use a Proton version and start it there once, then launch again.'
   }
 
+  if (data.reason === 'proton-failed') {
+    return 'Proton closed before Fortnite opened. Check that Fortnite starts in Heroic, then launch again. The details are in fortnite-launch.log in Penny’s logs folder.'
+  }
+
   if (data.reason === 'signed-out') {
     return `Could not launch with ${name}: its sign-in has expired. Re-add the account, then launch again.`
   }
