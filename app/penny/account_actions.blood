@@ -1,0 +1,203 @@
+namespace penny
+
+/// One change to an account, asked for by a button.
+pub enum AccountAction {
+    Recycle { item_id: str, name: str }
+    LevelUp { item_id: str, name: str, level: u64 }
+    Evolve { item_id: str, name: str, level: u64, tier: u8, material: i64 }
+    Transfer { item_id: str, name: str, quantity: u64, to_storage: bool }
+    UseLoadout { loadout_id: str, name: str }
+    Reroll { quest_id: str }
+    OpenLlamas { ceiling: penny.domain.RecycleCeiling }
+    UseXpBoost
+    AddFriend { typed: str }
+    TerminalCode { code: str }
+    /// Runs for every account in scope, so it carries its own.
+    RedeemCode { code: str }
+    CheckAgreements
+    SettleAgreement { page: str }
+    Track { typed: str }
+}
+
+/// What came of an [[AccountAction]].
+pub struct ActionResult {
+    pub account_id: str
+    pub ok: bool
+    pub note: str
+    /// The account changed, so what is on screen is out of date.
+    pub reload: bool = false
+    pub ledger: Vec<penny.domain.RewardLedgerEntry> = []
+    pub player: Option<penny.domain.MatchmakingTrackEntry> = .None
+    pub terminal: Option<penny.domain.TerminalCodeResult> = .None
+    pub redeemed: Option<penny.domain.RedeemResult> = .None
+    pub agreements: Option<Vec<penny.domain.EulaEntry>> = .None
+    pub agreement_page: str = ""
+    pub sign_in_again: bool = false
+}
+
+priv fn run_action(account: penny.domain.Account, move action: AccountAction, mut tokens: penny.epic.TokenCache, names: penny.epic.ItemCatalog) -> ActionResult
+    needs { http.Client, penny.secrets.Store, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Env }
+{
+    let kind = move action
+    // A refused token means Epic changed nothing, so one fresh try is safe. Nothing else is ever repeated.
+    for attempt in 0..2u64 {
+        let token = match try access_token(account, mut tokens) {
+            .Ok(t) => move t
+            .Err(e) => return ActionResult { account_id: account.id.clone(), ok: false, note: e.reason, sign_in_again: e.sign_in_again }
+        }
+        match try carry_out(account, token, kind, names) {
+            .Ok(done) => return done
+            .Err(e) => {
+                if e.signed_out && attempt == 0 {
+                    tokens.invalidate(account.id)
+                    continue
+                }
+                return explain_failure(account, kind, e)
+            }
+        }
+    }
+    ActionResult { account_id: account.id.clone(), ok: false, note: "Epic did not accept this sign-in." }
+}
+
+priv fn explain_failure(account: penny.domain.Account, kind: AccountAction, e: penny.epic.NotDone) -> ActionResult {
+    let out = ActionResult { account_id: account.id.clone(), ok: false, note: e.reason.clone(), reload: !e.untouched }
+    match kind {
+        .TerminalCode { code } => out.terminal = .Some(penny.domain.TerminalCodeResult { code: code.clone(), succeeded: false, detail: e.reason.clone() })
+        .RedeemCode { code } => out.redeemed = .Some(penny.domain.RedeemResult { code: code.clone(), succeeded: false, detail: "${account.visible_name()}: ${e.reason}" })
+        _ => {}
+    }
+    out
+}
+
+priv fn carry_out(account: penny.domain.Account, token: str, kind: AccountAction, names: penny.epic.ItemCatalog) -> ActionResult
+    needs { http.Client, std.sys.Clock, std.sys.Process, std.sys.Env } fails { penny.epic.NotDone }
+{
+    let id = account.id.clone()
+    let out = ActionResult { account_id: id.clone(), ok: true, note: "", reload: true }
+    match kind {
+        .Recycle { item_id, name } => {
+            penny.epic.recycle_item(id, token, item_id)?
+            out.note = "$name recycled"
+        }
+        .LevelUp { item_id, name, level } => {
+            penny.epic.level_item(id, token, item_id, level)?
+            out.note = "$name is now level $level"
+        }
+        .Evolve { item_id, name, level, tier, material } => {
+            penny.epic.evolve_item(id, token, item_id, level, tier, material)?
+            out.note = "$name evolved to tier $tier"
+        }
+        .Transfer { item_id, name, quantity, to_storage } => {
+            penny.epic.transfer_item(id, token, item_id, quantity, to_storage)?
+            out.note = "$name moved to ${if to_storage { "storage" } else { "the backpack" }}"
+        }
+        .UseLoadout { loadout_id, name } => {
+            penny.epic.use_loadout(id, token, loadout_id)?
+            out.note = "$name is now active"
+        }
+        .Reroll { quest_id } => {
+            penny.epic.reroll_daily(id, token, quest_id)?
+            out.note = "Quest rerolled"
+        }
+        .OpenLlamas { ceiling } => {
+            let haul = penny.epic.open_llamas(id, token, ceiling)?
+            out.ledger = ledger_for(haul, id, "Llamas", names)
+            out.note = describe_haul(haul)
+            out.ok = haul.trouble.is_empty()
+        }
+        .UseXpBoost => {
+            penny.epic.use_xp_boost(id, token)?
+            out.note = "XP boost activated"
+        }
+        .AddFriend { typed } => {
+            let who = penny.epic.send_friend_request(id, token, typed)?
+            out.note = "Friend request sent to ${if who.name.is_empty() { typed.clone() } else { who.name.clone() }}"
+        }
+        .TerminalCode { code } => {
+            let said = penny.epic.send_terminal_code(id, token, code)?
+            out.ok = said == "Reward granted"
+            out.terminal = .Some(penny.domain.TerminalCodeResult { code: code.clone(), succeeded: out.ok, detail: said.clone() })
+            out.note = said
+        }
+        .RedeemCode { code } => {
+            penny.epic.redeem_code(id, token, code)?
+            out.redeemed = .Some(penny.domain.RedeemResult { code: code.clone(), succeeded: true, detail: account.visible_name() })
+            out.note = "Code redeemed for ${account.visible_name()}"
+        }
+        .CheckAgreements => {
+            out.reload = false
+            let list: Vec<penny.domain.EulaEntry> = []
+            if penny.epic.pending_agreement(token)? is .Some((what, page)) {
+                list.push(penny.domain.EulaEntry { key: agreement_name(what), version: 1 })
+                out.agreement_page = page.clone()
+            }
+            out.agreements = .Some(list)
+        }
+        .SettleAgreement { page } => {
+            out.reload = false
+            out.ok = penny.platform.open_page(page)
+            out.note = if out.ok { "Finish on Epic's page, then refresh here" } else { "Your browser could not be opened" }
+        }
+        .Track { typed } => {
+            out.reload = false
+            let who = penny.epic.find_player(token, typed)?
+            let playing = match try penny.epic.fetch_matchmaking_session(token, who.id) {
+                .Ok(raw) => penny.epic.is_in_match(raw)
+                .Err(e) => fail penny.epic.NotDone { reason: e.describe(), untouched: true }
+            }
+            let name = if who.name.is_empty() { typed.clone() } else { who.name.clone() }
+            out.note = if playing { "$name is in a match" } else { "$name is not in a match" }
+            out.player = .Some(penny.domain.MatchmakingTrackEntry { account_id: who.id, display_name: name, in_session: playing, zone_label: if playing { "In a match" } else { "" } })
+        }
+    }
+    out
+}
+
+/// Epic names what it wants in code, such as `PRIVACY_POLICY_ACCEPTANCE`.
+priv fn agreement_name(raw: str) -> str {
+    if raw.trim().is_empty() { return "Epic needs something from you" }
+    let words = penny.domain.to_ascii_lower(std.text.replace(raw, "_", " "))
+    let first = std.bytes.of_str(words)[0]
+    if first < 0x61u8 || first > 0x7au8 { return words }
+    let cap = std.bytes.Bytes.new()
+    cap.push_byte(first - 32u8)
+    "${cap.to_str() ?? ""}${words[1..]}"
+}
+
+priv fn describe_haul(h: penny.epic.Haul) -> str {
+    let base = "Opened ${h.opened}, kept ${h.kept.len()}, recycled ${h.recycled.len()}"
+    if h.trouble.is_empty() { base } else { "$base. ${h.trouble}" }
+}
+
+/// What an automation or llama gave, as lines for the rewards ledger.
+priv fn ledger_for(h: penny.epic.Haul, account_id: str, source: str, names: penny.epic.ItemCatalog) -> Vec<penny.domain.RewardLedgerEntry> needs { std.sys.Clock } {
+    let now = written_now()
+    let out: Vec<penny.domain.RewardLedgerEntry> = []
+    for list in 0..2u64 {
+        let recycled = list == 1
+        for r in if recycled { h.recycled.clone() } else { h.kept.clone() } {
+            out.push(penny.domain.RewardLedgerEntry {
+                timestamp: now.clone()
+                account_id: account_id.clone()
+                source: source.clone()
+                item_name: names.name(r.template_id)
+                rarity: penny.epic.rarity_of(r.template_id)
+                quantity: r.quantity
+                recycled
+            })
+        }
+    }
+    out
+}
+
+/// The player's own date and time.
+priv fn written_now() -> str needs { std.sys.Clock } {
+    let t = std.sys.Clock.wall()
+    let dt = try { std.time.local(t)? } catch { _ => std.time.utc(t) }
+    std.time.format_civil(dt, "%Y-%m-%d %H:%M")
+}
+
+/// Now, written the way Epic writes times.
+priv fn epic_now() -> str needs { std.sys.Clock } {
+    std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y-%m-%dT%H:%M:%S.000Z")
+}

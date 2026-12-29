@@ -423,6 +423,8 @@ pub struct AddonInfo {
     pub enabled: bool = false
     pub verified: bool = true
     pub permissions: Vec<str> = []
+    /// Where its files are.
+    pub folder: str = ""
 }
 
 /// Fortnite News / MOTD card from Epic Content CMS.

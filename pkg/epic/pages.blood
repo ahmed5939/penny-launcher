@@ -1,0 +1,195 @@
+namespace penny.epic
+
+// Pages that load when they are opened, not with every sync.
+
+// ── Locker ─────────────────────────────────────────────────────────────────
+
+@derive(std.Json)
+priv struct CosmeticList { data: Vec<Cosmetic> = [] }
+@derive(std.Json)
+priv struct Cosmetic { id: str = "", name: str = "", rarity: CosmeticRarity = CosmeticRarity {} }
+@derive(std.Json)
+priv struct CosmeticRarity { @std.Json(rename: "backendValue") backend: str = "" }
+
+/// Names and rarities of Battle Royale cosmetics by lower-case id, as `Name|Rarity`.
+pub fn read_cosmetic_names(raw_json: str) -> Map<str, str> fails { Error } {
+    let list = decode_json<CosmeticList>(raw_json)?
+    let out: Map<str, str> = Map.new()
+    for c in list.data { if !c.id.is_empty() { out.insert(penny.domain.to_ascii_lower(c.id), "${std.text.replace(c.name, "|", " ")}|${c.rarity.backend}") } }
+    out
+}
+
+priv fn cosmetic_kind(prefix: str) -> str {
+    match prefix {
+        "AthenaCharacter" => "Outfit"
+        "AthenaBackpack" => "Back bling"
+        "AthenaPickaxe" => "Pickaxe"
+        "AthenaGlider" => "Glider"
+        "AthenaDance" => "Emote"
+        "AthenaItemWrap" => "Wrap"
+        "AthenaMusicPack" => "Music"
+        "AthenaLoadingScreen" => "Loading screen"
+        "AthenaSkyDiveContrail" => "Contrail"
+        "CosmeticShoes" => "Kicks"
+        "SparksGuitar" | "SparksBass" | "SparksDrums" | "SparksKeyboard" | "SparksMicrophone" => "Instrument"
+        "SparksAura" => "Aura"
+        "VehicleCosmetics_Body" => "Car"
+        "CosmeticMimosa" | "CosmeticCompanion" => "Sidekick"
+        _ => ""
+    }
+}
+
+/// What the account owns, from its `athena` profile. Favourites first, then by kind and name.
+pub fn parse_locker(raw_json: str, names: Map<str, str>) -> Vec<penny.domain.LockerItem> fails { Error } {
+    let root = mcp_parse_json(raw_json)?
+    let .Some(profile) = extract_mcp_profile(root) else { fail Error.Decode { detail: "no profile in the answer" } }
+    let out: Vec<penny.domain.LockerItem> = []
+    let .Some(items) = profile.get_view("items") else { return out }
+    match items {
+        .Object { keys, values } => for i in 0..keys.len() {
+            let raw = values.get(i)
+            let template = mcp_str(raw, "templateId")
+            let parts = std.text.split(template, ":")
+            if parts.len() != 2 { continue }
+            let kind = cosmetic_kind(parts[0])
+            if kind.is_empty() { continue }
+            let known = std.text.split(names.get_cloned(penny.domain.to_ascii_lower(parts[1])) ?? "", "|")
+            let favourite = false
+            let archived = false
+            if raw.get_view("attributes") is .Some(a) {
+                favourite = mcp_bool(a, "favorite", false)
+                archived = mcp_bool(a, "archived", false)
+            }
+            out.push(penny.domain.LockerItem {
+                id: keys.get(i).clone()
+                name: if known.len() == 2 && !known[0].is_empty() { known[0].clone() } else { mcp_prettify(template) }
+                category: kind
+                rarity: if known.len() == 2 { rarity_from_backend(known[1]) } else { .Common }
+                favourite
+                archived
+            })
+        }
+        _ => {}
+    }
+    out.sort_by_key { c => "${if c.favourite { "0" } else { "1" }}${c.category}|${c.name}" }
+    out
+}
+
+priv fn rarity_from_backend(raw: str) -> penny.domain.Rarity {
+    match raw {
+        "EFortRarity::Mythic" => .Mythic
+        "EFortRarity::Legendary" => .Legendary
+        "EFortRarity::Epic" => .Epic
+        "EFortRarity::Rare" => .Rare
+        "EFortRarity::Uncommon" => .Uncommon
+        _ => .Common
+    }
+}
+
+// ── Library ────────────────────────────────────────────────────────────────
+
+const LAUNCHER_AGENT: str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) EpicGamesLauncher"
+
+@derive(std.Json)
+priv struct GraphQuery { query: str, variables: std.json.Value }
+
+/// Asks Epic's store. `token` is empty for what anyone may read.
+priv fn ask_store(token: str, query: str, variables_json: str) -> std.json.Value needs { http.Client } fails { Error } {
+    let variables = mcp_parse_json(variables_json)?
+    let req = try {
+        let base = http.ClientRequest.post(EPIC_GRAPHQL_URL).with_header("User-Agent", LAUNCHER_AGENT)?.with_header("Content-Type", "application/json")?
+        let signed = if token.is_empty() { move base } else { base.with_bearer(token)? }
+        signed.with_json_body(std.json.encode(GraphQuery { query: query.clone(), variables }))
+    } catch { e => fail Error.InvalidHeader { detail: "$e" } }
+    mcp_parse_json(send_request(req)?)?
+}
+
+priv fn dig(root: std.json.Value, path: [str]) -> Option<std.json.Value> {
+    let at = root.clone()
+    for key in path {
+        let .Some(next) = at.get_view(key) else { return .None }
+        at = next.to_owned()
+    }
+    if at.is_null() { .None } else { .Some(at) }
+}
+
+/// The launcher's own kind of sign-in, which its library and playtime services ask for.
+pub fn launcher_token(token: str) -> str needs { http.Client } fails { Error } {
+    let code = create_exchange_code(token)?
+    eg1_from_exchange_code(code.code, launcher_client())?.access_token
+}
+
+const PLAYTIME_QUERY: str = "query PlaytimeTotal($$accountId: String!) { PlaytimeTracking { total(accountId: $$accountId) { artifactId totalTime } } }"
+const BUILDS_QUERY: str = "query AppBuilds($$platform: Platform!, $$label: Label!, $$locale: String!) { Launcher { appBuilds(platform: $$platform, label: $$label) { appName namespace catalogItem(locale: $$locale) { title } } } }"
+
+/// Everything this account can install, with the time played.
+pub fn fetch_library(launcher: str, account_id: str) -> Vec<penny.domain.LibraryTitle> needs { http.Client } fails { Error } {
+    let builds = ask_store(launcher, BUILDS_QUERY, r#"{"platform":"Windows","label":"Live","locale":"en-US"}"#)?
+    let times = ask_store(launcher, PLAYTIME_QUERY, "{\"accountId\":\"$account_id\"}")?
+    parse_library(builds, times)?
+}
+
+pub fn parse_library(builds: std.json.Value, times: std.json.Value) -> Vec<penny.domain.LibraryTitle> fails { Error } {
+    let .Some(apps) = dig(builds, ["data", "Launcher", "appBuilds"]) else { fail Error.Decode { detail: "no apps in the answer" } }
+    let minutes: Map<str, u64> = Map.new()
+    if dig(times, ["data", "PlaytimeTracking", "total"]) is .Some(rows) && rows.is_array() {
+        for i in 0..rows.len() { if rows.at_view(i) is .Some(r) { minutes.insert(mcp_str(r, "artifactId"), mcp_u64(r, "totalTime", 0) / 60) } }
+    }
+    let out: Vec<penny.domain.LibraryTitle> = []
+    if apps.is_array() {
+        for i in 0..apps.len() {
+            let .Some(a) = apps.at_view(i) else { continue }
+            let app = mcp_str(a, "appName")
+            let title = if a.get_view("catalogItem") is .Some(c) { mcp_str(c, "title").trim() } else { "" }
+            if app.is_empty() || title.is_empty() { continue }
+            out.push(penny.domain.LibraryTitle { catalog_id: app.clone(), title, namespace_id: mcp_str(a, "namespace"), playtime_minutes: minutes.get_cloned(app) ?? 0 })
+        }
+    }
+    out.sort_by_key { t => "${std.u64.MAX - t.playtime_minutes}|${t.title}" }
+    out
+}
+
+const FREE_QUERY: str = "query FreeGames($$country: String!, $$locale: String) { Catalog { searchStore(category: \"freegames\", count: 40, country: $$country, locale: $$locale) { elements { title namespace promotions(category: \"freegames\") { promotionalOffers { promotionalOffers { startDate endDate discountSetting { discountPercentage } } } upcomingPromotionalOffers { promotionalOffers { startDate endDate discountSetting { discountPercentage } } } } } } } }"
+
+pub fn fetch_free_games(now: str) -> Vec<penny.domain.FreeGameOffer> needs { http.Client } fails { Error } {
+    parse_free_games(ask_store("", FREE_QUERY, r#"{"country":"US","locale":"en-US"}"#)?, now)?
+}
+
+/// Games that cost nothing now, then ones that soon will. `now` is written the way Epic writes times.
+pub fn parse_free_games(root: std.json.Value, now: str) -> Vec<penny.domain.FreeGameOffer> fails { Error } {
+    let .Some(found) = dig(root, ["data", "Catalog", "searchStore", "elements"]) else { fail Error.Decode { detail: "no games in the answer" } }
+    let live: Vec<penny.domain.FreeGameOffer> = []
+    let soon: Vec<penny.domain.FreeGameOffer> = []
+    if !found.is_array() { return live }
+    for i in 0..found.len() {
+        let .Some(g) = found.at_view(i) else { continue }
+        let title = mcp_str(g, "title").trim()
+        let .Some(promos) = g.get_view("promotions") else { continue }
+        if title.is_empty() { continue }
+        if giveaway(promos, "promotionalOffers") is .Some((from, to)) && from <= now && now < to {
+            live.push(penny.domain.FreeGameOffer { title, subtitle: "Epic Games Store", ends_at: "Until ${to[..std.num.min<u64>(10, to.len())]}" })
+        } else if giveaway(promos, "upcomingPromotionalOffers") is .Some((from, _)) {
+            soon.push(penny.domain.FreeGameOffer { title, subtitle: "Epic Games Store", ends_at: "From ${from[..std.num.min<u64>(10, from.len())]}", active_now: false })
+        }
+    }
+    for g in soon { live.push(g.clone()) }
+    live
+}
+
+priv fn giveaway(promos: std.json.Value, key: str) -> Option<(str, str)> {
+    let .Some(groups) = promos.get_view(key) else { return .None }
+    if !groups.is_array() { return .None }
+    for i in 0..groups.len() {
+        let .Some(group) = groups.at_view(i) else { continue }
+        let .Some(offers) = group.get_view("promotionalOffers") else { continue }
+        if !offers.is_array() { continue }
+        for j in 0..offers.len() {
+            let .Some(o) = offers.at_view(j) else { continue }
+            let .Some(d) = o.get_view("discountSetting") else { continue }
+            let (from, to) = (mcp_str(o, "startDate"), mcp_str(o, "endDate"))
+            // Epic writes the price left to pay, so zero is free.
+            if mcp_i64(d, "discountPercentage", -1) == 0 && !from.is_empty() && !to.is_empty() { return .Some((from, to)) }
+        }
+    }
+    .None
+}

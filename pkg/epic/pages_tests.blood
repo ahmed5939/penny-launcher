@@ -1,0 +1,23 @@
+namespace penny.epic
+
+test "the locker shows names when they are known, favourites first" {
+    let names = read_cosmetic_names(r#"{"data":[{"id":"CID_001","name":"Ramirez","rarity":{"backendValue":"EFortRarity::Epic"},"extra":1}]}"#)?
+    let raw = r#"{"profileChanges":[{"profile":{"items":{"a":{"templateId":"AthenaCharacter:cid_001","attributes":{}},"b":{"templateId":"AthenaPickaxe:pickaxe_storm","attributes":{"favorite":true}},"c":{"templateId":"Quest:x"},"d":{"templateId":"Currency:Mtx"}}}}]}"#
+    let got = parse_locker(raw, names)?
+    assert got.len() == 2 && got[0].category == "Pickaxe" && got[0].favourite
+    assert got[1].name == "Ramirez" && got[1].rarity is .Epic
+}
+
+test "the library joins titles with time played" {
+    let builds = mcp_parse_json(r#"{"data":{"Launcher":{"appBuilds":[{"appName":"Fortnite","namespace":"fn","catalogItem":{"title":"Fortnite"}},{"appName":"x","namespace":"n","catalogItem":null},{"appName":"Sugar","namespace":"s","catalogItem":{"title":"Rocket League"}}]}}}"#)?
+    let times = mcp_parse_json(r#"{"data":{"PlaytimeTracking":{"total":[{"artifactId":"Fortnite","totalTime":7260}]}}}"#)?
+    let got = parse_library(builds, times)?
+    assert got.len() == 2 && got[0].title == "Fortnite" && got[0].playtime_minutes == 121 && got[1].playtime_minutes == 0
+    assert (try parse_library(mcp_parse_json("{\"errors\":[]}")?, times)).is_err()
+}
+
+test "free games are split into now and soon" {
+    let raw = r#"{"data":{"Catalog":{"searchStore":{"elements":[{"title":"Soon","promotions":{"promotionalOffers":[],"upcomingPromotionalOffers":[{"promotionalOffers":[{"startDate":"2026-12-30T16:00:00.000Z","endDate":"2026-12-31T16:00:00.000Z","discountSetting":{"discountPercentage":0}}]}]}},{"title":"Now","promotions":{"promotionalOffers":[{"promotionalOffers":[{"startDate":"2026-12-29T16:00:00.000Z","endDate":"2026-12-30T16:00:00.000Z","discountSetting":{"discountPercentage":0}}]}],"upcomingPromotionalOffers":[]}},{"title":"Half off","promotions":{"promotionalOffers":[{"promotionalOffers":[{"startDate":"2026-12-29T16:00:00.000Z","endDate":"2026-12-30T16:00:00.000Z","discountSetting":{"discountPercentage":50}}]}],"upcomingPromotionalOffers":[]}},{"title":"None","promotions":null}]}}}}"#
+    let got = parse_free_games(mcp_parse_json(raw)?, "2026-12-29T18:00:00.000Z")?
+    assert got.len() == 2 && got[0].title == "Now" && got[0].active_now && got[1].title == "Soon" && !got[1].active_now
+}

@@ -144,13 +144,3 @@ test "interactive parity workflows work end-to-end" {
     update(mut s, .SetTheme(.Ventures), mut cmds)
     assert s.settings.theme is .Ventures
 }
-
-test "a button that does not reach Epic yet says so and changes nothing" {
-    let s = AppState.fresh()
-    let cmds = ui.Cmds.new<Msg>()
-    s.redeem_code_input = "AAAA-BBBB"
-    update(mut s, .SubmitRedeemCode, mut cmds)
-    assert s.redeem_results.is_empty() && s.redeem_code_input == "AAAA-BBBB" && s.toast_tone is .Warning
-    update(mut s, .ToggleAutoLlamas, mut cmds)
-    assert !s.auto_llamas.enabled
-}

@@ -72,6 +72,12 @@ pub fn token_from_exchange_code(code: str, client: OAuthClient) -> OAuthToken ne
     decode_json<OAuthToken>(body)?
 }
 
+/// The same exchange, asking for the kind of token Epic's store and launcher services read.
+pub fn eg1_from_exchange_code(code: str, client: OAuthClient) -> OAuthToken needs { http.Client } fails { Error } {
+    let body = post_form_basic("$OAUTH_BASE/token", client.basic_auth, "grant_type=exchange_code&exchange_code=${form_value(code)}&token_type=eg1")?
+    decode_json<OAuthToken>(body)?
+}
+
 /// Authenticates using saved Device Auth credentials (`account_id`, `device_id`, `secret`).
 pub fn token_from_device_auth(creds: penny.domain.DeviceCredentials) -> OAuthToken needs { http.Client } fails { Error } {
     let client = android_client()

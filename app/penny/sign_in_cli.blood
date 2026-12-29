@@ -111,3 +111,60 @@ priv fn report_account(s: AppState) -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("${s.alerts.len()} alerts, ${s.shop_offers.len()} shop offers, ${s.friends.len()} friends, ${s.vbucks.total} V-Bucks, ${s.br_stats.matches} BR matches, ${s.ranked.len()} ranked tracks")
     if s.launch_status == "Ready" { 0 } else { 1 }
 }
+
+/// `penny check`: reads what each page and automation would use and prints how much there is. It only
+/// ever reads, so it is safe to run on any account.
+pub fn run_check(s: AppState, names: penny.epic.ItemCatalog) -> u8
+    needs { http.Client, penny.secrets.Store, std.sys.Random, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio }
+{
+    let .Some(account) = s.primary_account() else {
+        std.sys.Stdio.eprintln("Not signed in.")
+        return 1
+    }
+    let tokens = penny.epic.TokenCache.new()
+    let bad = false
+    let routes: [penny.domain.Route; 7] = [.Locker, .Library, .BackpackStorage, .Eula, .Leaderboards, .Islands, .ServerStatus]
+    for route in routes {
+        let who: Option<penny.domain.Account> = if page_loads(route) == .Some(true) { .Some(account.clone()) } else { .None }
+        let page = load_page(route, who, s.leaderboard_metric, mut tokens, names)
+        let count = if page.locker is .Some(v) { v.len() } else if page.library is .Some(v) { v.len() } else if page.stowed is .Some(v) { v.len() } else if page.leaderboard is .Some(v) { v.len() } else if page.islands is .Some(v) { v.len() } else if page.status is .Some(v) { v.components.len() } else if page.agreements is .Some((v, _)) { v.len() } else { 0 }
+        let extra = if page.free_games is .Some(g) { ", ${g.len()} free games" } else { "" }
+        std.sys.Stdio.eprintln("$route: ${if page.trouble.is_empty() { "$count$extra" } else { "$count$extra, ${page.trouble}" }}")
+        if !page.trouble.is_empty() { bad = true }
+    }
+    let token = match try access_token(account, mut tokens) { .Ok(t) => move t, .Err(e) => {
+        std.sys.Stdio.eprintln(e.reason)
+        return 1
+    } }
+    match try penny.epic.fresh_inventory(account.id, token) {
+        .Ok(inv) => {
+            let kept: u64 = 0
+            let packs: u64 = 0
+            let trips: u64 = 0
+            for it in inv.items {
+                if it.keep_reason().is_some() { kept += 1 }
+                if it.template_id.starts_with("CardPack:") { packs += it.quantity }
+                if it.template_id.starts_with("Expedition:") { trips += 1 }
+            }
+            std.sys.Stdio.eprintln("Items: ${inv.items.len()}, protected $kept, unopened llamas $packs, expeditions $trips, rerolls left ${inv.rerolls_left}, pins ${inv.pinned.len()}")
+            let folder = "${s.assets_root}/data/expeditions"
+            match try penny.epic.read_expedition_rules(std.sys.Fs.read_text("$folder/expedition-data.json") ?? "", std.sys.Fs.read_text("$folder/hero-power.json") ?? "") {
+                .Ok(rules) => std.sys.Stdio.eprintln(if penny.epic.next_trip(inv, rules, trip_plan(penny.domain.AutoExpeditionsConfig {})) is .Some((trip, team)) { "Would send ${team.heroes.len()} heroes, power ${team.power} of ${team.target}, on ${trip.template_id}" } else { "No expedition to send now" })
+                .Err(e) => std.sys.Stdio.eprintln(e.describe())
+            }
+        }
+        .Err(e) => {
+            std.sys.Stdio.eprintln(e.reason)
+            bad = true
+        }
+    }
+    match try penny.epic.fetch_storefront_catalog(token) {
+        .Ok(raw) => std.sys.Stdio.eprintln("Free llama offers today: ${penny.epic.free_llama_offers(raw).len()}")
+        .Err(e) => std.sys.Stdio.eprintln(e.describe())
+    }
+    match try penny.epic.fetch_matchmaking_session(token, account.id) {
+        .Ok(raw) => std.sys.Stdio.eprintln("In a match: ${penny.epic.is_in_match(raw)}")
+        .Err(e) => std.sys.Stdio.eprintln("Match lookup: ${e.describe()}")
+    }
+    if bad { 1 } else { 0 }
+}

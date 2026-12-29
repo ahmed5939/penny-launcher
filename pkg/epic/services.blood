@@ -112,8 +112,8 @@ pub fn fetch_ecosystem_islands() -> str needs { http.Client } fails { Error } {
 
 // ── Third-Party Integrations (PennyDB, Fortnite-API, Trello, GitHub, Discord)
 
-pub fn fetch_pennydb_leaderboard(category: str) -> str needs { http.Client } fails { Error } {
-    get_public("$PENNYDB_BASE/leaderboard?category=$category")?
+pub fn fetch_pennydb_leaderboard(metric: str) -> str needs { http.Client } fails { Error } {
+    get_public("$PENNYDB_BASE/leaderboard?limit=100&metric=${form_value(metric)}")?
 }
 
 pub fn fetch_pennydb_stw_shop() -> str needs { http.Client } fails { Error } {

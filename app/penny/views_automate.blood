@@ -68,27 +68,17 @@ pub fn draw_expeditions(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) 
         ) { mut v =>
             penny.kit.toggle(mut v, "sw", "", s.auto_expeditions.enabled, p, .ToggleAutoExpeditions)
         }
-        penny.kit.key_value(
-            mut v,
-            "col",
-            "Auto-collect completed",
-            if s.auto_expeditions.auto_collect { "Enabled" } else { "Disabled" },
-            p,
-        )
-        penny.kit.key_value(
-            mut v,
-            "dsp",
-            "Auto-dispatch available",
-            if s.auto_expeditions.auto_dispatch { "Enabled" } else { "Disabled" },
-            p,
-        )
-        penny.kit.key_value(
-            mut v,
-            "flt",
-            "Reward focus",
-            "Crafting: ${if s.auto_expeditions.reward_filter_crafting { "Yes" } else { "No" }} · Survivors: ${if s.auto_expeditions.reward_filter_survivors { "Yes" } else { "No" }}",
-            p,
-        )
+        penny.kit.field_row(mut v, "col", "Collect finished ones", "", p) { mut v => penny.kit.toggle(mut v, "sw", "", s.auto_expeditions.auto_collect, p, .ToggleTripOption(0u8)) }
+        penny.kit.field_row(mut v, "dsp", "Send new teams", "Heroes in a loadout stay home", p) { mut v => penny.kit.toggle(mut v, "sw", "", s.auto_expeditions.auto_dispatch, p, .ToggleTripOption(1u8)) }
+        penny.kit.field_row(mut v, "flt", "Send for", "", p) { mut v =>
+            v.row("kinds", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+                penny.kit.chip(mut v, "k_mat", "Materials", s.auto_expeditions.reward_filter_crafting, p.primary, p, .ToggleTripOption(2u8))
+                penny.kit.chip(mut v, "k_sur", "Survivors", s.auto_expeditions.reward_filter_survivors, p.primary, p, .ToggleTripOption(3u8))
+                penny.kit.chip(mut v, "k_her", "Heroes", s.auto_expeditions.reward_filter_heroes, p.primary, p, .ToggleTripOption(4u8))
+                penny.kit.chip(mut v, "k_wea", "Traps and weapons", s.auto_expeditions.reward_filter_traps, p.primary, p, .ToggleTripOption(5u8))
+            }
+        }
+        draw_automation_scope(s, mut v, p, s.auto_expeditions.enabled)
     }
 
     penny.kit.panel(mut v, "list", p) { mut v =>
@@ -118,6 +108,11 @@ pub fn draw_expeditions(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) 
             }
         }
     }
+}
+
+/// Who the automations run for, once one is on.
+priv fn draw_automation_scope(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette, on: bool) {
+    if on { penny.kit.key_value(mut v, "for", "Runs while Penny is open, for", automation_names(s), p) }
 }
 
 pub fn draw_auto_llamas(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
@@ -151,7 +146,7 @@ pub fn draw_auto_llamas(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) 
                 penny.kit.chip(mut v, "epic", "Epic & below", s.auto_llamas.recycle_ceiling is .Epic, p.primary, p, .SetAutoLlamaCeiling(.Epic))
             }
         }
-        penny.kit.key_value(mut v, "cur", "Active recycle policy", s.auto_llamas.recycle_ceiling.label(), p)
+        draw_automation_scope(s, mut v, p, s.auto_llamas.enabled)
         penny.kit.key_value(mut v, "buy", "Claim free Upgrade Llamas", if s.auto_llamas.buy_free_llamas { "Enabled" } else { "Disabled" }, p)
     }
 
@@ -265,6 +260,7 @@ pub fn draw_daily_quests(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette)
             "Nothing to reroll"
         }
         penny.kit.key_value(mut v, "preview", "Next reroll", next_txt, p)
+        draw_automation_scope(s, mut v, p, s.daily_reroll.enabled)
     }
 
     penny.kit.panel(mut v, "dailies", p) { mut v =>
@@ -279,7 +275,7 @@ pub fn draw_daily_quests(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette)
                     v.image("vb", ui.Size { w: 26.0, h: 26.0 }, s.art.image(ART_VBUCKS).id)
                     v.text("n", "${q.vbucks_reward}", num_st)
                 }
-                penny.kit.button(mut v, "reroll", "Reroll", .Secondary, .Sm, p, .RerollDailyQuest(q.id.clone()))
+                penny.kit.confirm_button(mut v, "reroll", "Reroll", "Confirm", s.armed == q.id, p, .Arm(q.id.clone()), .RerollDailyQuest(q.id.clone()))
             }
             shown += 1
         }
@@ -357,7 +353,7 @@ pub fn draw_quest_pins(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
                 v.row_ix(i, ui.Box { align: .Center, gap: 8.0, style: row_st }) { mut v =>
                     v.text("id", qid, id_st)
                     v.space()
-                    penny.kit.pill(mut v, "tag", "Pinned", p.primary, p)
+                    penny.kit.button(mut v, "rm", "Remove", .Ghost, .Sm, p, .RemoveCustomPin(qid.clone()))
                 }
             }
         }

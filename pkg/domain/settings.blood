@@ -138,5 +138,7 @@ pub struct AppSettings {
     pub menu: MenuVisibility = MenuVisibility {}
     pub overlay: OverlaySettings = OverlaySettings {}
     pub launch: LaunchSettings = LaunchSettings {}
+    /// Ids of the add-ons that are on. New ones start off.
+    pub addons_on: Vec<str> = []
     pub notifications: NotificationSettings = NotificationSettings {}
 }

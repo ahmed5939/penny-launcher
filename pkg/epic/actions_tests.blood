@@ -1,0 +1,183 @@
+namespace penny.epic
+
+priv fn profile(items: str) -> str {
+    let around = r#"{"profileChanges":[{"profile":{"items":{@},"stats":{"attributes":{"quest_manager":{"dailyQuestRerolls":1},"client_settings":{"pinnedQuestInstances":["q-old","q-gone"]},"mission_alert_redemption_record":{"pendingMissionAlertRewards":{"items":[1,2]}}}}}}]}"#
+    std.text.replace(around, "@", items)
+}
+
+priv fn item(inv: Inventory, id: str) -> OwnedItem { inv.find(id) ?? OwnedItem { id: "", template_id: "" } }
+
+const VAULT: str = r#""h1":{"templateId":"Hero:hid_ninja_smoke_sr_t05","attributes":{"level":50}},"h2":{"templateId":"Hero:hid_commando_x_vr_t03","attributes":{"level":30,"favorite":true}},"h3":{"templateId":"Hero:hid_outlander_x_r_t02","attributes":{"level":20}},"s1":{"templateId":"Schematic:sid_x_r_ore_t01","attributes":{"level":1}},"w1":{"templateId":"Worker:worker_x_r_t01","attributes":{"squad_id":"Squad_Attribute_Medicine_EMTSquad","squad_slot_idx":2}},"lo":{"templateId":"CampaignHeroLoadout:default","attributes":{"crew_members":{"commanderslot":"h1","followerslot1":""}}},"q-old":{"templateId":"Quest:daily_a","attributes":{"quest_state":"Active"}},"q-new":{"templateId":"Quest:starlightquest_destroy_urns","attributes":{"quest_state":"Active"}}"#
+
+priv fn vault() -> Inventory fails { Error } { read_inventory(profile(VAULT))? }
+
+test "anything in use or favourited is kept" {
+    let inv = vault()?
+    assert item(inv, "h1").keep_reason() == .Some("it is in use")
+    assert item(inv, "h2").keep_reason() == .Some("it is a favourite")
+    assert item(inv, "w1").keep_reason() == .Some("it is in use")
+    assert item(inv, "h3").keep_reason() == .None
+    assert inv.rerolls_left == 1 && inv.pending_alert_rewards == 2
+}
+
+test "only new, unused rewards up to the chosen rarity are recycled" {
+    let before = read_inventory(profile(r#""s0":{"templateId":"Schematic:sid_a_c_ore_t01"}"#))?
+    let after = vault()?
+    let got: Vec<Reward> = [
+        Reward { template_id: "Schematic:sid_x_r_ore_t01", quantity: 1, item_id: "s1" },
+        Reward { template_id: "Hero:hid_ninja_smoke_sr_t05", quantity: 1, item_id: "h1" },
+        Reward { template_id: "Hero:hid_commando_x_vr_t03", quantity: 1, item_id: "h2" },
+        Reward { template_id: "Hero:hid_outlander_x_r_t02", quantity: 1, item_id: "h3" },
+        Reward { template_id: "AccountResource:heroxp", quantity: 50 },
+        Reward { template_id: "Schematic:other_r_t01", quantity: 1, item_id: "s1" },
+    ]
+    let want: Vec<str> = ["s1", "h3"]
+    let none: Vec<str> = []
+    assert recyclable(got, before, after, .Rare) == want
+    assert recyclable(got, before, after, .Uncommon) == none
+    assert recyclable(got, before, after, .Off) == none
+    // Had it before this request, so it is not a reward.
+    assert recyclable(got, after, after, .Epic) == none
+}
+
+test "llamas open whole stacks, never past a request, never a choice" {
+    let inv = read_inventory(profile(r#""a":{"templateId":"CardPack:cardpack_bronze","quantity":20},"b":{"templateId":"CardPack:cardpack_gold","quantity":10},"c":{"templateId":"CardPack:cardpack_silver","quantity":5},"d":{"templateId":"CardPack:cardpack_choice_hero"},"e":{"templateId":"CardPack:cardpack_x","attributes":{"options":[{"itemType":"Hero:a"}]}}"#))?
+    let ids: Vec<str> = []
+    for p in next_packs(inv) { ids.push(p.id.clone()) }
+    let want: Vec<str> = ["a", "c"]
+    assert ids == want
+    let big = read_inventory(profile(r#""a":{"templateId":"CardPack:cardpack_bronze","quantity":900}"#))?
+    assert next_packs(big).len() == 1
+}
+
+test "rewards are read wherever Epic nests them, once each" {
+    let got = read_rewards(r#"{"notifications":[{"type":"cardPackResult","lootGranted":{"items":[{"itemType":"Hero:x_r_t01","itemGuid":"g1","quantity":1}]}},{"loot":{"items":[{"itemType":"Hero:x_r_t01","itemGuid":"g1","quantity":1},{"itemType":"Accolades:x","quantity":1},{"itemType":"AccountResource:heroxp","quantity":40}]}}]}"#)
+    assert got.len() == 2 && got[0].item_id == "g1" && got[1].quantity == 40
+    assert read_rewards("nonsense").is_empty()
+}
+
+test "only llamas that cost nothing are offered" {
+    let store = r#"{"storefronts":[{"name":"Other","catalogEntries":[{"offerId":"no","prices":[{"finalPrice":0}]}]},{"name":"CardPackStorePreroll","catalogEntries":[{"offerId":"free","devName":"Daily.Free","dailyLimit":2,"prices":[{"finalPrice":0}]},{"offerId":"paid","devName":"X","prices":[{"finalPrice":50}]},{"offerId":"always","devName":"Always.UpgradePack.01","prices":[{"finalPrice":0}]},{"offerId":"unknown","devName":"Y","prices":[{}]},{"offerId":"nolimit","devName":"Z","dailyLimit":-1,"prices":[{"finalPrice":0}]}]}]}"#
+    let offers = free_llama_offers(store)
+    assert offers.len() == 2 && offers[0] == ("free", 2u64) && offers[1] == ("nolimit", 1u64)
+    let core = r#"{"profileChanges":[{"profile":{"items":{},"stats":{"attributes":{"daily_purchases":{"purchaseList":{"free":2}}}}}}]}"#
+    assert taken_today(core, "free") == .Some(2u64) && taken_today(core, "x") == .Some(0u64)
+    assert taken_today("{}", "free") == .None
+}
+
+const MCP: str = "/fortnite/api/game/v2/profile/acc/client"
+
+test "a favourite is never sent to be recycled" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("$MCP/QueryProfile", 200, profile(VAULT))
+        http.ClientStubCtrl.on_post("$MCP/RecycleItemBatch", 200, "{}")
+        assert (try recycle_item("acc", "t", "h2")).is_err()
+        assert (try recycle_item("acc", "t", "h1")).is_err()
+        assert (try recycle_item("acc", "t", "missing")).is_err()
+        for r in http.ClientStubCtrl.requests() { assert !r.url.contains("RecycleItemBatch") }
+    }
+}
+
+test "a change is sent once, and one Epic did not make is not called done" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("$MCP/QueryProfile", 200, profile(VAULT))
+        http.ClientStubCtrl.on_post("$MCP/RecycleItemBatch", 200, "{}")
+        // The item is still there afterwards.
+        assert (try recycle_item("acc", "t", "h3")).is_err()
+        let sent: u64 = 0
+        for r in http.ClientStubCtrl.requests() { if r.url.contains("RecycleItemBatch") { sent += 1 } }
+        assert sent == 1
+    }
+}
+
+test "a server error is never reported as a refusal" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("$MCP/SetActiveHeroLoadout", 503, "")
+        let got = try use_loadout("acc", "t", "lo")
+        let unsure = if got is .Err(e) { e.reason.contains("may or may not") && !e.signed_out } else { false }
+        assert unsure
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("$MCP/SetActiveHeroLoadout", 401, "")
+        let refused = if (try use_loadout("acc", "t", "lo")) is .Err(e) { e.signed_out } else { false }
+        assert refused
+    }
+}
+
+test "a reroll needs Epic's own confirmation" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("$MCP/QueryProfile", 200, profile(VAULT))
+        http.ClientStubCtrl.on_post("$MCP/FortRerollDailyQuest", 200, r#"{"notifications":[]}"#)
+        assert (try reroll_daily("acc", "t", "q-old")).is_err()
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("$MCP/QueryProfile", 200, profile(VAULT))
+        http.ClientStubCtrl.on_post("$MCP/FortRerollDailyQuest", 200, r#"{"notifications":[{"type":"dailyQuestReroll"}]}"#)
+        assert (try reroll_daily("acc", "t", "q-old")).is_ok()
+        assert (try reroll_daily("acc", "t", "nope")).is_err()
+    }
+}
+
+test "pinning keeps old pins and drops ones that are gone" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("$MCP/QueryProfile", 200, profile(VAULT))
+        http.ClientStubCtrl.on_post("$MCP/SetPinnedQuests", 200, "{}")
+        assert (try pin_quests("acc", "t", ["starlightquest_destroy_urns"])) is .Ok(1)
+        assert (try pin_quests("acc", "t", ["Quest:not_owned"])) is .Ok(0)
+        let bodies = ""
+        for r in http.ClientStubCtrl.requests() { if r.url.contains("SetPinnedQuests") { if r.body is .Json { data } { bodies = "$bodies$data" } } }
+        assert bodies == r#"{"pinnedQuestIds":["q-old","q-new"]}"#
+    }
+}
+
+test "codes, names and ids are checked before they are sent" {
+    assert is_account_id("0123456789abcdef0123456789abcdef") && !is_account_id("Power Penny")
+    provide { http.Client.Stub(.empty()) } {
+        assert (try redeem_code("acc", "t", "AB/../x")).is_err()
+        assert http.ClientStubCtrl.request_count() == 0
+        http.ClientStubCtrl.on_post("/fulfillment/api/public/accounts/acc/codes/AAAA-BBBB", 404, r#"{"errorCode":"errors.com.epicgames.coderedemption.code_not_found"}"#)
+        let told = if (try redeem_code("acc", "t", "AAAA-BBBB")) is .Err(e) { e.reason.clone() } else { "" }
+        assert told == "That code does not exist"
+    }
+}
+
+priv fn rules() -> ExpeditionRules fails { Error } {
+    read_expedition_rules(
+        r#"{"attributes":{"Expedition:expedition_traprun_short_t01":{"expedition_max_target_power":100,"expedition_duration_minutes":60}},"criteriaRequirements":{"RequiresNinja":{"ModValue":1.5,"requirements":{"class":"ninja"}},"RequiresRareHero":{"ModValue":2,"requirements":{"rarity":["r"]}}}}"#,
+        r#"{"_sr_t01":{"1":60},"_r_t01":{"1":40},"_c_t01":{"1":10}}"#,
+    )?
+}
+
+const HEROES: str = r#""car":{"templateId":"HomebaseNode:questreward_expedition_truck5"},"n":{"templateId":"Hero:hid_ninja_a_sr_t01","attributes":{"level":1}},"c":{"templateId":"Hero:hid_commando_a_r_t01","attributes":{"level":1}},"o":{"templateId":"Hero:hid_outlander_a_c_t01","attributes":{"level":1}}"#
+
+priv fn trip(criteria: str) -> str { std.text.replace(r#""x":{"templateId":"Expedition:expedition_traprun_short_t01","attributes":{"expedition_slot_id":"expedition.generation.land.t01_0","expedition_criteria":[@]}}"#, "@", criteria) }
+
+test "the smallest team that reaches the target goes, with special heroes first" {
+    let inv = read_inventory(profile("$HEROES,${trip("")}"))?
+    let team = pick_team(inv, rules()?, item(inv, "x"), 80) ?? Team { heroes: [], squad: "", power: 0, target: 0 }
+    assert team.heroes == ["n", "c"] && team.power == 100 && team.squad == "Squad_Expedition_ExpeditionSquadTwo"
+    // A ninja is worth half as much again: 90 alone, and the common hero is enough to pass 100.
+    let picky = read_inventory(profile("$HEROES,${trip("\"RequiresNinja\"")}"))?
+    let one = pick_team(picky, rules()?, item(picky, "x"), 80) ?? Team { heroes: [], squad: "", power: 0, target: 0 }
+    assert one.heroes == ["n", "o"] && one.power == 100
+    let rare = read_inventory(profile("$HEROES,${trip("\"RequiresRareHero\"")}"))?
+    assert pick_team(rare, rules()?, item(rare, "x"), 80).unwrap_or(Team { heroes: [], squad: "", power: 0, target: 0 }).heroes == ["c", "n"]
+}
+
+test "no team goes when the vehicle, the power or the rule is missing" {
+    let r = rules()?
+    let no_car = read_inventory(profile(std.text.replace("$HEROES,${trip("")}", "truck5", "other")))?
+    assert pick_team(no_car, r, item(no_car, "x"), 80).is_none()
+    let unknown = read_inventory(profile("$HEROES,${trip("\"RequiresMoon\"")}"))?
+    assert pick_team(unknown, r, item(unknown, "x"), 80).is_none()
+    let weak = read_inventory(profile("\"car\":{\"templateId\":\"HomebaseNode:questreward_expedition_truck5\"},\"o\":{\"templateId\":\"Hero:hid_outlander_a_c_t01\",\"attributes\":{\"level\":1}},${trip("")}"))?
+    assert pick_team(weak, r, item(weak, "x"), 80).is_none()
+    let busy = read_inventory(profile("$HEROES,${trip("")},\"y\":{\"templateId\":\"Expedition:e_land_\",\"attributes\":{\"expedition_end_time\":\"2030-01-01T00:00:00.000Z\",\"expedition_squad_id\":\"squad_expedition_expeditionsquadtwo\"}}"))?
+    assert pick_team(busy, r, item(busy, "x"), 80).is_none()
+}
+
+test "only the chosen kinds of expedition are sent, and only finished ones collected" {
+    let inv = read_inventory(profile("$HEROES,${trip("")}"))?
+    assert next_trip(inv, rules()?, TripPlan { kinds: ["Traps"] }).is_some()
+    assert next_trip(inv, rules()?, TripPlan { kinds: ["Survivors"] }).is_none()
+    let t = OwnedItem { id: "x", template_id: "Expedition:a", ends_at: "2026-12-29T18:00:00.000Z" }
+    assert is_back(t, "2026-12-29T18:00:01.000Z") && !is_back(t, "2026-12-29T17:00:00.000Z")
+}

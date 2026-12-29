@@ -1,0 +1,273 @@
+namespace penny
+
+/// Seconds since 1970. `Clock.now` counts from when the computer started, which is no date.
+priv fn unix_secs() -> u64 needs { std.sys.Clock } { std.num.max<i64>(std.time.wall_ns(), 0).to_u64() / 1_000_000_000 }
+
+/// What one round of automations did, for every account it covers.
+pub struct AutomationReport {
+    pub ledger: Vec<penny.domain.RewardLedgerEntry> = []
+    /// One line for each thing that happened or went wrong.
+    pub notes: Vec<str> = []
+    pub went_wrong: bool = false
+    /// Accounts whose data on screen is now out of date.
+    pub changed: Vec<str> = []
+    pub watcher: penny.domain.WatcherStatus = .Stopped
+}
+
+const EXPEDITION_WAIT_SECS: u64 = 900
+const PIN_WAIT_SECS: u64 = 1800
+/// Epic needs a few minutes after midnight UTC to hand out new quests.
+const AFTER_RESET_SECS: u64 = 240
+const DAY_SECS: u64 = 86_400
+
+/// Runs whatever is due. The marks are saved before Epic is asked for anything, and only rolled back
+/// when nothing had been sent.
+priv fn run_automations(
+    accounts: Vec<penny.domain.Account>,
+    want: penny.domain.AutomationSettings,
+    data_dir: str,
+    assets_root: str,
+    mut tokens: penny.epic.TokenCache,
+    names: penny.epic.ItemCatalog,
+) -> AutomationReport needs { http.Client, penny.secrets.Store, std.sys.Random, std.sys.Clock, std.sys.Fs } {
+    let out = AutomationReport { watcher: if want.watcher.enabled { .Watching } else { .Stopped } }
+    let marks = match try penny.platform.load_marks(data_dir) {
+        .Ok(m) => move m
+        .Err(_) => {
+            // Without knowing what was already done today, doing nothing is the only safe choice.
+            out.notes.push("Automations are paused: their record of what is done could not be read")
+            out.went_wrong = true
+            return out
+        }
+    }
+    for account in accounts {
+        if !want.account_ids.contains(account.id) { continue }
+        run_for_account(account, want, data_dir, assets_root, mut marks, mut tokens, names, mut out)
+    }
+    out
+}
+
+priv fn mark_index(mut marks: Vec<penny.domain.AutomationMark>, id: str) -> u64 {
+    for i in 0..marks.len() { if marks[i].account_id == id { return i } }
+    marks.push(penny.domain.AutomationMark { account_id: id.clone() })
+    marks.len() - 1
+}
+
+priv fn run_for_account(
+    account: penny.domain.Account,
+    want: penny.domain.AutomationSettings,
+    data_dir: str,
+    assets_root: str,
+    mut marks: Vec<penny.domain.AutomationMark>,
+    mut tokens: penny.epic.TokenCache,
+    names: penny.epic.ItemCatalog,
+    mut out: AutomationReport,
+) needs { http.Client, penny.secrets.Store, std.sys.Random, std.sys.Clock, std.sys.Fs } {
+    let at = mark_index(mut marks, account.id)
+    let who = account.visible_name()
+    let id = account.id.clone()
+    let now = unix_secs()
+    let day = now / DAY_SECS
+    let due = due_now(marks[at], want, now)
+    if !due.any() { return }
+    let token = match try access_token(account, mut tokens) {
+        .Ok(t) => move t
+        .Err(e) => {
+            out.notes.push("$who: ${e.reason}")
+            out.went_wrong = true
+            return
+        }
+    }
+
+    if due.watch {
+        match try penny.epic.fetch_matchmaking_session(token, id) {
+            .Ok(raw) => {
+                let playing = penny.epic.is_in_match(raw)
+                let ended = marks[at].in_match && !playing
+                marks[at].in_match = playing
+                if playing { out.watcher = .InMission }
+                if ended && want.watcher.auto_claim_rewards && save(data_dir, marks, mut out) {
+                    note_haul(try penny.epic.claim_mission_rewards(id, token), id, who, "Mission rewards", names, mut out)
+                }
+            }
+            .Err(_) => out.watcher = .Error
+        }
+    }
+
+    if due.quests {
+        let before = marks[at].quest_day
+        marks[at].quest_day = day
+        if save(data_dir, marks, mut out) {
+            if (try penny.epic.update_dailies(id, token)) is .Err(e) {
+                // Asking again only refreshes the list, so this one may always be repeated.
+                marks[at].quest_day = before
+                complain(who, "daily quests", e, mut out)
+            } else { out.changed.push(id.clone()) }
+        }
+    }
+
+    if due.reroll && marks[at].quest_day == day {
+        let before = marks[at].reroll_day
+        marks[at].reroll_day = day
+        if save(data_dir, marks, mut out) {
+            match try reroll_cheapest(account, token, want.reroll, names) {
+                .Ok(.Some(title)) => {
+                    out.notes.push("$who: rerolled $title")
+                    out.changed.push(id.clone())
+                }
+                .Ok(.None) => {}
+                .Err(e) => {
+                    if e.untouched { marks[at].reroll_day = before }
+                    complain(who, "daily reroll", e, mut out)
+                }
+            }
+        }
+    }
+
+    if due.llamas {
+        marks[at].llamas_secs = now
+        if save(data_dir, marks, mut out) { note_haul(try penny.epic.claim_free_llamas(id, token, want.llamas.recycle_ceiling), id, who, "Auto-Llamas", names, mut out) }
+    }
+
+    if due.pins {
+        marks[at].pins_secs = now
+        if save(data_dir, marks, mut out) {
+            match try penny.epic.pin_quests(id, token, pinned_templates(want.pins)) {
+                .Ok(0) => {}
+                .Ok(n) => {
+                    out.notes.push("$who: pinned $n quests")
+                    out.changed.push(id.clone())
+                }
+                .Err(e) => complain(who, "quest pins", e, mut out)
+            }
+        }
+    }
+
+    if due.expeditions {
+        marks[at].expeditions_secs = now
+        if save(data_dir, marks, mut out) {
+            match try send_expeditions(id, token, want.expeditions, assets_root) {
+                .Ok(trips) => {
+                    if trips.collected > 0 || !trips.sent.is_empty() {
+                        out.notes.push("$who: ${trips.collected} expeditions collected, ${trips.sent.len()} sent")
+                        out.changed.push(id.clone())
+                    }
+                    for line in ledger_for(trips.haul, id, "Expeditions", names) { out.ledger.push(line.clone()) }
+                    if !trips.haul.trouble.is_empty() {
+                        out.notes.push("$who: ${trips.haul.trouble}")
+                        out.went_wrong = true
+                    }
+                }
+                .Err(e) => complain(who, "expeditions", e, mut out)
+            }
+        }
+    }
+    let _ = save(data_dir, marks, mut out)
+}
+
+/// Which automations should run for an account now.
+@derive(Eq, Show, Copy)
+pub struct Due {
+    pub watch: bool = false
+    pub quests: bool = false
+    pub reroll: bool = false
+    pub llamas: bool = false
+    pub pins: bool = false
+    pub expeditions: bool = false
+}
+
+pub fn Due.any(d: Due) -> bool { d.watch || d.quests || d.reroll || d.llamas || d.pins || d.expeditions }
+
+pub fn due_now(m: penny.domain.AutomationMark, want: penny.domain.AutomationSettings, now: u64) -> Due {
+    let day = now / DAY_SECS
+    let quests_out = now % DAY_SECS >= AFTER_RESET_SECS
+    Due {
+        watch: want.watcher.enabled
+        quests: want.reroll.enabled && quests_out && m.quest_day != day
+        reroll: want.reroll.enabled && quests_out && m.reroll_day != day
+        llamas: want.llamas.enabled && is_past(now, m.llamas_secs, want.llamas.check_interval_minutes * 60)
+        pins: want.pins.enabled && is_past(now, m.pins_secs, PIN_WAIT_SECS)
+        expeditions: want.expeditions.enabled && is_past(now, m.expeditions_secs, EXPEDITION_WAIT_SECS)
+    }
+}
+
+/// A clock set back must not stop an automation for good, so a mark from the future counts as due.
+priv fn is_past(now: u64, last: u64, wait: u64) -> bool { last > now || now - last >= wait }
+
+/// False, with a note, when the marks could not be saved: then nothing that cannot be undone may run.
+priv fn save(data_dir: str, marks: Vec<penny.domain.AutomationMark>, mut out: AutomationReport) -> bool needs { std.sys.Fs } {
+    if (try penny.platform.save_marks(data_dir, marks)) is .Ok(_) { return true }
+    out.notes.push("Automations are paused: their record could not be saved")
+    out.went_wrong = true
+    false
+}
+
+priv fn complain(who: str, what: str, e: penny.epic.NotDone, mut out: AutomationReport) {
+    out.notes.push("$who, $what: ${e.reason}")
+    out.went_wrong = true
+}
+
+priv fn note_haul(got: Result<penny.epic.Haul, penny.epic.NotDone>, id: str, who: str, source: str, names: penny.epic.ItemCatalog, mut out: AutomationReport) needs { std.sys.Clock } {
+    match got {
+        .Ok(haul) => {
+            if haul.opened > 0 {
+                out.notes.push("$who, $source: got ${haul.kept.len()}, recycled ${haul.recycled.len()}")
+                out.changed.push(id.clone())
+            }
+            for line in ledger_for(haul, id, source, names) { out.ledger.push(line.clone()) }
+            if !haul.trouble.is_empty() {
+                out.notes.push("$who, $source: ${haul.trouble}")
+                out.went_wrong = true
+            }
+        }
+        .Err(e) => complain(who, source, e, mut out)
+    }
+}
+
+/// Built-in and hand-picked quests to keep pinned.
+pub fn pinned_templates(p: penny.domain.QuestPinsConfig) -> Vec<str> {
+    let out = p.custom_quest_ids.clone()
+    if p.pin_urns { out.push("Quest:starlightquest_destroy_urns") }
+    if p.pin_mini_bosses { out.push("Quest:starlightquest_kill_minibosses") }
+    out
+}
+
+/// Rerolls the daily worth least when it is below the minimum and barely started. Returns its title.
+priv fn reroll_cheapest(account: penny.domain.Account, token: str, policy: penny.domain.DailyRerollPolicy, names: penny.epic.ItemCatalog) -> Option<str>
+    needs { http.Client } fails { penny.epic.NotDone }
+{
+    let campaign = match try load_campaign(account, token, names) {
+        .Ok(c) => move c
+        .Err(e) => fail penny.epic.NotDone { reason: e.describe(), untouched: true }
+    }
+    let fresh: Vec<penny.domain.QuestEntry> = []
+    // Half-done quests are worth finishing, whatever they pay.
+    for q in campaign.quests { if q.is_daily && q.progress * 2 <= q.target { fresh.push(q.clone()) } }
+    let .Some(id) = penny.domain.choose_daily_reroll(fresh, policy) else { return .None }
+    penny.epic.reroll_daily(account.id, token, id)?
+    for q in fresh { if q.id == id { return .Some(q.title.clone()) } }
+    .Some("a quest")
+}
+
+priv fn send_expeditions(id: str, token: str, want: penny.domain.AutoExpeditionsConfig, assets_root: str) -> penny.epic.Trips
+    needs { http.Client, std.sys.Clock, std.sys.Fs } fails { penny.epic.NotDone }
+{
+    let folder = "$assets_root/data/expeditions"
+    let rules = match try penny.epic.read_expedition_rules(std.sys.Fs.read_text("$folder/expedition-data.json") ?? "", std.sys.Fs.read_text("$folder/hero-power.json") ?? "") {
+        .Ok(r) => move r
+        .Err(_) => fail penny.epic.NotDone { reason: "Penny's expedition data is missing", untouched: true }
+    }
+    penny.epic.run_expeditions(id, token, rules, trip_plan(want), epic_now())?
+}
+
+pub fn trip_plan(want: penny.domain.AutoExpeditionsConfig) -> penny.epic.TripPlan {
+    let kinds: Vec<str> = []
+    if want.reward_filter_crafting { kinds.push("Materials") }
+    if want.reward_filter_survivors { kinds.push("Survivors") }
+    if want.reward_filter_heroes { kinds.push("Heroes") }
+    if want.reward_filter_traps {
+        kinds.push("Traps")
+        kinds.push("Weapons")
+    }
+    penny.epic.TripPlan { collect: want.auto_collect, send: want.auto_dispatch, kinds, floor_percent: want.min_success_percent.to_u64() }
+}

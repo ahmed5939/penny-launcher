@@ -102,6 +102,7 @@ pub struct CommanderProfile {
 /// Hero loadout configuration (Commander + Team Perk + 5 Support + 2 Gadgets).
 @derive(Eq, Show, std.Json)
 pub struct HeroLoadout {
+    pub id: str = ""
     pub index: u8
     pub name: str
     pub commander: str

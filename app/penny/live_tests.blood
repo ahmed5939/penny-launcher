@@ -1,0 +1,188 @@
+namespace penny
+
+const ME: str = "0123456789abcdef0123456789abcdef"
+
+priv fn at_home() -> AppState {
+    let s = AppState.fresh()
+    s.accounts.push(penny.domain.Account { id: ME, display_name: "Power Penny" })
+    s.scope.select_primary(ME.clone())
+    s.data_dir = "/data"
+    s
+}
+
+priv fn press(mut s: AppState, move msg: Msg) {
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, move msg, mut cmds)
+}
+
+priv fn hero(id: str) -> penny.domain.StwItem { penny.domain.StwItem { id: id.clone(), template_id: "Hero:x_r_t01", name: "Ninja", kind: .Hero, rarity: .Rare, level: 3 } }
+
+test "a second click never spends twice" {
+    let s = at_home()
+    press(mut s, .ConsumeXpBoosts)
+    press(mut s, .ConsumeXpBoosts)
+    press(mut s, .OpenOwnedLlamas)
+    assert s.outbox.len() == 1 && s.acting == 1
+    finish_action(mut s, ActionResult { account_id: ME, ok: true, note: "Done", reload: true })
+    // The change is done, so the account loads again and the next one may go.
+    assert s.acting == 0 && s.syncing && s.toast_tone is .Success
+    press(mut s, .OpenOwnedLlamas)
+    assert s.acting == 1
+}
+
+test "nothing on screen changes before Epic has answered" {
+    let s = at_home()
+    s.items = [hero("h")]
+    press(mut s, .SelectItem("h"))
+    press(mut s, .ArmRecycleItem)
+    press(mut s, .ConfirmRecycleItem)
+    assert s.items.len() == 1 && !s.recycle_armed && s.toast_message.is_empty()
+    let sent = if s.outbox[0] is .Act { action, .. } { action is .Recycle { .. } } else { false }
+    assert sent
+    finish_action(mut s, ActionResult { account_id: ME, ok: false, note: "It was kept, because it is in use." })
+    assert s.items.len() == 1 && s.toast_tone is .Danger && !s.syncing
+}
+
+test "a code goes to every account in scope and only those" {
+    let s = at_home()
+    s.accounts.push(penny.domain.Account { id: "b", display_name: "B" })
+    s.accounts.push(penny.domain.Account { id: "c", display_name: "C" })
+    s.scope.toggle_member("b")
+    s.redeem_code_input = " AAAA-BBBB "
+    press(mut s, .SubmitRedeemCode)
+    assert s.outbox.len() == 2 && s.acting == 2 && s.redeem_code_input.is_empty()
+}
+
+test "an automation keeps to the accounts it was switched on for" {
+    let s = at_home()
+    s.accounts.push(penny.domain.Account { id: "b", display_name: "B" })
+    press(mut s, .ToggleAutoLlamas)
+    assert s.auto_llamas.enabled && s.automation_dirty && s.automating
+    press(mut s, .SelectAccount("b"))
+    assert s.automation().account_ids == [ME.clone()]
+    // The tick waits for the round that is running.
+    let jobs = s.outbox.len()
+    press(mut s, .AutomationTick)
+    assert s.outbox.len() == jobs
+}
+
+test "automations need someone signed in" {
+    let s = AppState.fresh()
+    s.data_dir = "/data"
+    press(mut s, .ToggleAutoLlamas)
+    assert s.outbox.is_empty() && s.toast_tone is .Warning
+}
+
+test "each automation runs once when due" {
+    let want = penny.domain.AutomationSettings { account_ids: [ME.clone()], llamas: penny.domain.AutoLlamasConfig { enabled: true }, reroll: penny.domain.DailyRerollPolicy { enabled: true } }
+    let noon = 20_000u64 * DAY_SECS + 43_200
+    let m = penny.domain.AutomationMark { account_id: ME }
+    let first = due_now(m, want, noon)
+    assert first.quests && first.reroll && first.llamas && !first.pins && !first.expeditions && !first.watch
+    m.quest_day = 20_000
+    m.reroll_day = 20_000
+    m.llamas_secs = noon
+    assert !due_now(m, want, noon + 60).any()
+    assert due_now(m, want, noon + 3600).llamas
+    // Just after midnight Epic has not handed out new quests yet.
+    let midnight = 20_001u64 * DAY_SECS
+    assert !due_now(m, want, midnight + 60).reroll && due_now(m, want, midnight + 300).reroll
+    // A clock set back does not stop it for good.
+    m.llamas_secs = noon + 900_000
+    assert due_now(m, want, noon).llamas
+}
+
+const DAILY: str = r#"{"profileChanges":[{"profile":{"items":{"q1":{"templateId":"Quest:daily_destroyarcademachines","attributes":{"quest_state":"Active","completion_x":0}}},"stats":{"attributes":{"quest_manager":{"dailyQuestRerolls":1}}}}}]}"#
+
+priv fn sealed_me() -> penny.domain.Account needs { penny.secrets.Store, std.sys.Random } {
+    let key = penny.secrets.master_key() ?? []
+    penny.domain.Account { id: ME, display_name: "P", device_id: "d", encrypted_secret: penny.platform.seal_secret(key, ME, "s") ?? "" }
+}
+
+test "a reroll whose answer is lost is not tried again that day" {
+    provide { http.Client.Stub(.empty()), penny.secrets.Store.Memory(.None, true), std.sys.Random.Live, std.sys.MemFs, std.sys.Clock.Live } {
+        std.sys.Fs.make_dir_all("/data")?
+        http.ClientStubCtrl.on_post("/account/api/oauth/token", 200, "{\"access_token\":\"t\",\"expires_in\":28800,\"account_id\":\"$ME\"}")
+        let mcp = "/fortnite/api/game/v2/profile/$ME/client"
+        http.ClientStubCtrl.on_post("$mcp/ClientQuestLogin", 200, "{}")
+        http.ClientStubCtrl.on_post("$mcp/QueryProfile", 200, DAILY)
+        http.ClientStubCtrl.on_post("$mcp/FortRerollDailyQuest", 503, "")
+        let want = penny.domain.AutomationSettings { account_ids: [ME.clone()], reroll: penny.domain.DailyRerollPolicy { enabled: true, min_vbucks: 500 } }
+        // Midnight UTC is the one moment nothing is due.
+        if unix_secs() % DAY_SECS < 300 { return }
+        let tokens = penny.epic.TokenCache.new()
+        for _ in 0..3u64 { let _ = run_automations([sealed_me()], want, "/data", "assets", mut tokens, penny.epic.ItemCatalog {}) }
+        let sent: u64 = 0
+        for r in http.ClientStubCtrl.requests() { if r.url.contains("FortRerollDailyQuest") { sent += 1 } }
+        assert sent == 1
+    }
+}
+
+test "times sent to Epic are today's, not the computer's uptime" {
+    provide { std.sys.Clock.Live } { assert epic_now() > "2026-12-01" && epic_now().ends_with(".000Z") && written_now() > "2026-12-01" }
+}
+
+test "automations stop when their record cannot be read" {
+    provide { http.Client.Stub(.empty()), penny.secrets.Store.Memory(.None, true), std.sys.Random.Live, std.sys.MemFs, std.sys.Clock.Live } {
+        std.sys.Fs.make_dir_all("/data")?
+        std.sys.write_text("/data/automation-marks.json", "broken")?
+        let want = penny.domain.AutomationSettings { account_ids: [ME.clone()], llamas: penny.domain.AutoLlamasConfig { enabled: true } }
+        let tokens = penny.epic.TokenCache.new()
+        let r = run_automations([sealed_me()], want, "/data", "assets", mut tokens, penny.epic.ItemCatalog {})
+        assert r.went_wrong && http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "a page loads when opened, once, and drops another account's answer" {
+    let s = at_home()
+    press(mut s, .Navigate(.Locker))
+    press(mut s, .Navigate(.Locker))
+    assert s.outbox.len() == 1 && page_is_loading(s)
+    show_page(mut s, PageData { route: .Locker, account_id: "someone", locker: .Some([penny.domain.LockerItem { id: "x", name: "X", category: "Outfit" }]) })
+    assert s.locker_items.is_empty() && page_is_loading(s)
+    show_page(mut s, PageData { route: .Locker, account_id: ME, trouble: "No answer" })
+    assert !page_is_loading(s) && s.page_trouble == "No answer"
+    // It failed, so opening it again asks again.
+    press(mut s, .Navigate(.Locker))
+    assert s.outbox.len() == 2
+}
+
+test "saving game settings writes the file and keeps a backup" {
+    provide { http.Client.Stub(.empty()), penny.secrets.Store.Memory(.None, true), std.sys.Host, std.tasks.PoolTasks } {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all("/ini")?
+            std.sys.write_text("/ini/g.ini", "[/Script/FortniteGame.FortGameUserSettings]\nResolutionSizeX=1920\n")?
+            let tokens = penny.epic.TokenCache.new()
+            let ok = if run_alone(.SaveGameSettings { path: "/ini/g.ini", settings: penny.domain.GameUserSettings { resolution_x: 2560, resolution_y: 1440 } }, mut tokens, penny.epic.ItemCatalog {}) is .GameSettingsRead { ok, .. } { ok } else { false }
+            assert ok && std.sys.Fs.read_text("/ini/g.ini")?.contains("2560")
+            let back = if run_alone(.RestoreGameSettings { path: "/ini/g.ini" }, mut tokens, penny.epic.ItemCatalog {}) is .GameSettingsRead { settings: .Some(g), .. } { g.resolution_x } else { 0 }
+            assert back == 1920
+        }
+    }
+}
+
+test "an add-on reads only what it asked for, and cannot run away" {
+    let facts = AddonFacts { accounts: [penny.domain.Account { id: ME, display_name: "Power Penny", encrypted_secret: "enc:v2:x", power_level: 130 }] }
+    let page = run_addon_code("title('Hi') for _, a in ipairs(accounts()) do row(a.name, tostring(a.power)) end stat('n', #accounts())", ["accounts"], facts)
+    assert page.title == "Hi" && page.trouble.is_empty() && page.rows.len() == 1 && page.rows[0].0 == "Power Penny"
+    let nosy = run_addon_code("row(tostring(accounts()[1].id), tostring(accounts()[1].encrypted_secret))", ["accounts"], facts)
+    assert nosy.rows.is_empty() || (nosy.rows[0] == ("nil", "nil"))
+    assert !run_addon_code("quests()", ["accounts"], facts).trouble.is_empty()
+    assert !run_addon_code("while true do end", [], facts).trouble.is_empty()
+    assert !run_addon_code("os.execute('x')", [], facts).trouble.is_empty()
+    assert !run_addon_code("io.open('/etc/passwd')", [], facts).trouble.is_empty()
+}
+
+test "the add-ons that come with Penny run" {
+    provide { std.sys.Host } {
+        let found = find_addons(locate_assets_root(""), "", ["quest-summary"])
+        assert found.len() == 2 && found[0].enabled && !found[1].enabled && found[0].verified
+        let s = AppState.initial()
+        let facts = AddonFacts { accounts: s.accounts.clone(), quests: s.quests.clone(), missions: s.alerts.clone() }
+        for a in found {
+            let page = run_addon(a.folder, a.permissions, facts)
+            assert page.trouble == ""
+            assert !page.title.is_empty() && !page.stats.is_empty()
+        }
+    }
+}

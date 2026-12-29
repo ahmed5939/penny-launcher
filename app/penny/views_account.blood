@@ -368,10 +368,10 @@ pub fn draw_locker(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
                 penny.kit.empty_state(mut v, "empty", "Nothing matches", "Try a different search.", p)
             }
         } else {
-            let shown = std.num.min<u64>(filtered.len(), 60)
+            let (start, end, pages) = penny.domain.paginate_bounds(filtered.len(), s.vault_page, 60)
             let (cols, w) = tile_columns(s, mut v, 176.0, 0.0)
-            tile_grid(mut v, "tiles", shown, cols) { mut v, i =>
-                let c = filtered[i].clone()
+            tile_grid(mut v, "tiles", end - start, cols) { mut v, i =>
+                let c = filtered[start + i].clone()
                 let props = penny.kit.TileProps {
                     title: c.name.clone()
                     sub: if c.favourite { "${c.category} · Favourite" } else { c.category.clone() }
@@ -380,6 +380,7 @@ pub fn draw_locker(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
                 }
                 penny.kit.art_tile(mut v, "lk_$i", penny.kit.Pic.none(), props, w, 200.0, .None)
             }
+            if pages > 1 { penny.kit.pager(mut v, "pager", penny.kit.PagerProps { page: s.vault_page, total_pages: pages, total_items: filtered.len() }, p, .VaultPrevPage, .VaultNextPage) }
         }
     }
 }
@@ -797,7 +798,7 @@ pub fn draw_eula(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
                     }
                 }
             }
-            penny.kit.button(mut v, "acc", if pending == 0 { "Accept pending EULAs" } else { "Accept pending EULAs ($pending)" }, .Primary, .Sm, p, .AcceptPendingEula)
+            penny.kit.button(mut v, "acc", if pending == 0 { "Open Epic's page" } else { "Open Epic's page" }, .Primary, .Sm, p, .AcceptPendingEula)
         }
     }
 }

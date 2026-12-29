@@ -88,6 +88,13 @@ pub fn bootstrap_state(program_folder: str) -> AppState needs { std.sys.Env, std
                 s.toast_message = "Your saved accounts could not be read, so nothing will be saved this time."
             }
         }
+        match try penny.platform.load_automation(dir) {
+            .Ok(saved) => use_automation(mut s, saved)
+            .Err(_) => {
+                s.toast_tone = .Warning
+                s.toast_message = "Your automations could not be read, so they are off."
+            }
+        }
         if penny.platform.old_app() is .Some(old) {
             for a in penny.platform.old_accounts(old) {
                 if !s.accounts.any({ b => b.id == a.id }) { s.old_accounts_waiting += 1 }
@@ -107,17 +114,7 @@ pub fn bootstrap_state(program_folder: str) -> AppState needs { std.sys.Env, std
         }
     }
 
-    // Inspect real .utoc tweak statuses if a Fortnite install path is configured.
-    if !s.settings.launch.install_path.trim().is_empty() {
-        let paks = std.path.join(std.path.join(std.path.join(s.settings.launch.install_path, "FortniteGame"), "Content"), "Paks")
-        let next_tweaks: Vec<penny.domain.FileTweakEntry> = []
-        let kinds: [penny.domain.FileTweakKind; 5] = [.Airstrike, .DevBuilds, .DevStairs, .TrapHeight, .WorkerPower]
-        for k in kinds {
-            next_tweaks.push(penny.platform.detect_tweak_state(paks, k))
-        }
-        s.file_tweaks = move next_tweaks
-    }
-
+    if !sample { s.addons = find_addons(assets_root, s.data_dir, s.settings.addons_on) }
     if sample { load_sample_files(mut s) }
 
     // Optional startup route/theme overrides (useful for headless GPU captures and jump-list launches).
@@ -134,6 +131,7 @@ pub fn bootstrap_state(program_folder: str) -> AppState needs { std.sys.Env, std
             s.account_hub_tab = .Rewind
         }
     }
+    load_shown_page(mut s, false)
     if std.sys.Env.var("PENNY_START_HEIGHT") is .Some(raw) {
         s.window_h = (std.num.parse_u64(raw.trim()) ?? 860).to_f32()
     }

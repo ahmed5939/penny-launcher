@@ -41,6 +41,12 @@ pub fn clear_account_data(mut s: AppState) {
     s.owned_llamas = []
     s.friends = []
     s.ranked = []
+    s.stowed = []
+    s.locker_items = []
+    s.library = []
+    s.eulas = []
+    s.agreement_page = ""
+    s.pages_ready.retain { k => k.ends_with(" ") }
     s.shop_offers = []
     s.selected_item_id = ""
     s.completed_alert_guids = []
@@ -101,6 +107,15 @@ fn submit_sign_in(mut s: AppState) {
 pub fn apply_reply(mut s: AppState, move reply: Reply) {
     match move reply {
         .Done => {}
+        .Acted { result } => finish_action(mut s, move result)
+        .Automated { report } => finish_automation(mut s, move report)
+        .PageLoaded { page } => show_page(mut s, move page)
+        .GameSettingsRead { settings, note, ok } => {
+            if settings is .Some(gs) { s.game_settings = gs }
+            notify(mut s, if ok { .Success } else { .Danger }, note)
+        }
+        .TweaksRead { tweaks, note, ok } => show_tweaks(mut s, tweaks, note, ok)
+        .AddonRan { id, page } => show_addon(mut s, id, move page)
         .Launched { name } => {
             s.launching = false
             notify(mut s, .Success, "Fortnite is starting as $name")

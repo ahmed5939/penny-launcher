@@ -1,0 +1,145 @@
+namespace penny
+
+/// What an add-on may read, handed over as a copy. It never gets a token, a secret or the network.
+pub struct AddonFacts {
+    pub accounts: Vec<penny.domain.Account> = []
+    pub quests: Vec<penny.domain.QuestEntry> = []
+    pub missions: Vec<penny.domain.MissionAlert> = []
+    pub items: Vec<penny.domain.StwItem> = []
+}
+
+/// What an add-on shows.
+@derive(Eq, Show)
+pub struct AddonPage {
+    pub title: str = ""
+    pub stats: Vec<(str, str)> = []
+    pub rows: Vec<(str, str)> = []
+    pub notice: str = ""
+    pub trouble: str = ""
+}
+
+@derive(std.Json)
+priv struct AddonFile {
+    name: str
+    version: str = "1.0.0"
+    author: str = ""
+    summary: str = ""
+    permissions: Vec<str> = []
+}
+
+/// Everything an add-on can ask to read.
+pub const ADDON_PERMISSIONS: [str; 4] = ["accounts", "quests", "missions", "items"]
+const MOST_ADDON_ROWS: u64 = 100
+const MOST_ADDON_TEXT: u64 = 200
+
+/// Add-ons that came with Penny, then the player's own from the `addons` folder.
+pub fn find_addons(assets_root: str, data_dir: str, on: Vec<str>) -> Vec<penny.domain.AddonInfo> needs { std.sys.Fs } {
+    let out: Vec<penny.domain.AddonInfo> = []
+    read_addons(std.path.join(assets_root, "addons"), true, on, mut out)
+    if !data_dir.is_empty() { read_addons(penny.platform.addons_dir(data_dir), false, on, mut out) }
+    out
+}
+
+priv fn read_addons(root: str, ours: bool, on: Vec<str>, mut out: Vec<penny.domain.AddonInfo>) needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(root) ?? [] { if entry.kind is .Dir { names.push(entry.name.clone()) } }
+    names.sort()
+    for id in names {
+        let folder = std.path.join(root, id)
+        let raw = std.sys.Fs.read_text(std.path.join(folder, "addon.json")) ?? ""
+        let info = match try std.json.decode<AddonFile>(raw) { .Ok(i) => move i, .Err(_) => continue }
+        // The player's own copy never replaces one that came with Penny.
+        let key = if ours { id.clone() } else { "own/$id" }
+        out.push(penny.domain.AddonInfo {
+            id: key.clone()
+            name: clip(info.name)
+            version: clip(info.version)
+            author: clip(info.author)
+            summary: clip(info.summary)
+            enabled: on.contains(key)
+            verified: ours
+            permissions: info.permissions.clone()
+            folder
+        })
+    }
+}
+
+/// Text from an add-on is shown short and on one line.
+priv fn clip(raw: str) -> str {
+    let one = std.text.replace(std.text.replace(raw, "\n", " "), "\r", " ")
+    if one.len() <= MOST_ADDON_TEXT { one } else { "${one[..one.floor_char_boundary(MOST_ADDON_TEXT)]}…" }
+}
+
+priv layer AddonHost(facts: AddonFacts, allowed: Vec<str>, page: std.sync.Shared<std.sync.Mutex<AddonPage>>): lua.Host {
+    fn call(name: str, args: [lua.Value]) -> Vec<lua.Value> fails { lua.Error } {
+        match name {
+            "accounts" | "quests" | "missions" | "items" => {
+                if !allowed.contains(name) { fail lua.Error.host("this add-on did not ask to read $name") }
+                [facts_table(facts, name)]
+            }
+            _ => {
+                let first = text_of(args, 0)
+                let second = text_of(args, 1)
+                std.sync.Shared.with_mutex(page) { mut p => match name {
+                    "title" => p.title = first
+                    "notify" => p.notice = first
+                    "stat" => if p.stats.len() < 6 { p.stats.push((first, second)) }
+                    "row" => if p.rows.len() < MOST_ADDON_ROWS { p.rows.push((first, second)) }
+                    _ => {}
+                } }
+                []
+            }
+        }
+    }
+    fn print(_line: str) {}
+}
+
+priv fn text_of(args: [lua.Value], at: u64) -> str {
+    if at >= args.len() { return "" }
+    if args[at].to_str() is .Some(s) { return clip(s) }
+    if args[at].as_num() is .Some(n) { return if n == std.f64.floor(n) { "${n.to_i64()}" } else { "$n" } }
+    ""
+}
+
+priv fn pair(key: str, value: lua.Value) -> lua.Entry { lua.Entry { key: lua.Value.from_str(key), value: value.clone() } }
+priv fn words(key: str, text: str) -> lua.Entry { pair(key, lua.Value.from_str(text)) }
+priv fn count(key: str, n: u64) -> lua.Entry { pair(key, lua.Value.Num(n.to_f64())) }
+
+priv fn facts_table(f: AddonFacts, what: str) -> lua.Value {
+    let rows: Vec<lua.Value> = []
+    match what {
+        // Names and totals only: ids and sign-ins stay out.
+        "accounts" => for a in f.accounts { rows.push(.Table([words("name", a.visible_name()), count("power", a.power_level), count("vbucks", a.vbucks)])) }
+        "quests" => for q in f.quests { rows.push(.Table([words("title", q.title), count("progress", q.progress), count("target", q.target), pair("daily", .Bool(q.is_daily)), count("vbucks", q.vbucks_reward)])) }
+        "missions" => for m in f.missions { rows.push(.Table([words("title", m.mission_type), words("zone", m.zone.label()), count("power", m.power_level), count("vbucks", m.vbucks), pair("done", .Bool(m.completed))])) }
+        _ => for i in f.items { rows.push(.Table([words("name", i.name), words("kind", i.kind.label()), words("rarity", i.rarity.label()), count("level", i.level), count("tier", i.tier.to_u64()), count("quantity", i.quantity)])) }
+    }
+    let entries: Vec<lua.Entry> = []
+    for i in 0..rows.len() { entries.push(lua.Entry { key: lua.Value.Num((i + 1).to_f64()), value: rows[i].clone() }) }
+    .Table(entries)
+}
+
+/// Runs an add-on once. It is stopped if it takes too long or too much memory, and can only read what it
+/// asked for and show text.
+pub fn run_addon_code(code: str, allowed: Vec<str>, facts: AddonFacts) -> AddonPage {
+    let page = std.sync.Shared.new_mutex(AddonPage {})
+    let failed = ""
+    provide { AddonHost(facts, allowed, page) } {
+        match try run_lua(code) { .Ok(_) => {}, .Err(e) => failed = e.message.clone() }
+    }
+    let out = std.sync.Shared.with_mutex(page) { mut p => p.clone() }
+    std.sync.Shared.release_mutex(move page)
+    if !failed.is_empty() { out.trouble = clip(failed) }
+    out
+}
+
+priv fn run_lua(code: str) needs { lua.Host } fails { lua.Error } {
+    let vm = lua.Vm.with_limits(lua.Limits { max_steps: 20_000_000, max_mem_bytes: 33_554_432 })?
+    for name in ["accounts", "quests", "missions", "items", "title", "notify", "stat", "row"] { vm.register_fn(name)? }
+    let _ = vm.eval_with_host(std.bytes.of_str(code))?
+}
+
+priv fn run_addon(folder: str, allowed: Vec<str>, facts: AddonFacts) -> AddonPage needs { std.sys.Fs } {
+    let code: Option<str> = try std.sys.Fs.read_text(std.path.join(folder, "main.lua"))
+    if code is .Some(text) { run_addon_code(text, allowed, facts) } else { AddonPage { trouble: "Its main.lua could not be read" } }
+}

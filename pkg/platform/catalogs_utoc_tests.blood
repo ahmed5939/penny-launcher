@@ -135,12 +135,12 @@ test "utoc parsing, needle scan, CityHash64 patch and revert roundtrip under Mem
         std.sys.Fs.write(utoc_path, utoc)?
 
         let before = detect_tweak_state(paks, .DevBuilds)
-        assert !before.enabled && before.backed_up
+        assert !before.enabled && before.status == "Off"
 
         // Activate tweak and verify .utoc CityHash64 was refreshed to the patched chunk hash.
         let applied = toggle_tweak_file(paks, .DevBuilds)?
         assert applied.enabled
-        assert applied.status.contains("CityHash64")
+        assert applied.status == "On"
 
         let ucas_after = std.sys.Fs.read(ucas_path)?
         let utoc_after = std.sys.Fs.read(utoc_path)?
@@ -183,7 +183,7 @@ test "utoc SHA-1 TOC v8 patch refreshes 20-byte digest under MemFs" {
 
         let applied = toggle_tweak_file(paks, .Airstrike)?
         assert applied.enabled
-        assert applied.status.contains("SHA-1")
+        assert applied.status == "On"
 
         let ucas_after = std.sys.Fs.read(ucas_path)?
         let utoc_after = std.sys.Fs.read(utoc_path)?

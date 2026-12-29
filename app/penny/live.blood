@@ -1,0 +1,320 @@
+namespace penny
+
+// What the buttons do with a real account. The sample data for screenshots has its own, in `update`.
+
+const AUTOMATION_TICK_SECS: i64 = 60
+const MOST_LEDGER_LINES: u64 = 500
+
+/// Handles the messages that reach Epic, the disk or an add-on. True when it did.
+fn handle_live(mut s: AppState, msg: Msg) -> bool {
+    match msg {
+        .Arm(what) => s.armed = what.clone()
+        .ConfirmRecycleItem => {
+            s.recycle_armed = false
+            if chosen_item(s) is .Some(it) { act(mut s, .Recycle { item_id: it.id, name: it.name }) }
+        }
+        .UpgradeSelectedItem => {
+            if chosen_item(s) is .Some(it) && penny.domain.item_upgrade_eligibility(it).can_level_up { act(mut s, .LevelUp { item_id: it.id, name: it.name, level: it.level + 1 }) }
+        }
+        .EvolveSelectedItem(material) => {
+            if chosen_item(s) is .Some(it) && penny.domain.item_upgrade_eligibility(it).can_evolve { act(mut s, .Evolve { item_id: it.id, name: it.name, level: it.level, tier: it.tier + 1, material: material }) }
+        }
+        .TransferSelectedItem => {
+            for it in s.stowed.clone() { if it.id == s.selected_item_id { act(mut s, .Transfer { item_id: it.id.clone(), name: it.name.clone(), quantity: it.quantity, to_storage: !it.in_storage }) } }
+        }
+        .SelectLoadout(index) => for l in s.loadouts.clone() { if l.index == index && !l.active { act(mut s, .UseLoadout { loadout_id: l.id.clone(), name: l.name.clone() }) } }
+        .RerollDailyQuest(id) => act(mut s, .Reroll { quest_id: id.clone() })
+        .OpenOwnedLlamas => act(mut s, .OpenLlamas { ceiling: s.open_llama_ceiling })
+        .ConsumeXpBoosts => act(mut s, .UseXpBoost)
+        .SendFriendRequest => {
+            let typed = s.add_friend_input.trim()
+            if !typed.is_empty() && act(mut s, .AddFriend { typed }) { s.add_friend_input = "" }
+        }
+        .SubmitTerminalCode(code) => {
+            let clean = code.trim()
+            if !clean.is_empty() && act(mut s, .TerminalCode { code: clean }) { s.terminal_code_input = "" }
+        }
+        .SubmitRedeemCode => redeem_everywhere(mut s)
+        .AcceptPendingEula => {
+            if s.agreement_page.is_empty() { notify(mut s, .Accent, "Nothing to accept") } else { act(mut s, .SettleAgreement { page: s.agreement_page.clone() }) }
+        }
+        .AddMatchmakingTrack => {
+            let typed = s.matchmaking_lookup_input.trim()
+            if !typed.is_empty() && act(mut s, .Track { typed }) { s.matchmaking_lookup_input = "" }
+        }
+        .ToggleAutoExpeditions => {
+            s.auto_expeditions.enabled = !s.auto_expeditions.enabled
+            automation_changed(mut s, s.auto_expeditions.enabled, "Auto-Expeditions")
+        }
+        .ToggleAutoLlamas => {
+            s.auto_llamas.enabled = !s.auto_llamas.enabled
+            automation_changed(mut s, s.auto_llamas.enabled, "Auto-Llamas")
+        }
+        .ToggleDailyReroll => {
+            s.daily_reroll.enabled = !s.daily_reroll.enabled
+            automation_changed(mut s, s.daily_reroll.enabled, "Daily reroll")
+        }
+        .ToggleQuestPins => {
+            s.quest_pins.enabled = !s.quest_pins.enabled
+            automation_changed(mut s, s.quest_pins.enabled, "Quest pins")
+        }
+        .ToggleMissionWatcher => {
+            s.mission_watcher.enabled = !s.mission_watcher.enabled
+            s.mission_watcher.status = if s.mission_watcher.enabled { .Connecting } else { .Stopped }
+            automation_changed(mut s, s.mission_watcher.enabled, "Mission watcher")
+        }
+        .SetAutoLlamaCeiling(c) => {
+            s.auto_llamas.recycle_ceiling = c
+            s.automation_dirty = true
+        }
+        .BumpMinVbucks => {
+            s.daily_reroll.min_vbucks = match s.daily_reroll.min_vbucks { 80 => 90, 90 => 130, _ => 80 }
+            s.automation_dirty = true
+        }
+        .ToggleTripOption(which) => {
+            match which {
+                0u8 => s.auto_expeditions.auto_collect = !s.auto_expeditions.auto_collect
+                1u8 => s.auto_expeditions.auto_dispatch = !s.auto_expeditions.auto_dispatch
+                2u8 => s.auto_expeditions.reward_filter_crafting = !s.auto_expeditions.reward_filter_crafting
+                3u8 => s.auto_expeditions.reward_filter_survivors = !s.auto_expeditions.reward_filter_survivors
+                4u8 => s.auto_expeditions.reward_filter_heroes = !s.auto_expeditions.reward_filter_heroes
+                _ => s.auto_expeditions.reward_filter_traps = !s.auto_expeditions.reward_filter_traps
+            }
+            s.automation_dirty = true
+        }
+        .AddCustomPin => {
+            let id = s.custom_pin_input.trim()
+            if id.is_empty() || s.quest_pins.custom_quest_ids.contains(id) { return true }
+            s.quest_pins.custom_quest_ids.push(id)
+            s.custom_pin_input = ""
+            s.automation_dirty = true
+        }
+        .RemoveCustomPin(id) => {
+            s.quest_pins.custom_quest_ids.retain { q => q != id }
+            s.automation_dirty = true
+        }
+        .AutomationTick => run_due_automations(mut s)
+        .SaveGameSettings => {
+            if s.game_settings_path.is_empty() {
+                notify(mut s, .Warning, "Fortnite's settings file was not found on this computer")
+            } else { s.outbox.push(.SaveGameSettings { path: s.game_settings_path.clone(), settings: s.game_settings }) }
+        }
+        .RestoreGameSettings => if !s.game_settings_path.is_empty() { s.outbox.push(.RestoreGameSettings { path: s.game_settings_path.clone() }) }
+        .ToggleFileTweak(kind) => {
+            if s.tweaks_busy { return true }
+            s.tweaks_busy = true
+            s.outbox.push(.ToggleTweak { folder: s.settings.launch.install_path.clone(), kind })
+        }
+        .ToggleAddon(id) => {
+            if s.settings.addons_on.contains(id) { s.settings.addons_on.retain { a => a != id } } else { s.settings.addons_on.push(id.clone()) }
+            for a in mut s.addons { if a.id == id { a.enabled = s.settings.addons_on.contains(id) } }
+            s.settings_dirty = true
+            run_addons(mut s)
+        }
+        .SetLeaderboard(metric) => {
+            s.leaderboard_metric = metric.clone()
+            s.leaderboards = []
+            load_shown_page(mut s, true)
+        }
+        // Presence needs a live connection to Epic's chat, which this version does not open.
+        .ToggleCustomPresence => notify(mut s, .Warning, "This does not work in the alpha yet. Nothing was changed.")
+        _ => return false
+    }
+    if !(msg is .Arm(_)) && !(msg is .AutomationTick) { s.armed = "" }
+    true
+}
+
+priv fn chosen_item(s: AppState) -> Option<penny.domain.StwItem> {
+    for it in s.items { if it.id == s.selected_item_id { return .Some(it.clone()) } }
+    .None
+}
+
+/// Queues a change for the account on screen. One at a time: a second click must not spend twice.
+priv fn act(mut s: AppState, move action: AccountAction) -> bool {
+    let .Some(account) = s.primary_account() else {
+        notify(mut s, .Warning, "Sign in first")
+        return false
+    }
+    if s.acting > 0 {
+        notify(mut s, .Accent, "Epic is still working on the last one")
+        return false
+    }
+    s.acting = 1
+    s.outbox.push(.Act { account, action })
+    true
+}
+
+priv fn redeem_everywhere(mut s: AppState) {
+    let code = std.text.replace(s.redeem_code_input.trim(), " ", "")
+    if code.is_empty() || s.acting > 0 { return }
+    for a in s.accounts.clone() {
+        if !s.scope.member_ids.contains(a.id) { continue }
+        s.acting += 1
+        s.outbox.push(.Act { account: a.clone(), action: .RedeemCode { code: code.clone() } })
+    }
+    if s.acting == 0 { notify(mut s, .Warning, "Sign in first") } else { s.redeem_code_input = "" }
+}
+
+/// Puts what came of an action on screen.
+priv fn finish_action(mut s: AppState, move r: ActionResult) {
+    if s.acting > 0 { s.acting -= 1 }
+    if r.sign_in_again { set_auth_status(mut s, r.account_id, .Expired) }
+    if !r.note.is_empty() { notify(mut s, if r.ok { .Success } else { .Danger }, r.note.clone()) }
+    add_to_ledger(mut s, r.ledger)
+    if r.terminal is .Some(t) { s.terminal_results.push(t.clone()) }
+    if r.redeemed is .Some(d) { s.redeem_results.push(d.clone()) }
+    if r.player is .Some(who) {
+        s.matchmaking.retain { m => m.account_id != who.account_id }
+        s.matchmaking.push(who.clone())
+    }
+    // Everything on screen came from before the change.
+    if r.reload && s.acting == 0 && is_on_screen(s, r.account_id) {
+        request_sync(mut s)
+        load_shown_page(mut s, true)
+    }
+}
+
+priv fn add_to_ledger(mut s: AppState, lines: Vec<penny.domain.RewardLedgerEntry>) {
+    if lines.is_empty() { return }
+    let all = lines.clone()
+    for old in s.rewards_ledger { if all.len() < MOST_LEDGER_LINES { all.push(old.clone()) } }
+    s.rewards_ledger = move all
+    s.ledger_dirty = true
+}
+
+// ── Automations ────────────────────────────────────────────────────────────
+
+pub fn AppState.automation(s: AppState) -> penny.domain.AutomationSettings {
+    penny.domain.AutomationSettings {
+        account_ids: s.automation_for.clone()
+        expeditions: s.auto_expeditions
+        llamas: s.auto_llamas
+        reroll: s.daily_reroll
+        pins: s.quest_pins.clone()
+        watcher: s.mission_watcher.clone()
+    }
+}
+
+pub fn use_automation(mut s: AppState, saved: penny.domain.AutomationSettings) {
+    s.automation_for = saved.account_ids.clone()
+    s.auto_expeditions = saved.expeditions
+    s.auto_llamas = saved.llamas
+    s.daily_reroll = saved.reroll
+    s.quest_pins = saved.pins.clone()
+    s.mission_watcher = saved.watcher.clone()
+    s.mission_watcher.status = if s.mission_watcher.enabled { .Connecting } else { .Stopped }
+}
+
+/// Automations run for the accounts that were in scope when one was last switched on, so choosing another
+/// account to look at never moves them.
+priv fn automation_changed(mut s: AppState, on: bool, name: str) {
+    s.automation_dirty = true
+    if !on {
+        notify(mut s, .Accent, "$name is off")
+        return
+    }
+    if s.scope.member_ids.is_empty() {
+        notify(mut s, .Warning, "Sign in first, then switch $name on")
+        return
+    }
+    s.automation_for = s.scope.member_ids.clone()
+    notify(mut s, .Success, "$name is on for ${automation_names(s)}")
+    run_due_automations(mut s)
+}
+
+pub fn automation_names(s: AppState) -> str {
+    let names: Vec<str> = []
+    for a in s.accounts { if s.automation_for.contains(a.id) { names.push(a.visible_name()) } }
+    if names.is_empty() { "no account" } else { std.text.join(names, ", ") }
+}
+
+priv fn run_due_automations(mut s: AppState) {
+    // Changes the player asked for go first, and two rounds must never overlap.
+    if s.automating || s.acting > 0 || s.data_dir.is_empty() || !s.automation().any_on() || s.automation_for.is_empty() { return }
+    s.automating = true
+    s.outbox.push(.Automate { accounts: s.accounts.clone(), want: s.automation(), data_dir: s.data_dir.clone(), assets_root: s.assets_root.clone() })
+}
+
+priv fn finish_automation(mut s: AppState, move r: AutomationReport) {
+    s.automating = false
+    if s.mission_watcher.enabled { s.mission_watcher.status = r.watcher }
+    add_to_ledger(mut s, r.ledger)
+    for note in r.notes { s.automation_notes.push(note.clone()) }
+    while s.automation_notes.len() > 20 { let _ = try s.automation_notes.remove(0) }
+    if !r.notes.is_empty() { notify(mut s, if r.went_wrong { .Warning } else { .Success }, r.notes[r.notes.len() - 1].clone()) }
+    if s.primary_account() is .Some(a) && r.changed.contains(a.id) { request_sync(mut s) }
+}
+
+// ── Pages that load by themselves ──────────────────────────────────────────
+
+/// Loads the page on screen when it needs something of its own. `again` asks even if it is here already.
+pub fn load_shown_page(mut s: AppState, again: bool) {
+    if s.sample { return }
+    if s.route is .FileTweaks && !s.tweaks_busy && (again || s.file_tweaks.is_empty()) {
+        s.tweaks_busy = true
+        s.outbox.push(.ReadTweaks { folder: s.settings.launch.install_path.clone() })
+        return
+    }
+    if s.route is .Addons { run_addons(mut s) }
+    let .Some(needs_account) = page_loads(s.route) else { return }
+    let account: Option<penny.domain.Account> = if needs_account { s.primary_account() } else { .None }
+    if needs_account && account.is_none() { return }
+    let key = page_key(s.route, if account is .Some(a) { a.id.clone() } else { "" })
+    if s.pages_loading.contains(key) || (!again && s.pages_ready.contains(key)) { return }
+    s.pages_loading.push(key)
+    s.page_trouble = ""
+    s.outbox.push(.LoadPage { route: s.route, account, metric: s.leaderboard_metric.clone() })
+}
+
+priv fn page_key(route: penny.domain.Route, account_id: str) -> str { "$route $account_id" }
+
+priv fn show_page(mut s: AppState, move page: PageData) {
+    let key = page_key(page.route, page.account_id)
+    s.pages_loading.retain { k => k != key }
+    // Another account came on screen while this was on its way.
+    if !page.account_id.is_empty() && !is_on_screen(s, page.account_id) { return }
+    if page.route == s.route { s.page_trouble = page.trouble.clone() }
+    if page.trouble.is_empty() && !s.pages_ready.contains(key) { s.pages_ready.push(key) }
+    if page.stowed is .Some(v) { s.stowed = v.clone() }
+    if page.locker is .Some(v) { s.locker_items = v.clone() }
+    if page.library is .Some(v) { s.library = v.clone() }
+    if page.free_games is .Some(v) { s.free_games = v.clone() }
+    if page.leaderboard is .Some(v) { s.leaderboards = v.clone() }
+    if page.islands is .Some(v) { s.islands = v.clone() }
+    if page.status is .Some(v) { s.server_status = v.clone() }
+    if page.agreements is .Some((list, link)) {
+        s.eulas = list.clone()
+        s.agreement_page = link.clone()
+    }
+}
+
+/// True while the page on screen waits for its own data.
+pub fn page_is_loading(s: AppState) -> bool {
+    if s.sample { return false }
+    if s.route is .FileTweaks { return s.tweaks_busy && s.file_tweaks.is_empty() }
+    let who = if page_loads(s.route) == .Some(true) { if s.primary_account() is .Some(a) { a.id.clone() } else { "" } } else { "" }
+    s.pages_loading.contains(page_key(s.route, who))
+}
+
+// ── Local files and add-ons ────────────────────────────────────────────────
+
+priv fn show_tweaks(mut s: AppState, tweaks: Vec<penny.domain.FileTweakEntry>, note: str, ok: bool) {
+    s.tweaks_busy = false
+    if tweaks.len() == 1 {
+        for t in mut s.file_tweaks { if t.kind == tweaks[0].kind { t = tweaks[0].clone() } }
+    } else if !tweaks.is_empty() { s.file_tweaks = tweaks.clone() }
+    if !note.is_empty() { notify(mut s, if ok { .Success } else { .Danger }, note.clone()) }
+}
+
+/// Runs every add-on that is on, with a fresh copy of what it may read.
+priv fn run_addons(mut s: AppState) {
+    for a in s.addons.clone() {
+        if !a.enabled { continue }
+        s.outbox.push(.RunAddon { addon: a.clone(), facts: AddonFacts { accounts: s.accounts.clone(), quests: s.quests.clone(), missions: s.alerts.clone(), items: s.items.clone() } })
+    }
+}
+
+priv fn show_addon(mut s: AppState, id: str, move page: AddonPage) {
+    if !page.notice.is_empty() && s.route is .Addons { notify(mut s, .Accent, page.notice.clone()) }
+    s.addon_pages.insert(id.clone(), move page)
+}

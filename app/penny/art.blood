@@ -212,7 +212,7 @@ priv fn wanted_art(s: AppState) -> Vec<ArtRequest> {
 priv fn want_item_art(s: AppState, mut want: Vec<ArtRequest>) {
     match s.route {
         .Heroes | .Schematics | .BackpackStorage | .Defenders => {
-            for it in s.items { want.push(ArtRequest { path: item_art_path(it.template_id, it.name), fit: .Icon { px: 260 } }) }
+            for it in if s.route is .BackpackStorage && !s.sample { s.stowed.clone() } else { s.items.clone() } { want.push(ArtRequest { path: item_art_path(it.template_id, it.name), fit: .Icon { px: 260 } }) }
         }
         .Survivors => {
             for sv in s.survivors { want.push(ArtRequest { path: survivor_art_path(sv.template_id), fit: .Original }) }

@@ -258,7 +258,13 @@ pub fn draw_vault_screen(
                         penny.kit.button(mut v, "lvl", "Level +1", .Primary, .Sm, p, .UpgradeSelectedItem)
                     }
                     if elig.can_evolve {
-                        penny.kit.button(mut v, "evo", "Evolve to Tier ${sel.tier + 1}", .Primary, .Sm, p, .EvolveSelectedItem)
+                        // From tier 3 a schematic becomes ore or crystal, and the choice is for good.
+                        if sel.kind is .Schematic && sel.tier == 3 {
+                            penny.kit.confirm_button(mut v, "evo_ore", "Evolve to Obsidian", "Confirm Obsidian", s.armed == "evo0", p, .Arm("evo0"), .EvolveSelectedItem(0i64))
+                            penny.kit.confirm_button(mut v, "evo_cry", "Evolve to Shadowshard", "Confirm Shadowshard", s.armed == "evo1", p, .Arm("evo1"), .EvolveSelectedItem(1i64))
+                        } else {
+                            penny.kit.confirm_button(mut v, "evo", "Evolve to tier ${sel.tier + 1}", "Confirm: evolve", s.armed == "evo0", p, .Arm("evo0"), .EvolveSelectedItem(0i64))
+                        }
                     }
                     if elig.can_recycle {
                         penny.kit.confirm_button(mut v, "recycle", "Recycle", "Confirm — recycles item", s.recycle_armed, p, .ArmRecycleItem, .ConfirmRecycleItem)
@@ -462,9 +468,10 @@ pub fn draw_backpack_storage(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Pale
         let bp_items: Vec<penny.domain.StwItem> = []
         let st_items: Vec<penny.domain.StwItem> = []
         let selected_opt: Option<penny.domain.StwItem> = .None
-        for i in 0..s.items.len() {
-            let it = s.items[i].clone()
-            if !(it.kind is .Weapon | .Resource) { continue }
+        let stacks = if s.sample { s.items.clone() } else { s.stowed.clone() }
+        for i in 0..stacks.len() {
+            let it = stacks[i].clone()
+            if s.sample && !(it.kind is .Weapon | .Resource) { continue }
             if it.id == s.selected_item_id {
                 selected_opt = .Some(it.clone())
             }
@@ -747,7 +754,7 @@ pub fn draw_quests(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
                             }
                         }
                         v.row("act", ui.Box { w: .Fixed { pt: 74.0 }, justify: .End }) { mut v =>
-                            if q.is_daily { penny.kit.button(mut v, "rr", "Reroll", .Secondary, .Sm, p, .RerollDailyQuest(q.id.clone())) }
+                            if q.is_daily { penny.kit.confirm_button(mut v, "rr", "Reroll", "Confirm", s.armed == q.id, p, .Arm(q.id.clone()), .RerollDailyQuest(q.id.clone())) }
                         }
                     }
                 }
@@ -790,7 +797,7 @@ pub fn draw_xp_boosts(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
             penny.kit.panel_header(mut v, "ph", "Target boosted XP", "${penny.domain.format_commas(xp.current_boosted_xp)} / ${penny.domain.format_commas(xp.target_xp)}", p)
             penny.kit.progress_bar(mut v, "bar", clamp_ratio(xp.current_boosted_xp.to_f32(), xp.target_xp.to_f32()), p.primary, p)
             v.row("btns", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                penny.kit.button_opt(mut v, "use", "Activate 1 Personal XP Boost", .Primary, .Md, xp.personal_available == 0, p, .ConsumeXpBoosts)
+                if xp.personal_available > 0 { penny.kit.confirm_button(mut v, "use", "Use one personal boost", "Confirm: use one", s.armed == "xp", p, .Arm("xp"), .ConsumeXpBoosts) }
                 penny.kit.pill(mut v, "step", "+${penny.domain.format_commas(xp.xp_per_boost)} XP / boost", p.teal, p)
             }
         }
@@ -896,7 +903,7 @@ pub fn draw_open_llamas(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) 
                 penny.kit.chip(mut v, "c_rare", "Rare & below", s.open_llama_ceiling is .Rare, p.primary, p, .SetOpenLlamaCeiling(.Rare))
                 penny.kit.chip(mut v, "c_epic", "Epic & below", s.open_llama_ceiling is .Epic, p.primary, p, .SetOpenLlamaCeiling(.Epic))
                 v.space()
-                penny.kit.button(mut v, "open", "Open 1 batch", .Primary, .Md, p, .OpenOwnedLlamas)
+                penny.kit.confirm_button(mut v, "open", "Open up to 25", "Confirm: open them", s.armed == "llamas", p, .Arm("llamas"), .OpenOwnedLlamas)
             }
         }
     }
@@ -906,6 +913,13 @@ pub fn draw_leaderboards(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette)
     penny.kit.page_header(mut v, "hdr", "Leaderboards", "Global Save the World rankings from PennyDB", penny.kit.HeaderBadges { beta: true, read_only: true }, p, .Some(.RefreshCurrent))
     penny.kit.panel(mut v, "lb", p) { mut v =>
         penny.kit.panel_header(mut v, "ph", "Top commanders", "${s.leaderboards.len()} ranked", p)
+        v.row("kinds", ui.Box { gap: 6.0 }) { mut v =>
+            penny.kit.chip(mut v, "m_pl", "Power", s.leaderboard_metric == "power_level", p.primary, p, .SetLeaderboard("power_level"))
+            penny.kit.chip(mut v, "m_lv", "Commander level", s.leaderboard_metric == "account_stw_level", p.primary, p, .SetLeaderboard("account_stw_level"))
+            penny.kit.chip(mut v, "m_cb", "Collection Book", s.leaderboard_metric == "stw_collectionbook_level", p.primary, p, .SetLeaderboard("stw_collectionbook_level"))
+            penny.kit.chip(mut v, "m_mp", "Missions played", s.leaderboard_metric == "stw_matches_played", p.primary, p, .SetLeaderboard("stw_matches_played"))
+            penny.kit.chip(mut v, "m_gd", "Gold", s.leaderboard_metric == "gold", p.primary, p, .SetLeaderboard("gold"))
+        }
         if s.leaderboards.is_empty() {
             penny.kit.empty_state(mut v, "empty", "No leaderboard entries loaded", "Refresh to pull the latest PennyDB rankings.", p)
         } else {

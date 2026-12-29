@@ -73,7 +73,10 @@ pub enum Msg {
     ArmRecycleItem
     ConfirmRecycleItem
     UpgradeSelectedItem
-    EvolveSelectedItem
+    /// The ore (0) or crystal (1) path, where a schematic has both.
+    EvolveSelectedItem(i64)
+    /// First press of a button that cannot be undone.
+    Arm(str)
     TransferSelectedItem
 
     // Survivor squads, loadouts, quests, sixth perks, codex, outpost, shop, llamas
@@ -108,6 +111,9 @@ pub enum Msg {
     ToggleQuestPins
     SetCustomPinInput(str)
     AddCustomPin
+    RemoveCustomPin(str)
+    ToggleTripOption(u8)
+    AutomationTick
     ToggleMissionWatcher
 
     // Account features
@@ -132,6 +138,7 @@ pub enum Msg {
     // Tools & Settings
     SetMatchmakingLookup(str)
     AddMatchmakingTrack
+    SetLeaderboard(str)
     SetIslandSearch(str)
     ToggleIslandWatchlist(str)
     SetInstallPathInput(str)
@@ -185,6 +192,26 @@ pub struct LoadedParts {
 pub struct AppState {
     /// Showing made-up data, where every button may play along.
     pub sample: bool = false
+    /// Changes to accounts sent and not answered yet.
+    pub acting: u64 = 0
+    /// The button waiting for its second press.
+    pub armed: str = ""
+    pub automating: bool = false
+    /// Accounts the automations run for.
+    pub automation_for: Vec<str> = []
+    pub automation_notes: Vec<str> = []
+    pub automation_dirty: bool = false
+    pub ledger_dirty: bool = false
+    pub pages_loading: Vec<str> = []
+    pub pages_ready: Vec<str> = []
+    /// Why the page on screen could not load.
+    pub page_trouble: str = ""
+    /// The backpack and Storm Shield storage.
+    pub stowed: Vec<penny.domain.StwItem> = []
+    pub agreement_page: str = ""
+    pub leaderboard_metric: str = "power_level"
+    pub tweaks_busy: bool = false
+    pub addon_pages: Map<str, AddonPage> = Map.new()
     // Background work
     pub sign_in: SignInStep = .Idle
     /// Jobs to hand to the worker after this update.
@@ -809,26 +836,10 @@ priv fn notify(mut s: AppState, tone: penny.domain.Tone, move message: str) {
     s.toast_message = move message
 }
 
-/// Buttons that would change the account, the game or an automation but do not reach Epic or the
-/// disk yet. Outside the sample data they must never claim to have done something.
-fn is_not_connected(msg: Msg) -> bool {
-    match msg {
-        .ArmRecycleItem | .ConfirmRecycleItem | .UpgradeSelectedItem | .EvolveSelectedItem | .TransferSelectedItem
-        | .SelectLoadout(_) | .RerollDailyQuest(_) | .OpenOwnedLlamas | .ConsumeXpBoosts
-        | .ToggleAutoExpeditions | .ToggleAutoLlamas | .ToggleDailyReroll | .ToggleQuestPins | .AddCustomPin | .ToggleMissionWatcher
-        | .SendFriendRequest | .ToggleCustomPresence | .SubmitTerminalCode(_) | .SubmitRedeemCode | .AcceptPendingEula
-        | .AddMatchmakingTrack | .SaveGameSettings | .RestoreGameSettings | .ToggleFileTweak(_) | .ToggleAddon(_) => true
-        _ => false
-    }
-}
-
 /// Pure deterministic UI state reducer invoked by Blood's native event loop.
 pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if !(msg is .DriftEmbers) && !(msg is .CheckArt) { s.revision += 1 }
-    if !s.sample && is_not_connected(msg) {
-        notify(mut s, .Warning, "This does not work in the alpha yet. Nothing was changed.")
-        return
-    }
+    if !s.sample && handle_live(mut s, msg) { return }
     match move msg {
         .Navigate(route) => {
             s.route = route
@@ -836,14 +847,20 @@ pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.palette_open = false
             s.recycle_armed = false
             s.remove_account_armed = false
+            s.armed = ""
+            s.page_trouble = ""
             s.vault_page = 0
+            load_shown_page(mut s, false)
         }
         .SelectArea(area) => {
             s.moved_page = true
             s.route = penny.domain.area_landing(area, !s.accounts.is_empty())
             s.recycle_armed = false
             s.remove_account_armed = false
+            s.armed = ""
+            s.page_trouble = ""
             s.vault_page = 0
+            load_shown_page(mut s, false)
         }
         .ToggleSidebar => s.sidebar_open = !s.sidebar_open
         .ToggleFriendsDrawer => s.friends_drawer_open = !s.friends_drawer_open
@@ -858,6 +875,9 @@ pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .ClosePalette => s.palette_open = false
         .PaletteQuery(q) => s.palette_query = move q
         .RefreshCurrent => {
+            let own_data = page_loads(s.route).is_some() || s.route is .Addons
+            load_shown_page(mut s, true)
+            if own_data { return }
             if s.primary_account().is_none() {
                 notify(mut s, .Accent, "Sign in to load your account")
             } else if !s.syncing {
@@ -875,6 +895,7 @@ pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.vault_page = 0
             clear_account_data(mut s)
             request_sync(mut s)
+            load_shown_page(mut s, true)
         }
         .ToggleScopedAccount(id) => {
             s.scope.toggle_member(id)
@@ -995,7 +1016,9 @@ pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             if !note.is_empty() { notify(mut s, .Success, move note) }
         }
-        .EvolveSelectedItem => {
+        .Arm(what) => s.armed = move what
+        .RemoveCustomPin(_) | .ToggleTripOption(_) | .AutomationTick | .SetLeaderboard(_) => {}
+        .EvolveSelectedItem(_) => {
             let note = ""
             let target_id = s.selected_item_id.clone()
             for it in mut s.items {
@@ -1182,7 +1205,7 @@ pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .SetPresenceStatus(st) => s.presence.status = st
         .SetPresenceMessage(m) => s.presence.message = move m
         .SetPresencePlaylist(pl) => s.presence.playlist = move pl
-        .SetLockerSearch(q) => s.locker_search = move q
+        .SetLockerSearch(q) => { s.locker_search = move q; s.vault_page = 0 }
         .SetTerminalCodeInput(c) => s.terminal_code_input = move c
         .SubmitTerminalCode(code) => {
             let clean = code.trim()

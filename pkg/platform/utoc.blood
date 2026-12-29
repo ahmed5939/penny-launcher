@@ -499,59 +499,53 @@ priv fn find_chunk_index(chunks: [TocChunk], patch_offset: u64) -> Option<u64> {
     .None
 }
 
-/// Inspects `paks_dir` to determine whether `kind` is currently active, ready, or missing.
+const SCAN_BYTES: u64 = 4_194_304
+
+/// Where each needle first appears in a file, read a piece at a time: these files are gigabytes.
+priv fn scan_file(path: str, original: [u8], patched: [u8]) -> (Option<u64>, Option<u64>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let keep = std.num.max<u64>(original.len(), patched.len()) - 1
+    let window = std.bytes.Bytes.new()
+    let at: u64 = 0
+    let start: u64 = 0
+    loop {
+        let got = std.sys.Fs.read_at(fd, at, SCAN_BYTES, mut window)?
+        if got == 0 { return (.None, .None) }
+        at += got
+        if find_byte_needle(window.view_of(), patched) is .Some(o) { return (.None, .Some(start + o)) }
+        if find_byte_needle(window.view_of(), original) is .Some(o) { return (.Some(start + o), .None) }
+        // The end of this piece may hold the start of a needle.
+        let have = window.len()
+        let tail = window.view_of()[have - std.num.min<u64>(keep, have)..].to_vec()
+        start = at - tail.len()
+        window = std.bytes.Bytes.from_vec(tail)
+    }
+}
+
+/// Says whether `kind` is active, ready or missing in `paks_dir`.
 pub fn detect_tweak_state(paks_dir: str, kind: penny.domain.FileTweakKind) -> penny.domain.FileTweakEntry needs { std.sys.Fs } {
     let spec = tweak_spec(kind)
+    let entry = penny.domain.FileTweakEntry { kind }
     if !spec.supported {
-        return penny.domain.FileTweakEntry {
-            kind
-            enabled: false
-            backed_up: false
-            status: spec.summary
+        entry.status = "Not available"
+        return entry
+    }
+    let path = std.path.join(paks_dir, spec.chunk_file)
+    if !(std.sys.Fs.exists(path) ?? false) {
+        entry.status = "The game file was not found"
+        return entry
+    }
+    match try scan_file(path, spec.original_needle, spec.patched_needle) {
+        .Ok((_, .Some(_))) => {
+            entry.enabled = true
+            entry.status = "On"
         }
+        .Ok((.Some(_), _)) => entry.status = "Off"
+        .Ok(_) => entry.status = "Does not fit this version of Fortnite"
+        .Err(_) => entry.status = "The game file could not be read"
     }
-    let ucas_path = std.path.join(paks_dir, spec.chunk_file)
-    if !(std.sys.Fs.exists(ucas_path) ?? false) {
-        return penny.domain.FileTweakEntry {
-            kind
-            enabled: false
-            backed_up: false
-            status: "${spec.chunk_file} not found"
-        }
-    }
-    let ucas_bytes = match try std.sys.Fs.read(ucas_path) {
-        .Ok(b) => move b
-        .Err(_) => return penny.domain.FileTweakEntry {
-            kind
-            enabled: false
-            backed_up: false
-            status: "Could not read ${spec.chunk_file}"
-        }
-    }
-    let utoc_path = utoc_path_for(ucas_path)
-    let has_utoc = std.sys.Fs.exists(utoc_path) ?? false
-    if find_byte_needle(ucas_bytes, spec.patched_needle).is_some() {
-        return penny.domain.FileTweakEntry {
-            kind
-            enabled: true
-            backed_up: has_utoc
-            status: "Active (${spec.chunk_file})"
-        }
-    }
-    if find_byte_needle(ucas_bytes, spec.original_needle).is_some() {
-        return penny.domain.FileTweakEntry {
-            kind
-            enabled: false
-            backed_up: has_utoc
-            status: "Ready (${spec.chunk_file})"
-        }
-    }
-    penny.domain.FileTweakEntry {
-        kind
-        enabled: false
-        backed_up: has_utoc
-        status: "Target signature not found in ${spec.chunk_file}"
-    }
+    entry
 }
 
 priv fn patch_utoc_chunk_hash(
@@ -602,25 +596,20 @@ pub fn toggle_tweak_file(paks_dir: str, kind: penny.domain.FileTweakKind) -> pen
         fail Error.Io { path: utoc_path, detail: "Paired .utoc file not found next to ${spec.chunk_file}" }
     }
 
-    let ucas_bytes = try {
-        std.sys.Fs.read(ucas_path)?
-    } catch {
-        e => fail Error.Io { path: ucas_path.clone(), detail: "$e" }
-    }
     let utoc_bytes = try {
         std.sys.Fs.read(utoc_path)?
     } catch {
         e => fail Error.Io { path: utoc_path.clone(), detail: "$e" }
     }
+    let found = try { scan_file(ucas_path, spec.original_needle, spec.patched_needle)? } catch { e => fail Error.Io { path: ucas_path.clone(), detail: "$e" } }
 
     let patch_offset: u64 = 0
     let next_enabled = false
     let replacement: Vec<u8> = []
-    if find_byte_needle(ucas_bytes, spec.patched_needle) is .Some(off) {
+    if found.1 is .Some(off) {
         patch_offset = off
-        next_enabled = false
         replacement = spec.original_needle.clone()
-    } else if find_byte_needle(ucas_bytes, spec.original_needle) is .Some(off) {
+    } else if found.0 is .Some(off) {
         patch_offset = off
         next_enabled = true
         replacement = spec.patched_needle.clone()
@@ -636,48 +625,31 @@ pub fn toggle_tweak_file(paks_dir: str, kind: penny.domain.FileTweakKind) -> pen
     if patch_offset + replacement.len() > chunk.offset + chunk.length {
         fail Error.Decode { detail: "Patch range crosses an IoStore chunk boundary" }
     }
-    if chunk.offset + chunk.length > ucas_bytes.len() {
-        fail Error.Decode { detail: "Chunk bounds exceed .ucas file size" }
-    }
     if !is_chunk_uncompressed(chunk, layout.blocks) {
         fail Error.Decode { detail: "Affected IoStore chunk is compressed and cannot be patched safely" }
     }
 
-    let original_ucas = ucas_bytes.clone()
-    for i in 0..replacement.len() {
-        ucas_bytes[patch_offset + i] = replacement[i]
-    }
+    let fd = try { std.sys.Fs.open(ucas_path, .ReadWrite)? } catch { _ => fail Error.Io { path: ucas_path.clone(), detail: "The file is in use. Close Fortnite and try again." } }
+    defer std.sys.Fs.close_quiet(move fd)
+    let data = try { std.sys.Fs.read_exact_at(fd, chunk.offset, chunk.length)? } catch { e => fail Error.Io { path: ucas_path.clone(), detail: "$e" } }
+    let within = patch_offset - chunk.offset
+    let original = data[within..within + replacement.len()].to_vec()
+    for i in 0..replacement.len() { data[within + i] = replacement[i] }
+    let _ = patch_utoc_chunk_hash(mut utoc_bytes, layout, chunk_idx, data.view_of())?
 
-    let hash_label = patch_utoc_chunk_hash(
-        mut utoc_bytes,
-        layout,
-        chunk_idx,
-        ucas_bytes[chunk.offset..chunk.offset + chunk.length],
-    )?
-
-    try {
-        std.sys.Fs.write(ucas_path, ucas_bytes)?
-    } catch {
-        e => fail Error.Io { path: ucas_path.clone(), detail: "$e" }
-    }
-
-    let utoc_write = try std.sys.Fs.write(utoc_path, utoc_bytes)
-    if utoc_write is .Err(err) {
-        // Restore original .ucas bytes so the container is never left half-patched.
-        if (try std.sys.Fs.write(ucas_path, original_ucas)) is .Err(restore_err) {
-            fail Error.Io {
-                path: utoc_path
-                detail: "Failed to write .utoc ($err) and failed to restore .ucas ($restore_err)"
-            }
-        }
+    write_piece(fd, patch_offset, replacement, ucas_path)?
+    if (try std.sys.Fs.write_atomic(utoc_path, utoc_bytes)) is .Err(err) {
+        // Put the bytes back, so the two files never disagree.
+        write_piece(fd, patch_offset, original, ucas_path)?
         fail Error.Io { path: utoc_path, detail: "$err" }
     }
 
-    let action = if next_enabled { "Activated" } else { "Reverted" }
-    penny.domain.FileTweakEntry {
-        kind
-        enabled: next_enabled
-        backed_up: true
-        status: "${action} (TOC ${hash_label} refreshed)"
+    penny.domain.FileTweakEntry { kind, enabled: next_enabled, backed_up: false, status: if next_enabled { "On" } else { "Off" } }
+}
+
+priv fn write_piece(fd: std.os.Fd, at: u64, bytes: [u8], path: str) needs { std.sys.Fs } fails { Error } {
+    match try std.sys.Fs.write_at(fd, at, bytes) {
+        .Ok(n) if n == bytes.len() => {}
+        _ => fail Error.Io { path: path.clone(), detail: "The change could not be written" }
     }
 }

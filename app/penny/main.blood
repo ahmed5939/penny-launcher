@@ -122,7 +122,7 @@ priv fn run_cli(args: Vec<str>, here: str) -> u8 needs { std.sys.Env, std.sys.Fs
             0
         }
         "--help" | "-h" | "help" => {
-            std.sys.Stdio.write_out("Penny v${penny.domain.APP_VERSION} — Native Blood Fortnite Save the World Launcher\n\nUsage:\n  penny                         Open the native GPU desktop window\n  penny --version               Print version\n  penny routes                  List all 53 native screens\n  penny power [FORT]            Estimate Homebase Power from per-stat squad F.O.R.T.\n  penny catalogs                Print loaded asset catalog counts\n  penny bring-over              Copy the accounts saved by the old Electron app\n  penny check-ini <file>        Inspect a Fortnite GameUserSettings.ini file\n  penny status [file]           Show Epic Games Statuspage & Lightswitch health\n")?
+            std.sys.Stdio.write_out("Penny v${penny.domain.APP_VERSION} — Native Blood Fortnite Save the World Launcher\n\nUsage:\n  penny                         Open the native GPU desktop window\n  penny --version               Print version\n  penny routes                  List all 53 native screens\n  penny power [FORT]            Estimate Homebase Power from per-stat squad F.O.R.T.\n  penny catalogs                Print loaded asset catalog counts\n  penny bring-over              Copy the accounts saved by the old Electron app\n  penny check                   Read every page of the saved account, changing nothing\n  penny check-ini <file>        Inspect a Fortnite GameUserSettings.ini file\n  penny status [file]           Show Epic Games Statuspage & Lightswitch health\n")?
             0
         }
         _ => {
@@ -149,6 +149,7 @@ priv fn describe_shell(s: AppState, mut sh: ui.app.Shell<WinId, Msg>) {
     if s.sign_in is .WaitingForBrowser { login } {
         sh.every("quick-login", std.time.millis(login.interval_secs.to_i64() * 1000), .CheckQuickLogin)
     }
+    if !s.sample && s.automation().any_on() { sh.every("automation", std.time.millis(AUTOMATION_TICK_SECS * 1000), .AutomationTick) }
     if s.overlay_open {
         sh.window(.Overlay, "Penny Quest Overlay", 360.0, 260.0)
         sh.on_close(.ToggleOverlay)
@@ -185,13 +186,13 @@ pub fn main() -> u8 {
         // Its own keyring item, so a check never touches the key real sign-ins use.
         return provide { http.Client.Host, penny.secrets.Store.System("doctor", "") } { run_doctor(words[1..]) }
     }
-    if words.len() > 0 && (words[0] == "sign-in" || words[0] == "sync" || words[0] == "play" || words[0] == "bring-over") {
+    if words.len() > 0 && (words[0] == "sign-in" || words[0] == "sync" || words[0] == "play" || words[0] == "bring-over" || words[0] == "check") {
         let s = provide { std.sys.Host } { bootstrap_state(here) }
         let names = provide { std.sys.Host } { load_item_catalog(s.assets_root) }
         let key_dir = s.data_dir.clone()
         return provide { http.Client.Host, penny.secrets.Store.System(KEY_SLOT, key_dir) } {
             provide { std.sys.Env.Snapshot } {
-                if words[0] == "sync" { run_sync(mut s, names) } else if words[0] == "play" { run_play(mut s, names) } else if words[0] == "bring-over" { run_bring_over(mut s, names) } else { run_sign_in(mut s, names) }
+                if words[0] == "sync" { run_sync(mut s, names) } else if words[0] == "play" { run_play(mut s, names) } else if words[0] == "bring-over" { run_bring_over(mut s, names) } else if words[0] == "check" { run_check(s, names) } else { run_sign_in(mut s, names) }
             }
         }
     }
@@ -267,6 +268,8 @@ priv fn run_window(
     while runner.next(mut state, describe_shell, draw_window, update) {
         if runner.open_error_count() > 0 { break }
         let redraw = false
+        // Saved first, so a job never runs on settings the disk does not have.
+        if save_if_changed(mut state) { redraw = true }
         hand_over(mut state, jobs)
         while replies.try_recv() is .Ok(reply) {
             take_reply(mut state, move reply)

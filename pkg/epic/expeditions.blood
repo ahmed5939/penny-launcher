@@ -1,0 +1,313 @@
+namespace penny.epic
+
+/// The game's own numbers for expeditions, read from `assets/data/expeditions`.
+pub struct ExpeditionRules {
+    /// Hero power by `sr_t05` and level.
+    power: Map<str, u64>
+    minutes: Map<str, u64>
+    targets: Map<str, u64>
+    needs: Map<str, HeroNeed>
+}
+
+/// What one slot of an expedition asks for, and what a matching hero is worth in it.
+@derive(Eq, Show)
+pub struct HeroNeed {
+    pub class: str = ""
+    pub rarities: Vec<str> = []
+    pub worth: f64 = 1.0
+}
+
+pub fn read_expedition_rules(data_json: str, power_json: str) -> ExpeditionRules fails { Error } {
+    let rules = ExpeditionRules { power: Map.new(), minutes: Map.new(), targets: Map.new(), needs: Map.new() }
+    match mcp_parse_json(power_json)? {
+        .Object { keys, values } => for i in 0..keys.len() {
+            // Keys look like `_sr_t05`.
+            let hero = std.text.trim_matches(keys.get(i), "_")
+            match values.get(i) {
+                .Object { keys: levels, values: amounts } => for j in 0..levels.len() { rules.power.insert("$hero:${levels.get(j)}", amounts.get(j).as_u64() ?? 0) }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    let data = mcp_parse_json(data_json)?
+    if data.get_view("attributes") is .Some(all) {
+        match all {
+            .Object { keys, values } => for i in 0..keys.len() {
+                let id = penny.domain.to_ascii_lower(keys.get(i))
+                rules.minutes.insert(id.clone(), mcp_u64(values.get(i), "expedition_duration_minutes", 0))
+                rules.targets.insert(id, mcp_u64(values.get(i), "expedition_max_target_power", 0))
+            }
+            _ => {}
+        }
+    }
+    if data.get_view("criteriaRequirements") is .Some(all) {
+        match all {
+            .Object { keys, values } => for i in 0..keys.len() {
+                let need = HeroNeed { worth: mcp_f64(values.get(i), "ModValue", 1.0) }
+                if values.get(i).get_view("requirements") is .Some(r) {
+                    need.class = mcp_str(r, "class")
+                    if r.get_view("rarity") is .Some(list) { need.rarities = strings(list) }
+                }
+                rules.needs.insert(keys.get(i).clone(), move need)
+            }
+            _ => {}
+        }
+    }
+    rules
+}
+
+pub fn ExpeditionRules.minutes_for(r: ExpeditionRules, it: OwnedItem) -> u64 {
+    if it.minutes > 0 { return it.minutes }
+    r.minutes.get_cloned(penny.domain.to_ascii_lower(it.template_id)) ?? 0
+}
+
+pub fn ExpeditionRules.target_for(r: ExpeditionRules, it: OwnedItem) -> u64 {
+    if it.target_power > 0 { return it.target_power }
+    r.targets.get_cloned(penny.domain.to_ascii_lower(it.template_id)) ?? 0
+}
+
+/// `Survivors`, `Heroes`, `Traps`, `Weapons` or `Materials`.
+pub fn expedition_category(template_id: str) -> str {
+    let low = penny.domain.to_ascii_lower(template_id)
+    for (part, kind) in [
+        ("survivorscouting", "Survivors"), ("managers", "Survivors"), ("peoplerun", "Survivors"), ("heroes", "Heroes"),
+        ("traprun", "Traps"), ("traps", "Traps"), ("weapons", "Weapons"), ("supplyrun", "Materials"), ("craftingrun", "Materials"),
+        ("resourcerun", "Materials"), ("miningore", "Materials"), ("choppingwood", "Materials"),
+    ] { if low.contains(part) { return kind.clone() } }
+    ""
+}
+
+/// Heroes to send, in slot order, and the vehicle squad they go in.
+@derive(Eq, Show)
+pub struct Team {
+    pub heroes: Vec<str>
+    pub squad: str
+    pub power: u64
+    pub target: u64
+}
+
+@derive(Eq, Show)
+priv struct Hero { id: str, power: u64, rarity: str, class: str }
+
+priv struct Vehicle { node: str, suffix: str, mode: str, seats: u64 }
+
+const VEHICLES: [Vehicle; 6] = [
+    Vehicle { node: "dirtbike", suffix: "One", mode: "land", seats: 3 },
+    Vehicle { node: "truck", suffix: "Two", mode: "land", seats: 5 },
+    Vehicle { node: "rowboat", suffix: "Three", mode: "sea", seats: 4 },
+    Vehicle { node: "speedboat", suffix: "Four", mode: "sea", seats: 5 },
+    Vehicle { node: "propplane", suffix: "Five", mode: "air", seats: 3 },
+    Vehicle { node: "helicopter", suffix: "Six", mode: "air", seats: 4 },
+]
+
+/// Only the strongest free heroes are tried, which keeps the search short.
+const HEROES_TRIED: u64 = 12
+
+/// The smallest team that reaches the target, or the strongest that comes close. None when no team
+/// reaches `floor_percent`, or the expedition asks for something Penny does not know.
+pub fn pick_team(inv: Inventory, rules: ExpeditionRules, trip: OwnedItem, floor_percent: u64) -> Option<Team> {
+    let target = rules.target_for(trip)
+    if target == 0 { return .None }
+    let needs: Vec<HeroNeed> = []
+    for c in trip.criteria {
+        let .Some(n) = rules.needs.get_cloned(c) else { return .None }
+        needs.push(move n)
+    }
+    let where_to = "${trip.slot_id} ${penny.domain.to_ascii_lower(trip.template_id)}"
+    let mode = if where_to.contains(".air.") || where_to.contains("_air_") { "air" } else if where_to.contains(".sea.") || where_to.contains("_sea_") { "sea" } else { "land" }
+    let heroes = free_heroes(inv, rules)
+    let best: Option<Team> = .None
+    for vehicle in VEHICLES {
+        if vehicle.mode != mode { continue }
+        let squad = "Squad_Expedition_ExpeditionSquad${vehicle.suffix}"
+        let seats = seats_unlocked(inv, vehicle)
+        if seats == 0 || is_away(inv, squad) { continue }
+        let picked: Vec<u64> = []
+        try_teams(heroes, needs, 0, seats, mut picked, squad, target, mut best)
+    }
+    if best is .Some(t) && t.power * 100 >= target * floor_percent { best } else { .None }
+}
+
+priv fn seats_unlocked(inv: Inventory, vehicle: Vehicle) -> u64 {
+    let seats: u64 = 0
+    for it in inv.items {
+        let low = penny.domain.to_ascii_lower(it.template_id)
+        if !low.starts_with("homebasenode:questreward_expedition_${vehicle.node}") { continue }
+        let digits = std.text.trim_matches(std.text.replace(low, "homebasenode:questreward_expedition_${vehicle.node}", ""), "_")
+        seats = std.num.max<u64>(seats, std.num.parse_u64(digits) ?? vehicle.seats)
+    }
+    std.num.min<u64>(seats, vehicle.seats)
+}
+
+priv fn is_away(inv: Inventory, squad: str) -> bool {
+    let want = penny.domain.to_ascii_lower(squad)
+    for it in inv.items { if it.template_id.starts_with("Expedition:") && !it.ends_at.is_empty() && penny.domain.to_ascii_lower(it.squad_id) == want { return true } }
+    false
+}
+
+priv fn free_heroes(inv: Inventory, rules: ExpeditionRules) -> Vec<Hero> {
+    let out: Vec<Hero> = []
+    for it in inv.items {
+        if !it.template_id.starts_with("Hero:") || it.in_use { continue }
+        let low = penny.domain.to_ascii_lower(it.template_id)
+        let parts = std.text.split(low, "_")
+        if parts.len() < 2 { continue }
+        let rarity = parts[parts.len() - 2].clone()
+        let power = rules.power.get_cloned("${rarity}_${parts[parts.len() - 1]}:${it.level}") ?? 0
+        if power == 0 { continue }
+        let class = ""
+        for c in ["ninja", "outlander", "constructor", "commando"] { if low.contains("hid_$c") { class = c.clone() } }
+        out.push(Hero { id: it.id.clone(), power, rarity, class })
+    }
+    out.sort_by_key { h => std.u64.MAX - h.power }
+    out.truncate(std.num.min<u64>(HEROES_TRIED, out.len()))
+    out
+}
+
+priv fn try_teams(heroes: Vec<Hero>, needs: Vec<HeroNeed>, from_hero: u64, seats: u64, mut picked: Vec<u64>, squad: str, target: u64, mut best: Option<Team>) {
+    if picked.len() >= std.num.max<u64>(1, needs.len()) {
+        let order: Vec<u64> = []
+        seat_heroes(heroes, needs, picked, mut order, 0.0, squad, target, mut best)
+    }
+    if picked.len() >= seats { return }
+    for i in from_hero..heroes.len() {
+        picked.push(i)
+        try_teams(heroes, needs, i + 1, seats, mut picked, squad, target, mut best)
+        picked.truncate(picked.len() - 1)
+    }
+}
+
+/// Fills the special slots in every possible way, so a picky slot is not robbed by an easy one.
+priv fn seat_heroes(heroes: Vec<Hero>, needs: Vec<HeroNeed>, picked: Vec<u64>, mut order: Vec<u64>, bonus: f64, squad: str, target: u64, mut best: Option<Team>) {
+    if order.len() == needs.len() {
+        let sum: u64 = 0
+        let ids: Vec<str> = []
+        for i in order { ids.push(heroes[i].id.clone()) }
+        for i in picked {
+            sum += heroes[i].power
+            if !order.contains(i) { ids.push(heroes[i].id.clone()) }
+        }
+        let power = sum + bonus.to_u64()
+        if is_better(power, ids.len(), target, best) { best = .Some(Team { heroes: ids, squad: squad.clone(), power, target }) }
+        return
+    }
+    let need = needs[order.len()].clone()
+    for i in picked {
+        if order.contains(i) { continue }
+        if !need.class.is_empty() && heroes[i].class != need.class { continue }
+        if !need.rarities.is_empty() && !need.rarities.contains(heroes[i].rarity) { continue }
+        order.push(i)
+        seat_heroes(heroes, needs, picked, mut order, bonus + heroes[i].power.to_f64() * (need.worth - 1.0), squad, target, mut best)
+        order.truncate(order.len() - 1)
+    }
+}
+
+priv fn is_better(power: u64, size: u64, target: u64, best: Option<Team>) -> bool {
+    let .Some(b) = best else { return true }
+    let now = std.num.min<u64>(power, target)
+    let was = std.num.min<u64>(b.power, target)
+    if now != was { return now > was }
+    if size != b.heroes.len() { return size < b.heroes.len() }
+    power < b.power
+}
+
+// ── Sending and collecting ─────────────────────────────────────────────────
+
+@derive(std.Json)
+priv struct Collect {
+    @std.Json(rename: "expeditionId") id: str
+    @std.Json(rename: "expeditionTemplate") template: str
+}
+@derive(std.Json)
+priv struct Send {
+    @std.Json(rename: "expeditionId") id: str
+    @std.Json(rename: "squadId") squad: str
+    @std.Json(rename: "itemIds") heroes: Vec<str>
+    @std.Json(rename: "slotIndices") slots: Vec<u64>
+}
+
+/// What one round of expeditions did.
+pub struct Trips {
+    pub collected: u64 = 0
+    pub sent: Vec<str> = []
+    pub haul: Haul = Haul {}
+}
+
+/// Which expeditions to send out.
+@derive(Eq, Show)
+pub struct TripPlan {
+    pub collect: bool = true
+    pub send: bool = false
+    /// Categories from [[expedition_category]].
+    pub kinds: Vec<str> = []
+    pub floor_percent: u64 = 80
+}
+
+const MOST_TRIPS: u64 = 6
+
+/// Collects what is back and sends new teams. `now` is the time as Epic writes it.
+pub fn run_expeditions(id: str, token: str, rules: ExpeditionRules, plan: TripPlan, now: str) -> Trips needs { http.Client } fails { NotDone } {
+    // Epic only replaces expired offers when asked.
+    if (try mcp_call(id, token, .RefreshExpeditions, .Campaign, "{}")) is .Err(e) { fail read_failed(e) }
+    let out = Trips {}
+    let inv = fresh_inventory(id, token)?
+    if plan.collect {
+        for trip in inv.items {
+            if !is_back(trip, now) { continue }
+            match try change(id, token, .CollectExpedition, .Campaign, std.json.encode(Collect { id: trip.id.clone(), template: trip.template_id.clone() })) {
+                .Ok(answer) => {
+                    out.collected += 1
+                    for r in read_rewards(answer) { out.haul.kept.push(r.clone()) }
+                }
+                .Err(e) => {
+                    out.haul.trouble = e.reason.clone()
+                    return out
+                }
+            }
+        }
+    }
+    if !plan.send { return out }
+    // Each trip changes which heroes are free, so the account is read again every time.
+    for _ in 0..MOST_TRIPS {
+        let now_inv = fresh_inventory(id, token)?
+        let .Some((trip, team)) = next_trip(now_inv, rules, plan) else { break }
+        let slots: Vec<u64> = []
+        for i in 0..team.heroes.len() { slots.push(i) }
+        match try change(id, token, .StartExpedition, .Campaign, std.json.encode(Send { id: trip.id.clone(), squad: team.squad.clone(), heroes: team.heroes.clone(), slots })) {
+            .Ok(_) => {
+                let left = if confirm(id, token)?.find(trip.id) is .Some(t) { !t.ends_at.is_empty() } else { false }
+                if !left {
+                    out.haul.trouble = "Epic did not confirm that an expedition left."
+                    break
+                }
+                out.sent.push(trip.template_id.clone())
+            }
+            .Err(e) => {
+                out.haul.trouble = e.reason.clone()
+                break
+            }
+        }
+    }
+    out
+}
+
+/// Times share one format, so they compare as text.
+pub fn is_back(trip: OwnedItem, now: str) -> bool {
+    trip.template_id.starts_with("Expedition:") && !trip.ends_at.is_empty() && trip.ends_at <= now
+}
+
+/// The most demanding expedition a good enough team is free for.
+pub fn next_trip(inv: Inventory, rules: ExpeditionRules, plan: TripPlan) -> Option<(OwnedItem, Team)> {
+    let away: u64 = 0
+    let open: Vec<OwnedItem> = []
+    for it in inv.items {
+        if !it.template_id.starts_with("Expedition:") { continue }
+        if !it.ends_at.is_empty() { away += 1 } else if plan.kinds.contains(expedition_category(it.template_id)) && rules.minutes_for(it) > 0 { open.push(it.clone()) }
+    }
+    if away >= MOST_TRIPS { return .None }
+    open.sort_by_key { t => std.u64.MAX - rules.target_for(t) }
+    for trip in open { if pick_team(inv, rules, trip, plan.floor_percent) is .Some(team) { return .Some((trip.clone(), team)) } }
+    .None
+}
+

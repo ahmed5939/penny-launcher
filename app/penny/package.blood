@@ -24,5 +24,6 @@ Package {
         Dep { name: "motion", source: .Blood }
         Dep { name: "image", source: .Blood }
         Dep { name: "fuzzy", source: .Blood }
+        Dep { name: "lua", source: .Blood, caps: [] }
     ]
 }

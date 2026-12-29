@@ -19,6 +19,8 @@ pub fn ExpeditionStatus.label(s: ExpeditionStatus) -> str {
 @derive(Eq, Show, std.Json)
 pub struct Expedition {
     pub id: str
+    /// When it is back, as Epic writes it.
+    pub ends_at: str = ""
     pub name: str
     pub vehicle: str
     pub required_power: u64
@@ -41,10 +43,12 @@ pub fn expedition_success_percent(assigned_power: u64, required_power: u64) -> u
 pub struct AutoExpeditionsConfig {
     pub enabled: bool = false
     pub auto_collect: bool = true
-    pub auto_dispatch: bool = false
+    pub auto_dispatch: bool = true
     pub min_success_percent: u8 = 80
     pub reward_filter_crafting: bool = true
     pub reward_filter_survivors: bool = true
+    pub reward_filter_heroes: bool = true
+    pub reward_filter_traps: bool = true
 }
 
 /// Auto-Llamas free llama buyer & recycle ceiling config.
@@ -106,4 +110,33 @@ pub struct MissionWatcherConfig {
     pub auto_kick: bool = false
     pub auto_transfer_materials: bool = false
     pub status: WatcherStatus = .Stopped
+}
+
+/// Every automation, as saved in `automation.json`, and the accounts they run for.
+@derive(Eq, Show, std.Json)
+pub struct AutomationSettings {
+    pub account_ids: Vec<str> = []
+    pub expeditions: AutoExpeditionsConfig = AutoExpeditionsConfig {}
+    pub llamas: AutoLlamasConfig = AutoLlamasConfig {}
+    pub reroll: DailyRerollPolicy = DailyRerollPolicy {}
+    pub pins: QuestPinsConfig = QuestPinsConfig {}
+    pub watcher: MissionWatcherConfig = MissionWatcherConfig { account_id: "" }
+}
+
+pub fn AutomationSettings.any_on(a: AutomationSettings) -> bool {
+    a.expeditions.enabled || a.llamas.enabled || a.reroll.enabled || a.pins.enabled || a.watcher.enabled
+}
+
+/// What each automation last did for one account. Written before Epic is asked, so a crash or a lost
+/// answer never repeats something that cannot be undone.
+@derive(Eq, Show, std.Json)
+pub struct AutomationMark {
+    pub account_id: str
+    /// Days and times are UTC, counted from 1970.
+    pub quest_day: u64 = 0
+    pub reroll_day: u64 = 0
+    pub llamas_secs: u64 = 0
+    pub expeditions_secs: u64 = 0
+    pub pins_secs: u64 = 0
+    pub in_match: bool = false
 }

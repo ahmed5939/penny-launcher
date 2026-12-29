@@ -1,0 +1,83 @@
+namespace penny
+
+/// What a page asked for on its own. A part that is none did not arrive.
+pub struct PageData {
+    pub route: penny.domain.Route
+    pub account_id: str = ""
+    /// Shown on the page when something is missing.
+    pub trouble: str = ""
+    pub stowed: Option<Vec<penny.domain.StwItem>> = .None
+    pub locker: Option<Vec<penny.domain.LockerItem>> = .None
+    pub library: Option<Vec<penny.domain.LibraryTitle>> = .None
+    pub free_games: Option<Vec<penny.domain.FreeGameOffer>> = .None
+    pub leaderboard: Option<Vec<penny.domain.LeaderboardEntry>> = .None
+    pub islands: Option<Vec<penny.domain.CreativeIsland>> = .None
+    pub status: Option<penny.domain.ServerStatusReport> = .None
+    pub agreements: Option<(Vec<penny.domain.EulaEntry>, str)> = .None
+}
+
+/// Pages that load by themselves, and whether they need someone signed in.
+pub fn page_loads(route: penny.domain.Route) -> Option<bool> {
+    match route {
+        .Locker | .Library | .BackpackStorage | .Eula => .Some(true)
+        .Leaderboards | .Islands | .ServerStatus => .Some(false)
+        _ => .None
+    }
+}
+
+priv fn load_page(route: penny.domain.Route, account: Option<penny.domain.Account>, metric: str, mut tokens: penny.epic.TokenCache, names: penny.epic.ItemCatalog) -> PageData
+    needs { http.Client, penny.secrets.Store, std.sys.Random, std.sys.Clock }
+{
+    let out = PageData { route }
+    let token = ""
+    if account is .Some(a) {
+        out.account_id = a.id.clone()
+        match try access_token(a, mut tokens) {
+            .Ok(t) => token = t
+            .Err(e) => {
+                out.trouble = e.reason
+                return out
+            }
+        }
+    }
+    if (try fill_page(mut out, token, metric, names)) is .Err(e) {
+        if e is .Unauthorized { .. } { tokens.invalidate(out.account_id) }
+        out.trouble = if route is .Leaderboards { "PennyDB is not answering right now. Try again later." } else { e.describe() }
+    }
+    out
+}
+
+priv fn fill_page(mut out: PageData, token: str, metric: str, names: penny.epic.ItemCatalog) needs { http.Client, std.sys.Clock } fails { penny.epic.Error } {
+    let id = out.account_id.clone()
+    match out.route {
+        .BackpackStorage => {
+            let all = penny.epic.parse_storage_profile(penny.epic.mcp_call(id, token, .QueryProfile, .Theater0, "{}")?, false, names)?
+            for it in penny.epic.parse_storage_profile(penny.epic.mcp_call(id, token, .QueryProfile, .Outpost0, "{}")?, true, names)? { all.push(it.clone()) }
+            all.sort_by_key { it => it.name.clone() }
+            out.stowed = .Some(all)
+        }
+        .Locker => {
+            let raw = penny.epic.mcp_call(id, token, .QueryProfile, .Athena, "{}")?
+            // Without the names the list still works, with ids made readable.
+            let known: Map<str, str> = match try penny.epic.fetch_cosmetics_catalog() {
+                .Ok(list) => penny.epic.read_cosmetic_names(list) ?? Map.new()
+                .Err(_) => Map.new()
+            }
+            out.locker = .Some(penny.epic.parse_locker(raw, known)?)
+        }
+        .Library => {
+            // The shelf of free games is public, so it shows even when the library does not.
+            match try penny.epic.fetch_free_games(epic_now()) { .Ok(g) => out.free_games = .Some(g), .Err(_) => {} }
+            out.library = .Some(penny.epic.fetch_library(penny.epic.launcher_token(token)?, id)?)
+        }
+        .Leaderboards => out.leaderboard = .Some(penny.epic.parse_pennydb_leaderboard(penny.epic.fetch_pennydb_leaderboard(metric)?, metric)?)
+        .Islands => out.islands = .Some(penny.epic.parse_ecosystem_islands(penny.epic.fetch_ecosystem_islands()?)?)
+        .ServerStatus => out.status = .Some(penny.epic.parse_statuspage(penny.epic.fetch_epic_statuspage()?, true)?)
+        .Eula => match try penny.epic.pending_agreement(token) {
+            .Ok(.Some((what, page))) => out.agreements = .Some(([penny.domain.EulaEntry { key: agreement_name(what), version: 1 }], page))
+            .Ok(.None) => out.agreements = .Some(([], ""))
+            .Err(e) => out.trouble = e.reason
+        }
+        _ => {}
+    }
+}

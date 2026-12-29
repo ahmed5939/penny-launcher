@@ -556,6 +556,14 @@ priv fn draw_active_route(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette
         }
         return
     }
+    if page_is_loading(s) {
+        penny.kit.page_header(mut v, "hdr", penny.domain.nav_item(s.route).title, "", penny.kit.HeaderBadges {}, p, .None)
+        penny.kit.panel(mut v, "wait", p) { mut v => penny.kit.empty_state(mut v, "empty", "Loading", "", p) }
+        return
+    }
+    if !s.page_trouble.is_empty() && page_loads(s.route).is_some() {
+        penny.kit.callout(mut v, "page_trouble", .Warning, "Some of this page could not load", s.page_trouble, p)
+    }
     match s.route {
         .Home => draw_home(s, mut v, p)
         .AlertsDone => draw_alerts_done(s, mut v, p)

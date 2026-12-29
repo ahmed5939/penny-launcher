@@ -470,8 +470,25 @@ pub fn draw_addons(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
                 penny.kit.toggle(mut v, "en", "", a.enabled, p, .ToggleAddon(a.id.clone()))
             }
             penny.kit.key_value(mut v, "sum", "Summary", a.summary, p)
+            if a.enabled { if s.addon_pages.get_cloned(a.id) is .Some(page) { draw_addon_page(page, mut v, p) } }
             penny.kit.key_value(mut v, "prm", "Permissions", std.text.join(a.permissions, ", "), p)
         }
+    }
+}
+
+priv fn draw_addon_page(page: AddonPage, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    if !page.trouble.is_empty() { penny.kit.callout(mut v, "err", .Danger, "This add-on stopped", page.trouble, p) }
+    if !page.stats.is_empty() {
+        v.row("stats", ui.Box { gap: 10.0 }) { mut v =>
+            for i in 0..page.stats.len() {
+                let (label, value) = page.stats[i].clone()
+                penny.kit.stat_tile(mut v, "s_$i", label, value, i == 0, p)
+            }
+        }
+    }
+    for i in 0..page.rows.len() {
+        let (name, detail) = page.rows[i].clone()
+        penny.kit.key_value(mut v, "r_$i", name, detail, p)
     }
 }
 
@@ -597,7 +614,7 @@ pub fn draw_file_tweaks(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) 
         mut v,
         "hdr",
         "File tweaks",
-        "Optional game tweaks, backed up before every change",
+        "Changes to the game's own files",
         penny.kit.HeaderBadges {},
         p,
         .None,
@@ -606,8 +623,8 @@ pub fn draw_file_tweaks(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) 
         mut v,
         "note",
         .Warning,
-        "Backed up automatically",
-        "You can undo any tweak at any time.",
+        "Fortnite can ban accounts for changed game files",
+        "Close Fortnite before you change one. Switching it off puts the original back.",
         p,
     )
     penny.kit.panel(mut v, "list", p) { mut v =>

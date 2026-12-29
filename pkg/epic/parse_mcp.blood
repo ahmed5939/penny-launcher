@@ -558,6 +558,7 @@ pub fn parse_campaign_profile(
                         }
 
                         loadouts.push(penny.domain.HeroLoadout {
+                            id: item_id.clone()
                             index: idx
                             name
                             commander: commander_name
@@ -628,6 +629,7 @@ pub fn parse_campaign_profile(
                         let assigned_power: u64 = 0
                         let status = penny.domain.ExpeditionStatus.Available
                         let duration_hours: u64 = 16
+                        let ends_at = ""
                         if val.get_view("attributes") is .Some(attrs) {
                             let max_p = mcp_u64(attrs, "expedition_max_target_power", 0)
                             let min_p = mcp_u64(attrs, "expedition_min_target_power", 0)
@@ -638,6 +640,7 @@ pub fn parse_campaign_profile(
                                 assigned_power = scaled.to_u64()
                             }
                             let end_time = mcp_str(attrs, "expedition_end_time")
+                            ends_at = end_time.clone()
                             if mcp_bool(attrs, "expedition_completed", false) {
                                 status = .Completed
                             } else if !end_time.is_empty() {
@@ -648,6 +651,7 @@ pub fn parse_campaign_profile(
                         }
                         expeditions.push(penny.domain.Expedition {
                             id: item_id.clone()
+                            ends_at
                             name: names.name(tpl)
                             vehicle: expedition_vehicle(tpl)
                             required_power: req_power

@@ -117,6 +117,14 @@ pub fn find_fortnite(chosen: str) -> Option<str> needs { std.sys.Fs } {
     .None
 }
 
+/// The folder of the game's data files, from the path of its launcher program.
+pub fn paks_folder(exe: str) -> str {
+    let at = exe.clone()
+    // Up from the program, Win64 and Binaries to FortniteGame.
+    for _ in 0..3u64 { at = std.path.parent(at) ?? "" }
+    if at.is_empty() { "" } else { under(at, ["Content", "Paks"]) }
+}
+
 /// Prepared launch command with binary path and official Epic exchange arguments.
 @derive(Eq, Show)
 pub struct LaunchPlan {

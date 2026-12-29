@@ -10,6 +10,16 @@ pub enum Job {
     /// Opens the Electron app's accounts, except those in `known`. `settings` asks for its settings too.
     BringOver { known: Vec<str>, settings: Option<penny.domain.AppSettings> }
     Sync { account: penny.domain.Account }
+    Act { account: penny.domain.Account, action: AccountAction }
+    /// Runs the automations that are due.
+    Automate { accounts: Vec<penny.domain.Account>, want: penny.domain.AutomationSettings, data_dir: str, assets_root: str }
+    /// Loads what one page shows and a sync does not bring. `account` is none for pages anyone may read.
+    LoadPage { route: penny.domain.Route, account: Option<penny.domain.Account>, metric: str }
+    SaveGameSettings { path: str, settings: penny.domain.GameUserSettings }
+    RestoreGameSettings { path: str }
+    ReadTweaks { folder: str }
+    ToggleTweak { folder: str, kind: penny.domain.FileTweakKind }
+    RunAddon { addon: penny.domain.AddonInfo, facts: AddonFacts }
     OpenPage { url: str }
     /// Starts Fortnite signed in as `account`.
     Launch { account: penny.domain.Account, launch: penny.domain.LaunchSettings }
@@ -44,6 +54,12 @@ pub enum Reply {
     SyncFailed { account_id: str, reason: str, sign_in_again: bool }
     Launched { name: str }
     LaunchFailed { reason: str }
+    Acted { result: ActionResult }
+    Automated { report: AutomationReport }
+    PageLoaded { page: PageData }
+    GameSettingsRead { settings: Option<penny.domain.GameUserSettings>, note: str, ok: bool }
+    TweaksRead { tweaks: Vec<penny.domain.FileTweakEntry>, note: str, ok: bool }
+    AddonRan { id: str, page: AddonPage }
     /// Fortnite is not where Penny looked.
     GameNotFound
     Done
@@ -103,11 +119,51 @@ pub fn run_job(move job: Job, mut tokens: penny.epic.TokenCache, names: penny.ep
         }
         .BringOver { known, settings } => bring_over(known, move settings)
         .Sync { account } => sync_account(account, mut tokens, names, replies)
+        .Act { account, action } => .Acted { result: run_action(account, move action, mut tokens, names) }
+        .Automate { accounts, want, data_dir, assets_root } => .Automated { report: run_automations(accounts, want, data_dir, assets_root, mut tokens, names) }
+        .LoadPage { route, account, metric } => .PageLoaded { page: load_page(route, account, metric, mut tokens, names) }
+        .SaveGameSettings { path, settings } => match try penny.platform.save_game_settings(path, settings) {
+            .Ok(_) => .GameSettingsRead { settings: .None, note: "Saved, with a backup of the old settings", ok: true }
+            .Err(e) => .GameSettingsRead { settings: .None, note: e.describe(), ok: false }
+        }
+        .RestoreGameSettings { path } => restore_game_settings(path)
+        .ReadTweaks { folder } => .TweaksRead { tweaks: read_tweaks(folder), note: "", ok: true }
+        .ToggleTweak { folder, kind } => toggle_tweak(folder, kind)
+        .RunAddon { addon, facts } => .AddonRan { id: addon.id.clone(), page: run_addon(addon.folder, addon.permissions, facts) }
         .Launch { account, launch } => launch_game(account, launch, mut tokens)
         .OpenPage { url } => {
             let _ = penny.platform.open_page(url)
             .Done
         }
+    }
+}
+
+priv fn restore_game_settings(path: str) -> Reply needs { std.sys.Fs } {
+    match try penny.platform.restore_game_settings_backup(path) {
+        .Ok(true) => .GameSettingsRead { settings: try penny.platform.load_game_settings(path), note: "Backup restored", ok: true }
+        .Ok(false) => .GameSettingsRead { settings: .None, note: "There is no backup yet", ok: false }
+        .Err(e) => .GameSettingsRead { settings: .None, note: e.describe(), ok: false }
+    }
+}
+
+const TWEAKS: [penny.domain.FileTweakKind; 4] = [.Airstrike, .DevBuilds, .DevStairs, .TrapHeight]
+
+/// Reads the game's own files, so it takes a few seconds on a slow disk.
+priv fn read_tweaks(folder: str) -> Vec<penny.domain.FileTweakEntry> needs { std.sys.Fs } {
+    let out: Vec<penny.domain.FileTweakEntry> = []
+    let .Some(exe) = penny.platform.find_fortnite(folder) else {
+        for kind in TWEAKS { out.push(penny.domain.FileTweakEntry { kind, status: "Fortnite was not found" }) }
+        return out
+    }
+    for kind in TWEAKS { out.push(penny.platform.detect_tweak_state(penny.platform.paks_folder(exe), kind)) }
+    out
+}
+
+priv fn toggle_tweak(folder: str, kind: penny.domain.FileTweakKind) -> Reply needs { std.sys.Fs } {
+    let .Some(exe) = penny.platform.find_fortnite(folder) else { return .TweaksRead { tweaks: read_tweaks(folder), note: "Fortnite was not found. Set its folder in Game settings.", ok: false } }
+    match try penny.platform.toggle_tweak_file(penny.platform.paks_folder(exe), kind) {
+        .Ok(t) => .TweaksRead { tweaks: [t.clone()], note: "${kind.label()} is ${if t.enabled { "on" } else { "off" }}", ok: true }
+        .Err(e) => .TweaksRead { tweaks: [], note: e.describe(), ok: false }
     }
 }
 
@@ -255,7 +311,7 @@ priv fn sync_account(account: penny.domain.Account, mut tokens: penny.epic.Token
 
 /// Loads every part at once and sends each on as it lands. False when Epic refused the token.
 priv fn load_parts(account: penny.domain.Account, token: str, names: penny.epic.ItemCatalog, replies: std.sync.Channel<Reply>) -> bool
-    needs { http.Client, std.tasks.Tasks }
+    needs { http.Client, std.tasks.Tasks, std.sys.Clock }
 {
     let id = account.id
     scope {
@@ -263,7 +319,7 @@ priv fn load_parts(account: penny.domain.Account, token: str, names: penny.epic.
             let part = AccountData { account_id: id.clone() }
             let accepted = true
             match try load_campaign(account, token, names) {
-                .Ok(got) => part.campaign = .Some(move got)
+                .Ok(got) => part.campaign = .Some(mark_returned(move got))
                 .Err(e) => {
                     if e is .Unauthorized { .. } { accepted = false } else { part.missing.push("Save the World") }
                 }
@@ -329,6 +385,14 @@ priv fn load_parts(account: penny.domain.Account, token: str, names: penny.epic.
     }
 }
 
+/// Expeditions whose time is up are ready, though Epic keeps calling them started.
+priv fn mark_returned(move c: penny.epic.ParsedCampaign) -> penny.epic.ParsedCampaign needs { std.sys.Clock } {
+    let out = move c
+    let now = epic_now()
+    for e in mut out.expeditions { if e.status is .InProgress && !e.ends_at.is_empty() && e.ends_at <= now { e.status = .Completed } }
+    out
+}
+
 priv fn load_campaign(account: penny.domain.Account, token: str, names: penny.epic.ItemCatalog) -> penny.epic.ParsedCampaign needs { http.Client } fails { penny.epic.Error } {
     let raw = penny.epic.mcp_call(account.id, token, .QueryProfile, .Campaign, "{}")?
     penny.epic.parse_campaign_profile(account.id, account.display_name, raw, names)?
@@ -386,6 +450,18 @@ pub fn save_if_changed(mut s: AppState) -> bool needs { std.sys.Fs } {
             notify(mut s, .Danger, "Your settings could not be saved: ${e.describe()}")
         }
     }
+    if s.automation_dirty {
+        s.automation_dirty = false
+        if !s.data_dir.is_empty() && (try penny.platform.save_automation(s.data_dir, s.automation())) is .Err(e) {
+            notify(mut s, .Danger, "Your automations could not be saved: ${e.describe()}")
+        }
+    }
+    if s.ledger_dirty {
+        s.ledger_dirty = false
+        if !s.data_dir.is_empty() && (try penny.platform.save_rewards_ledger(s.data_dir, s.rewards_ledger)) is .Err(e) {
+            notify(mut s, .Danger, "The rewards ledger could not be saved: ${e.describe()}")
+        }
+    }
     if !s.accounts_dirty { return false }
     s.accounts_dirty = false
     if !s.data_dir.is_empty() && (try penny.platform.save_accounts(s.data_dir, s.accounts)) is .Err(e) {
@@ -410,6 +486,8 @@ pub fn Reply.label(r: Reply) -> str {
         .Synced { .. } => "everything"
         .Linked { .. } => "signed in"
         .BroughtOver { accounts, locked, .. } => "brought over ${accounts.len()}, could not open $locked"
+        .Acted { result } => result.note.clone()
+        .Automated { report } => std.text.join(report.notes, "; ")
         .Launched { .. } => "Fortnite started"
         .GameNotFound => "Fortnite not found"
         .SyncFailed { .. } | .SignInFailed { .. } | .LaunchFailed { .. } => "failed"

@@ -1,0 +1,231 @@
+namespace penny.epic
+
+/// One entry of the `campaign` profile, with what matters when changing it.
+@derive(Eq, Show)
+pub struct OwnedItem {
+    pub id: str
+    pub template_id: str
+    pub quantity: u64 = 1
+    pub level: u64 = 1
+    pub favourite: bool = false
+    /// In a squad, a building slot or a hero loadout.
+    pub in_use: bool = false
+    pub squad_id: str = ""
+    /// Asks the player to choose a reward, which only the game can do.
+    pub is_choice: bool = false
+    pub quest_state: str = ""
+    pub ends_at: str = ""
+    pub slot_id: str = ""
+    pub criteria: Vec<str> = []
+    pub target_power: u64 = 0
+    pub minutes: u64 = 0
+}
+
+/// A fresh reading of an account, taken just before changing something.
+pub struct Inventory {
+    pub items: Vec<OwnedItem>
+    priv at: Map<str, u64>
+    pub pinned: Vec<str>
+    pub rerolls_left: u64
+    pub pending_alert_rewards: u64
+    pub pending_difficulty_rewards: u64
+}
+
+pub fn Inventory.find(inv: Inventory, id: str) -> Option<OwnedItem> {
+    let .Some(i) = inv.at.get_cloned(id) else { return .None }
+    inv.items.get_cloned(i)
+}
+
+pub fn Inventory.first_of(inv: Inventory, template_id: str) -> Option<OwnedItem> {
+    let want = penny.domain.to_ascii_lower(template_id)
+    for it in inv.items { if penny.domain.to_ascii_lower(it.template_id) == want && it.quantity > 0 { return .Some(it.clone()) } }
+    .None
+}
+
+pub fn Inventory.count_of(inv: Inventory, template_id: str) -> u64 {
+    if inv.first_of(template_id) is .Some(it) { it.quantity } else { 0 }
+}
+
+/// Why an item must be kept, or none. Errs towards keeping: a recycle cannot be undone.
+pub fn OwnedItem.keep_reason(it: OwnedItem) -> Option<str> {
+    if it.favourite { return .Some("it is a favourite") }
+    if it.in_use { return .Some("it is in use") }
+    if penny.domain.to_ascii_lower(it.template_id).contains("quest") { return .Some("it belongs to a quest") }
+    .None
+}
+
+/// Rarity rank from the id, 1 for common up to 6 for mythic. None when the id does not say.
+pub fn rarity_rank(template_id: str) -> Option<u64> {
+    for part in std.text.split(penny.domain.to_ascii_lower(template_id), "_") {
+        match part {
+            "c" => return .Some(1)
+            "uc" => return .Some(2)
+            "r" => return .Some(3)
+            "vr" => return .Some(4)
+            "sr" => return .Some(5)
+            "ur" => return .Some(6)
+            _ => {}
+        }
+    }
+    .None
+}
+
+pub fn ceiling_rank(c: penny.domain.RecycleCeiling) -> u64 {
+    match c { .Off => 0, .Common => 1, .Uncommon => 2, .Rare => 3, .Epic => 4 }
+}
+
+priv fn is_vault_item(template_id: str) -> bool {
+    for kind in ["Hero:", "Schematic:", "Worker:", "Defender:"] { if template_id.starts_with(kind) { return true } }
+    false
+}
+
+pub fn read_inventory(raw_json: str) -> Inventory fails { Error } {
+    let root = mcp_parse_json(raw_json)?
+    let .Some(profile) = extract_mcp_profile(root) else { fail Error.Decode { detail: "no profile in the answer" } }
+    let inv = Inventory { items: [], at: Map.new(), pinned: [], rerolls_left: 0, pending_alert_rewards: 0, pending_difficulty_rewards: 0 }
+    let in_loadouts: Set<str> = Set.new()
+    if profile.get_view("items") is .Some(items) {
+        match items {
+            .Object { keys, values } => {
+                for i in 0..std.num.min<u64>(keys.len(), values.len()) {
+                    let raw = values.get(i)
+                    let it = read_owned(keys.get(i), raw)
+                    if it.template_id.is_empty() { continue }
+                    if it.template_id.starts_with("CampaignHeroLoadout:") { collect_members(raw, mut in_loadouts) }
+                    inv.at.insert(it.id.clone(), inv.items.len())
+                    inv.items.push(move it)
+                }
+            }
+            _ => {}
+        }
+    }
+    for it in mut inv.items { if in_loadouts.contains(it.id) { it.in_use = true } }
+    if profile.get_view("stats") is .Some(stats) {
+        if stats.get_view("attributes") is .Some(a) {
+            if a.get_view("client_settings") is .Some(cs) {
+                if cs.get_view("pinnedQuestInstances") is .Some(p) { inv.pinned = strings(p) }
+            }
+            if a.get_view("quest_manager") is .Some(q) { inv.rerolls_left = mcp_u64(q, "dailyQuestRerolls", 0) }
+            if a.get_view("mission_alert_redemption_record") is .Some(r) {
+                if r.get_view("pendingMissionAlertRewards") is .Some(p) {
+                    if p.get_view("items") is .Some(list) { inv.pending_alert_rewards = list.len() }
+                }
+            }
+            if a.get_view("difficulty_increase_rewards_record") is .Some(r) {
+                if r.get_view("pendingRewards") is .Some(list) { inv.pending_difficulty_rewards = list.len() }
+            }
+        }
+    }
+    inv
+}
+
+priv fn strings(list: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if list.is_array() { for i in 0..list.len() { if list.at_view(i) is .Some(v) { if v.as_str() is .Some(s) { out.push(s) } } } }
+    out
+}
+
+/// Every hero, defender and perk a loadout points at, whichever field it is in.
+priv fn collect_members(raw: std.json.Value, mut into: Set<str>) {
+    let .Some(a) = raw.get_view("attributes") else { return }
+    for field in ["crew_members", "defenders", "defender_slots"] {
+        if a.get_view(field) is .Some(slots) {
+            match slots {
+                .Object { values, .. } => for i in 0..values.len() { if values.get(i).as_str() is .Some(id) { into.insert(id) } }
+                _ => for id in strings(slots) { into.insert(id.clone()) }
+            }
+        }
+    }
+}
+
+priv fn read_owned(id: str, raw: std.json.Value) -> OwnedItem {
+    let it = OwnedItem { id: id.clone(), template_id: mcp_str(raw, "templateId"), quantity: mcp_u64(raw, "quantity", 1) }
+    let low = penny.domain.to_ascii_lower(it.template_id)
+    if low.contains("choice") { it.is_choice = true }
+    let .Some(a) = raw.get_view("attributes") else { return it }
+    it.level = mcp_u64(a, "level", 1)
+    it.favourite = mcp_bool(a, "favorite", false) || mcp_bool(a, "is_favorite", false)
+    it.squad_id = mcp_str(a, "squad_id")
+    it.in_use = !it.squad_id.is_empty() || mcp_i64(a, "squad_slot_idx", -1) >= 0 || mcp_i64(a, "building_slot_used", -1) >= 0
+    if a.get_view("options") is .Some(o) && o.is_array() && o.len() > 0 { it.is_choice = true }
+    it.quest_state = mcp_str(a, "quest_state")
+    if it.template_id.starts_with("Expedition:") {
+        it.ends_at = mcp_str(a, "expedition_end_time")
+        it.squad_id = mcp_str(a, "expedition_squad_id")
+        it.slot_id = penny.domain.to_ascii_lower(mcp_str(a, "expedition_slot_id"))
+        it.target_power = mcp_u64(a, "expedition_target_power", mcp_u64(a, "expedition_max_target_power", 0))
+        it.minutes = mcp_u64(a, "expedition_duration_minutes", mcp_u64(a, "expedition_duration_seconds", 0) / 60)
+        if a.get_view("expedition_criteria") is .Some(c) {
+            it.criteria = if c.is_array() { strings(c) } else if c.get_view("RequiredTags") is .Some(t) { strings(t) } else { [] }
+        }
+    }
+    it
+}
+
+/// Something Epic says it gave the account.
+@derive(Eq, Show)
+pub struct Reward {
+    pub template_id: str
+    pub quantity: u64
+    pub item_id: str = ""
+}
+
+/// Every reward named anywhere in the `notifications` of an answer. Epic nests them differently for each
+/// command, and may name one item twice.
+pub fn read_rewards(raw_json: str) -> Vec<Reward> {
+    let out: Vec<Reward> = []
+    let seen: Set<str> = Set.new()
+    let root = match try std.json.Value.parse(raw_json) { .Ok(v) => move v, .Err(_) => return out }
+    if root.get_view("notifications") is .Some(n) { gather(n, mut out, mut seen) }
+    out
+}
+
+priv fn gather(v: std.json.Value, mut out: Vec<Reward>, mut seen: Set<str>) {
+    match v {
+        .List { items } => for i in 0..items.len() { gather(items.get(i), mut out, mut seen) }
+        .Object { values, .. } => {
+            let kind = mcp_str(v, "itemType")
+            if !kind.is_empty() {
+                let id = mcp_str(v, "itemGuid")
+                if !id.is_empty() {
+                    if seen.contains(id) { return }
+                    seen.insert(id.clone())
+                }
+                if !penny.domain.to_ascii_lower(kind).starts_with("accolades:") {
+                    out.push(Reward { template_id: kind, quantity: mcp_u64(v, "quantity", 1), item_id: id })
+                }
+                return
+            }
+            for i in 0..values.len() { gather(values.get(i), mut out, mut seen) }
+        }
+        _ => {}
+    }
+}
+
+/// True when an answer carries a notification of `kind`.
+pub fn has_notification(raw_json: str, kind: str) -> bool { find_notification(raw_json, kind).is_some() }
+
+pub fn find_notification(raw_json: str, kind: str) -> Option<std.json.Value> {
+    let root = match try std.json.Value.parse(raw_json) { .Ok(v) => move v, .Err(_) => return .None }
+    if root.get_view("notifications") is .Some(n) && n.is_array() {
+        for i in 0..n.len() { if n.at_view(i) is .Some(one) { if mcp_str(one, "type") == kind { return .Some(one.to_owned()) } } }
+    }
+    .None
+}
+
+/// Rewards from the last request that may be recycled: named by Epic, new since `before`, unused,
+/// not favourited, and no rarer than `ceiling`.
+pub fn recyclable(rewards: Vec<Reward>, before: Inventory, after: Inventory, ceiling: penny.domain.RecycleCeiling) -> Vec<str> {
+    let out: Vec<str> = []
+    let limit = ceiling_rank(ceiling)
+    if limit == 0 { return out }
+    for r in rewards {
+        if r.item_id.is_empty() || before.find(r.item_id).is_some() { continue }
+        let .Some(it) = after.find(r.item_id) else { continue }
+        if it.template_id != r.template_id || it.quantity != r.quantity || !is_vault_item(it.template_id) || it.keep_reason().is_some() { continue }
+        if rarity_rank(it.template_id) is .Some(rank) && rank <= limit { out.push(it.id.clone()) }
+    }
+    out
+}
+
+pub fn rarity_of(template_id: str) -> penny.domain.Rarity { infer_rarity_from_template(template_id) }

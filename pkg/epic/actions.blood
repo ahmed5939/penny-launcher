@@ -1,0 +1,439 @@
+namespace penny.epic
+
+/// A change Epic refused, or one whose outcome is unknown. Changes are never sent twice: an answer that
+/// got lost may still have gone through.
+pub struct NotDone {
+    pub reason: str
+    /// Epic never took the sign-in, so nothing changed and a fresh token may try again.
+    pub signed_out: bool = false
+    /// Nothing had been sent to change the account, so trying again later is safe.
+    pub untouched: bool = false
+}
+
+priv fn refuse(reason: str) -> NotDone { NotDone { reason: reason.clone() } }
+
+priv fn blame(e: Error) -> NotDone {
+    match e {
+        .Unauthorized { .. } => NotDone { reason: e.describe(), signed_out: true, untouched: true }
+        .Network { .. } => refuse("Epic did not answer, so this may or may not have gone through. Refresh before trying again.")
+        .BadStatus { status, .. } => if status >= 500 { refuse("Epic had an error, so this may or may not have gone through. Refresh before trying again.") } else { refuse(e.describe()) }
+        _ => refuse(e.describe())
+    }
+}
+
+/// Reads the account, straight from Epic.
+pub fn fresh_inventory(id: str, token: str) -> Inventory needs { http.Client } fails { NotDone } {
+    let raw = try { mcp_call(id, token, .QueryProfile, .Campaign, "{}")? } catch { e => fail read_failed(e) }
+    try { read_inventory(raw)? } catch { e => fail refuse(e.describe()) }
+}
+
+/// Nothing had been sent yet, so there is no doubt about the outcome.
+priv fn read_failed(e: Error) -> NotDone {
+    if e is .Unauthorized { .. } { return blame(e) }
+    NotDone { reason: "Your account could not be checked first, so nothing was changed. ${e.describe()}", untouched: true }
+}
+
+priv fn change(id: str, token: str, command: McpCommand, profile: McpProfile, body: str) -> str needs { http.Client } fails { NotDone } {
+    try { mcp_call(id, token, command, profile, body)? } catch { e => fail blame(e) }
+}
+
+/// The account after a change. The change itself went through, so a failure here says that.
+priv fn confirm(id: str, token: str) -> Inventory needs { http.Client } fails { NotDone } {
+    match try fresh_inventory(id, token) {
+        .Ok(inv) => move inv
+        .Err(_) => fail refuse("Epic accepted it, but your account could not be read to confirm. Refresh to see the result.")
+    }
+}
+
+// ── Items ──────────────────────────────────────────────────────────────────
+
+@derive(std.Json)
+priv struct TargetItems { @std.Json(rename: "targetItemIds") ids: Vec<str> }
+@derive(std.Json)
+priv struct UpgradeTo {
+    @std.Json(rename: "targetItemId") id: str
+    @std.Json(rename: "desiredLevel") level: u64
+    @std.Json(rename: "desiredTier") tier: str = "no_tier"
+    @std.Json(rename: "conversionRecipeIndexChoice") material: i64 = -1
+}
+
+/// Recycles one item after checking it is still unused and not a favourite.
+pub fn recycle_item(id: str, token: str, item_id: str) needs { http.Client } fails { NotDone } {
+    let before = fresh_inventory(id, token)?
+    let .Some(it) = before.find(item_id) else { fail refuse("That item is no longer on your account.") }
+    if !is_vault_item(it.template_id) { fail refuse("That kind of item cannot be recycled.") }
+    if it.keep_reason() is .Some(why) { fail refuse("It was kept, because $why.") }
+    let _ = change(id, token, .RecycleItemBatch, .Campaign, std.json.encode(TargetItems { ids: [item_id.clone()] }))?
+    if confirm(id, token)?.find(item_id).is_some() { fail refuse("Epic did not recycle it.") }
+}
+
+/// Raises an item to `level` within its tier.
+pub fn level_item(id: str, token: str, item_id: str, level: u64) needs { http.Client } fails { NotDone } {
+    let _ = change(id, token, .UpgradeItemBulk, .Campaign, std.json.encode(UpgradeTo { id: item_id.clone(), level }))?
+    let .Some(it) = confirm(id, token)?.find(item_id) else { return }
+    if it.level < level { fail refuse("Epic did not raise its level.") }
+}
+
+/// Evolves an item one tier. `material` picks the ore (0) or crystal (1) path where a schematic has both.
+pub fn evolve_item(id: str, token: str, item_id: str, level: u64, to_tier: u8, material: i64) needs { http.Client } fails { NotDone } {
+    let names: [str; 6] = ["", "i", "ii", "iii", "iv", "v"]
+    if to_tier < 2 || to_tier > 5 { fail refuse("That item cannot evolve further.") }
+    let before = fresh_inventory(id, token)?
+    let .Some(was) = before.find(item_id) else { fail refuse("That item is no longer on your account.") }
+    let _ = change(id, token, .UpgradeItemBulk, .Campaign, std.json.encode(UpgradeTo { id: item_id.clone(), level, tier: names[to_tier.to_u64()].clone(), material }))?
+    // Evolving swaps the item for one with another id or template.
+    if confirm(id, token)?.find(item_id) is .Some(it) && it.template_id == was.template_id { fail refuse("Epic did not evolve it.") }
+}
+
+@derive(std.Json)
+priv struct Move {
+    @std.Json(rename: "itemId") id: str
+    quantity: u64
+    @std.Json(rename: "toStorage") to_storage: bool
+    @std.Json(rename: "newItemIdHint") hint: str = ""
+}
+@derive(std.Json)
+priv struct Moves { @std.Json(rename: "transferOperations") moves: Vec<Move> }
+
+/// Moves a whole stack between the backpack and Storm Shield storage.
+pub fn transfer_item(id: str, token: str, item_id: str, quantity: u64, to_storage: bool) needs { http.Client } fails { NotDone } {
+    let _ = change(id, token, .StorageTransfer, .Theater0, std.json.encode(Moves { moves: [Move { id: item_id.clone(), quantity, to_storage }] }))?
+}
+
+@derive(std.Json)
+priv struct Loadout { @std.Json(rename: "selectedLoadout") id: str }
+
+pub fn use_loadout(id: str, token: str, loadout_id: str) needs { http.Client } fails { NotDone } {
+    let _ = change(id, token, .SetActiveHeroLoadout, .Campaign, std.json.encode(Loadout { id: loadout_id.clone() }))?
+}
+
+// ── Quests ─────────────────────────────────────────────────────────────────
+
+@derive(std.Json)
+priv struct QuestBody { @std.Json(rename: "questId") id: str }
+
+pub fn reroll_daily(id: str, token: str, quest_id: str) needs { http.Client } fails { NotDone } {
+    let before = fresh_inventory(id, token)?
+    if before.rerolls_left == 0 { fail refuse("Today's reroll is already used.") }
+    let .Some(q) = before.find(quest_id) else { fail refuse("That quest is no longer active.") }
+    if q.quest_state != "Active" { fail refuse("That quest is no longer active.") }
+    let answer = change(id, token, .FortRerollDailyQuest, .Campaign, std.json.encode(QuestBody { id: quest_id.clone() }))?
+    if !has_notification(answer, "dailyQuestReroll") { fail refuse("Epic did not confirm the reroll. Check your quests before trying again.") }
+}
+
+/// The daily login that hands out today's quests.
+pub fn update_dailies(id: str, token: str) needs { http.Client } fails { NotDone } {
+    let _ = change(id, token, .ClientQuestLogin, .Campaign, "{}")?
+}
+
+@derive(std.Json)
+priv struct Pins { @std.Json(rename: "pinnedQuestIds") ids: Vec<str> }
+
+/// Pins every active quest in `templates`, keeping what is pinned already. Returns how many were added.
+pub fn pin_quests(id: str, token: str, templates: Vec<str>) -> u64 needs { http.Client } fails { NotDone } {
+    let inv = fresh_inventory(id, token)?
+    let want: Set<str> = Set.new()
+    for t in templates {
+        let low = penny.domain.to_ascii_lower(t.trim())
+        want.insert(if low.starts_with("quest:") { low } else { "quest:$low" })
+    }
+    let pins: Vec<str> = []
+    for p in inv.pinned { if inv.find(p).is_some() { pins.push(p.clone()) } }
+    let added: u64 = 0
+    for it in inv.items {
+        if it.quest_state == "Active" && want.contains(penny.domain.to_ascii_lower(it.template_id)) && !pins.contains(it.id) {
+            pins.push(it.id.clone())
+            added += 1
+        }
+    }
+    if added == 0 { return 0 }
+    let _ = change(id, token, .SetPinnedQuests, .Campaign, std.json.encode(Pins { ids: pins }))?
+    added
+}
+
+// ── XP boosts and llamas ───────────────────────────────────────────────────
+
+@derive(std.Json)
+priv struct Consume {
+    @std.Json(rename: "targetItemId") item: str
+    @std.Json(rename: "targetAccountId") account: str
+}
+
+pub fn use_xp_boost(id: str, token: str) needs { http.Client } fails { NotDone } {
+    let kind = "ConsumableAccountItem:smallxpboost"
+    let before = fresh_inventory(id, token)?
+    let .Some(boost) = before.first_of(kind) else { fail refuse("You have no personal XP boosts left.") }
+    let _ = change(id, token, .ActivateConsumable, .Campaign, std.json.encode(Consume { item: boost.id, account: id.clone() }))?
+    if confirm(id, token)?.count_of(kind) >= boost.quantity { fail refuse("Epic did not activate the boost.") }
+}
+
+/// What came out of llamas or expeditions, and which of it was recycled again.
+pub struct Haul {
+    pub opened: u64 = 0
+    pub kept: Vec<Reward> = []
+    pub recycled: Vec<Reward> = []
+    /// Set when it stopped before finishing.
+    pub trouble: str = ""
+}
+
+const PACKS_PER_REQUEST: u64 = 25
+
+@derive(std.Json)
+priv struct Packs { @std.Json(rename: "cardPackItemIds") ids: Vec<str> }
+
+/// The next packs to open: whole stacks, up to 25 packs, never one that asks for a choice.
+pub fn next_packs(inv: Inventory) -> Vec<OwnedItem> {
+    let packs: Vec<OwnedItem> = []
+    for it in inv.items { if it.template_id.starts_with("CardPack:") && !it.is_choice && it.quantity > 0 { packs.push(it.clone()) } }
+    packs.sort_by_key { p => "${p.template_id} ${p.id}" }
+    let out: Vec<OwnedItem> = []
+    let total: u64 = 0
+    for p in packs {
+        if !out.is_empty() && total + p.quantity > PACKS_PER_REQUEST { continue }
+        total += p.quantity
+        out.push(p.clone())
+        if total >= PACKS_PER_REQUEST { break }
+    }
+    out
+}
+
+pub fn open_llamas(id: str, token: str, ceiling: penny.domain.RecycleCeiling) -> Haul needs { http.Client } fails { NotDone } {
+    let before = fresh_inventory(id, token)?
+    let packs = next_packs(before)
+    if packs.is_empty() { fail refuse("There are no llamas Penny can open. Choice llamas have to be opened in the game.") }
+    let ids: Vec<str> = []
+    for p in packs { ids.push(p.id.clone()) }
+    let answer = change(id, token, .OpenCardPackBatch, .Campaign, std.json.encode(Packs { ids }))?
+    let after = confirm(id, token)?
+    let haul = Haul {}
+    for p in packs {
+        let left = if after.find(p.id) is .Some(now) { now.quantity } else { 0 }
+        if left < p.quantity { haul.opened += p.quantity - left }
+    }
+    if haul.opened == 0 { fail refuse("Epic opened nothing. Refresh before trying again.") }
+    sort_haul(id, token, read_rewards(answer), before, after, ceiling, mut haul)
+    move haul
+}
+
+/// Recycles what `ceiling` allows and files the rest under kept. Trouble here never loses the record of
+/// what was received.
+priv fn sort_haul(id: str, token: str, rewards: Vec<Reward>, before: Inventory, after: Inventory, ceiling: penny.domain.RecycleCeiling, mut haul: Haul) needs { http.Client } {
+    let ids = recyclable(rewards, before, after, ceiling)
+    let gone: Set<str> = Set.new()
+    if !ids.is_empty() {
+        match try change(id, token, .RecycleItemBatch, .Campaign, std.json.encode(TargetItems { ids: ids.clone() })) {
+            .Ok(_) => match try confirm(id, token) {
+                .Ok(now) => {
+                    for item in ids { if now.find(item).is_none() { gone.insert(item.clone()) } }
+                    if gone.len() != ids.len() { haul.trouble = "Epic did not recycle everything it was asked to." }
+                }
+                .Err(e) => haul.trouble = e.reason.clone()
+            }
+            .Err(e) => haul.trouble = e.reason.clone()
+        }
+    }
+    for r in rewards { if gone.contains(r.item_id) { haul.recycled.push(r.clone()) } else { haul.kept.push(r.clone()) } }
+}
+
+@derive(std.Json)
+priv struct Purchase {
+    @std.Json(rename: "offerId") offer: str
+    currency: str = "GameItem"
+    @std.Json(rename: "currencySubType") currency_kind: str = "AccountResource:currency_xrayllama"
+    @std.Json(rename: "expectedTotalPrice") price: u64 = 0
+    @std.Json(rename: "purchaseQuantity") quantity: u64 = 1
+    @std.Json(rename: "gameContext") context: str = "FrontEnd.None"
+}
+
+/// Offers in the llama store that cost nothing today, with how many each account may take.
+pub fn free_llama_offers(catalog_json: str) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    let root = match try std.json.Value.parse(catalog_json) { .Ok(v) => move v, .Err(_) => return out }
+    let .Some(fronts) = root.get_view("storefronts") else { return out }
+    if !fronts.is_array() { return out }
+    for i in 0..fronts.len() {
+        let .Some(front) = fronts.at_view(i) else { continue }
+        if mcp_str(front, "name") != "CardPackStorePreroll" { continue }
+        let .Some(entries) = front.get_view("catalogEntries") else { continue }
+        if !entries.is_array() { continue }
+        for j in 0..entries.len() {
+            let .Some(e) = entries.at_view(j) else { continue }
+            let offer = mcp_str(e, "offerId")
+            if offer.is_empty() || penny.domain.to_ascii_lower(mcp_str(e, "devName")).contains("always") { continue }
+            let .Some(prices) = e.get_view("prices") else { continue }
+            let .Some(price) = prices.at_view(0) else { continue }
+            // A missing price is not a free one.
+            if mcp_i64(price, "finalPrice", -1) != 0 { continue }
+            let limit = mcp_i64(e, "dailyLimit", 1)
+            out.push((offer, if limit <= 0 { 1u64 } else { limit.to_u64() }))
+        }
+    }
+    out
+}
+
+/// How many times `offer` was taken today, from the `common_core` profile.
+pub fn taken_today(common_core_json: str, offer: str) -> Option<u64> {
+    let root = match try std.json.Value.parse(common_core_json) { .Ok(v) => move v, .Err(_) => return .None }
+    let .Some(profile) = extract_mcp_profile(root) else { return .None }
+    let .Some(stats) = profile.get_view("stats") else { return .None }
+    let .Some(a) = stats.get_view("attributes") else { return .None }
+    let .Some(daily) = a.get_view("daily_purchases") else { return .Some(0) }
+    let .Some(list) = daily.get_view("purchaseList") else { return .Some(0) }
+    .Some(mcp_u64(list, offer, 0))
+}
+
+/// Takes today's free llamas. The price sent is always zero, so Epic refuses if one stopped being free.
+pub fn claim_free_llamas(id: str, token: str, ceiling: penny.domain.RecycleCeiling) -> Haul needs { http.Client } fails { NotDone } {
+    let haul = Haul {}
+    let catalog = try { fetch_storefront_catalog(token)? } catch { e => fail read_failed(e) }
+    let offers = free_llama_offers(catalog)
+    if offers.is_empty() { return haul }
+    let core = try { mcp_call(id, token, .QueryProfile, .CommonCore, "{}")? } catch { e => fail read_failed(e) }
+    for (offer, limit) in offers {
+        let .Some(taken) = taken_today(core, offer) else { continue }
+        for _ in taken..std.num.max<u64>(limit, taken) {
+            let _ = try mcp_call(id, token, .PopulatePrerolledOffers, .Campaign, "{}")
+            let before = fresh_inventory(id, token)?
+            match try change(id, token, .PurchaseCatalogEntry, .CommonCore, std.json.encode(Purchase { offer: offer.clone() })) {
+                .Ok(answer) => {
+                    haul.opened += 1
+                    match try confirm(id, token) {
+                        .Ok(after) => sort_haul(id, token, read_rewards(answer), before, after, ceiling, mut haul)
+                        .Err(e) => {
+                            haul.trouble = e.reason.clone()
+                            for r in read_rewards(answer) { haul.kept.push(r.clone()) }
+                            return haul
+                        }
+                    }
+                }
+                .Err(e) => {
+                    haul.trouble = e.reason.clone()
+                    return haul
+                }
+            }
+        }
+    }
+    move haul
+}
+
+// ── Finished missions ──────────────────────────────────────────────────────
+
+@derive(std.Json)
+priv struct ClaimQuest {
+    @std.Json(rename: "questId") id: str
+    @std.Json(rename: "selectedRewardIndex") choice: u64 = 0
+}
+
+/// Claims everything a finished mission leaves behind: quests, alert rewards, difficulty rewards and XP.
+pub fn claim_mission_rewards(id: str, token: str) -> Haul needs { http.Client } fails { NotDone } {
+    let inv = fresh_inventory(id, token)?
+    let haul = Haul {}
+    for it in inv.items {
+        if it.quest_state != "Completed" || !it.template_id.starts_with("Quest:") || it.is_choice { continue }
+        note_claim(try change(id, token, .ClaimQuestReward, .Campaign, std.json.encode(ClaimQuest { id: it.id.clone() })), mut haul)
+    }
+    if inv.pending_alert_rewards > 0 { note_claim(try change(id, token, .ClaimMissionAlertRewards, .Campaign, "{}"), mut haul) }
+    if inv.pending_difficulty_rewards > 0 { note_claim(try change(id, token, .ClaimDifficultyIncreaseRewards, .Campaign, "{}"), mut haul) }
+    // Redeems battle pass XP; there is often none, which is not a failure.
+    let _ = try change(id, token, .RedeemStwAccoladeTokens, .Athena, "{}")
+    haul
+}
+
+priv fn note_claim(got: Result<str, NotDone>, mut haul: Haul) {
+    match got {
+        .Ok(answer) => {
+            haul.opened += 1
+            for r in read_rewards(answer) { haul.kept.push(r.clone()) }
+        }
+        .Err(e) => haul.trouble = e.reason.clone()
+    }
+}
+
+/// True while the account is in a Save the World or Battle Royale match.
+pub fn is_in_match(answer: str) -> bool {
+    match try std.json.Value.parse(answer) { .Ok(v) => v.is_array() && v.len() > 0, .Err(_) => false }
+}
+
+// ── Codes, friends and agreements ──────────────────────────────────────────
+
+@derive(std.Json)
+priv struct Terminal { command: str }
+
+/// Sends a lobby terminal code once and says what came of it.
+pub fn send_terminal_code(id: str, token: str, code: str) -> str needs { http.Client } fails { NotDone } {
+    let answer = change(id, token, .ExecuteTerminalCommand, .Athena, std.json.encode(Terminal { command: code.clone() }))?
+    let .Some(result) = find_notification(answer, "terminalCommandResult") else { return "Epic took the code but did not say what it did" }
+    if !mcp_bool(result, "rewardGranted", false) { return "No reward. The code may be wrong or already used" }
+    "Reward granted"
+}
+
+pub fn redeem_code(id: str, token: str, code: str) needs { http.Client } fails { NotDone } {
+    for b in std.bytes.of_str(code) {
+        let ok = (b >= 0x30u8 && b <= 0x39u8) || (b >= 0x41u8 && b <= 0x5au8) || (b >= 0x61u8 && b <= 0x7au8) || b == 0x2du8
+        if !ok { fail refuse("A code has only letters, numbers and dashes.") }
+    }
+    if (try redeem_fulfillment_code(token, id, code)) is .Err(e) {
+        fail match e.code() {
+            "errors.com.epicgames.coderedemption.code_not_found" => refuse("That code does not exist")
+            "errors.com.epicgames.coderedemption.codeUse_already_used" | "errors.com.epicgames.coderedemption.multiple_redemptions_not_allowed" => refuse("This account already used it")
+            "errors.com.epicgames.coderedemption.code_used" => refuse("Someone already used that code")
+            _ => blame(e)
+        }
+    }
+}
+
+/// Who a player is, from an Epic name or an account id.
+@derive(std.Json, Eq, Show)
+pub struct Player {
+    pub id: str = ""
+    @std.Json(rename: "displayName") pub name: str = ""
+}
+
+pub fn find_player(token: str, typed: str) -> Player needs { http.Client } fails { NotDone } {
+    let text = typed.trim()
+    let url = if is_account_id(text) { "$ACCOUNT_BASE/$text" } else { "$ACCOUNT_BASE/displayName/${form_value(text)}" }
+    let raw = try { get_bearer(url, token)? } catch {
+        e => {
+            if e is .BadStatus { status: 404, .. } { fail refuse("Epic knows nobody called $text.") }
+            fail read_failed(e)
+        }
+    }
+    let who = std.json.decode<Player>(raw) ?? Player {}
+    if !is_account_id(who.id) { fail refuse("Epic knows nobody called $text.") }
+    who
+}
+
+pub fn is_account_id(text: str) -> bool {
+    if text.len() != 32 { return false }
+    for b in std.bytes.of_str(text) { if !((b >= 0x30u8 && b <= 0x39u8) || (b >= 0x61u8 && b <= 0x66u8) || (b >= 0x41u8 && b <= 0x46u8)) { return false } }
+    true
+}
+
+pub fn send_friend_request(id: str, token: str, typed: str) -> Player needs { http.Client } fails { NotDone } {
+    let who = find_player(token, typed)?
+    if who.id == id { fail refuse("That is your own account.") }
+    if (try add_friend(token, id, who.id)) is .Err(e) { fail blame(e) }
+    who
+}
+
+@derive(std.Json)
+priv struct Corrective {
+    @std.Json(rename: "correctiveAction") action: str = ""
+    @std.Json(rename: "continuationUrl") url: str = ""
+}
+
+/// What Epic still wants from this account before its launcher signs in: none, or what it is and the page
+/// where the player settles it. Only the player can agree to something, so Penny only opens the page.
+pub fn pending_agreement(token: str) -> Option<(str, str)> needs { http.Client } fails { NotDone } {
+    let code = try { create_exchange_code(token)? } catch { e => fail read_failed(e) }
+    match try token_from_exchange_code(code.code, launcher_client()) {
+        .Ok(_) => .None
+        .Err(e) => {
+            if e.code() != "errors.com.epicgames.oauth.corrective_action_required" { fail read_failed(e) }
+            let raw = match e { .BadStatus { body, .. } => body.clone(), .Unauthorized { detail } => detail.clone(), _ => "" }
+            let want = std.json.decode<Corrective>(raw) ?? Corrective {}
+            let page = if want.url.is_empty() { "https://www.epicgames.com/account" } else { "https://www.epicgames.com/id/logout?redirectUrl=${form_value(want.url)}" }
+            .Some((want.action, page))
+        }
+    }
+}

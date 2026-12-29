@@ -83,3 +83,19 @@ pub fn save_world_info_snapshot(dir: str, filename: str, raw_json: str) -> str n
     }
     path
 }
+
+pub fn save_automation(dir: str, settings: penny.domain.AutomationSettings) needs { std.sys.Fs } fails { Error } {
+    save_json(dir, "automation.json", settings)?
+}
+
+pub fn load_automation(dir: str) -> penny.domain.AutomationSettings needs { std.sys.Fs } fails { Error } {
+    (load_json<penny.domain.AutomationSettings>(dir, "automation.json")?) ?? penny.domain.AutomationSettings {}
+}
+
+pub fn save_marks(dir: str, marks: Vec<penny.domain.AutomationMark>) needs { std.sys.Fs } fails { Error } {
+    save_json(dir, "automation-marks.json", marks)?
+}
+
+pub fn load_marks(dir: str) -> Vec<penny.domain.AutomationMark> needs { std.sys.Fs } fails { Error } {
+    (load_json<Vec<penny.domain.AutomationMark>>(dir, "automation-marks.json")?) ?? []
+}
