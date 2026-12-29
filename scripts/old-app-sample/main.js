@@ -20,5 +20,6 @@ app.whenReady().then(() => {
   fs.writeFileSync(path.join(folder, 'accounts.json'), JSON.stringify(accounts, null, 2))
   fs.writeFileSync(path.join(folder, 'fn-launch.json'), JSON.stringify({ launchArgs: '-d3d12' }))
   console.log('saved with Electron', process.versions.electron, accounts[0].secret.slice(0, 12))
-  app.exit(0)
+  // A normal quit, like the real app: Electron writes its key file on the way out.
+  app.quit()
 }).catch((error) => { console.error(error); app.exit(1) })

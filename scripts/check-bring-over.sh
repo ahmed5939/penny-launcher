@@ -19,6 +19,10 @@ esac
 log=$(mktemp)
 npx --yes electron@44.0.0 "$root/scripts/old-app-sample" ${flags[@]+"${flags[@]}"} 2>&1 | tee "$log" || true
 grep -q '^saved with Electron' "$log"
+if [ -n "${APPDATA:-}" ]; then
+  state="$(cygpath -u "$APPDATA")/Penny/Local State"
+  ls -la "$state" && grep -o '"os_crypt":{[^}]\{0,60\}' "$state"
+fi
 "$penny" bring-over
 python3 - "$data" <<'P' || python - "$data"
 import json, os, sys
