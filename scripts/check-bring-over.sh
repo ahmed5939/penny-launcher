@@ -15,7 +15,10 @@ case "$(uname -s)" in
     security add-generic-password -a "Penny" -s "Penny Safe Storage" -w "made-up-password" -A ;;
   *) data="$(cygpath -u "$APPDATA")/penny-native" ;;
 esac
-npx --yes electron@44.0.0 "$root/scripts/old-app-sample" "${flags[@]}"
+# On Windows npx sometimes crashes after Electron has finished, so what it saved is the answer.
+log=$(mktemp)
+npx --yes electron@44.0.0 "$root/scripts/old-app-sample" ${flags[@]+"${flags[@]}"} 2>&1 | tee "$log" || true
+grep -q '^saved with Electron' "$log"
 "$penny" bring-over
 python3 - "$data" <<'P' || python - "$data"
 import json, os, sys

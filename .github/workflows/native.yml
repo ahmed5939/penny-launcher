@@ -27,7 +27,7 @@ jobs:
       matrix:
         include:
           - { target: windows-x64, runner: windows-2022, blood: windows-x86_64.zip, exe: target/penny.exe }
-          - { target: macos-arm64, runner: macos-15, blood: macos-arm64.tar.gz, exe: target/penny }
+          - { target: macos-arm64, runner: macos-latest, blood: macos-arm64.tar.gz, exe: target/penny }
           - { target: linux-x64, runner: ubuntu-24.04, blood: linux-x86_64.tar.gz, exe: target/penny }
           - { target: linux-arm64, runner: ubuntu-24.04-arm, blood: linux-arm64.tar.gz, exe: target/penny }
     defaults:
