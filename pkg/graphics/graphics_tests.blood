@@ -20,13 +20,14 @@ test "one card, no screens, or no NVIDIA keeps every driver" {
 }
 
 test "a driver choice made after start never reaches programs Penny opens" {
-    provide { std.sys.Env.Snapshot, Setting } {
+    // Windows has no `setenv`, and only Linux ever changes a driver choice.
+    if std.os.target() is .Linux { provide { std.sys.Env.Snapshot, Setting } {
         assert std.sys.Env.var("PENNY_TEST_DRIVER").is_none()
         assert Setting.set(c"PENNY_TEST_DRIVER", c"intel_icd*", 0) == 0
         let live = provide { std.sys.SystemEnv } { std.sys.Env.var("PENNY_TEST_DRIVER") }
         assert live == .Some("intel_icd*")
         let entries = child_env() ?? []
         for line in entries { assert !line.starts_with("PENNY_TEST_DRIVER=") }
-        assert !(std.os.target() is .Linux) || !entries.is_empty()
-    }
+        assert !entries.is_empty()
+    } }
 }

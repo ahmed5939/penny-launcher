@@ -200,7 +200,9 @@ pub fn main() -> u8 {
             return try { run_cli(args)? } catch { std.sys.IoError { .. } => 1 }
         }
     }
-    provide { std.sys.SystemFs, std.sys.Env.Snapshot, penny.graphics.Setting } { penny.graphics.skip_idle_card() }
+    if std.os.target() is .Linux {
+        provide { std.sys.SystemFs, std.sys.Env.Snapshot, penny.graphics.Setting } { penny.graphics.skip_idle_card() }
+    }
     let state = provide { std.sys.Host } {
         bootstrap_state()
     }
