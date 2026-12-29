@@ -116,11 +116,23 @@ pub struct MissionWatcherConfig {
 @derive(Eq, Show, std.Json)
 pub struct AutomationSettings {
     pub account_ids: Vec<str> = []
+    pub scopes: Map<str, Vec<str>> = Map.new()
     pub expeditions: AutoExpeditionsConfig = AutoExpeditionsConfig {}
     pub llamas: AutoLlamasConfig = AutoLlamasConfig {}
     pub reroll: DailyRerollPolicy = DailyRerollPolicy {}
     pub pins: QuestPinsConfig = QuestPinsConfig {}
     pub watcher: MissionWatcherConfig = MissionWatcherConfig { account_id: "" }
+}
+
+/// Older settings have one account list. Freeze that list for every existing rule when migrating.
+pub fn AutomationSettings.for_account(a: AutomationSettings, id: str) -> AutomationSettings {
+    let only = a.clone()
+    only.expeditions.enabled = a.expeditions.enabled && (a.scopes.get_cloned("expeditions") ?? a.account_ids.clone()).contains(id)
+    only.llamas.enabled = a.llamas.enabled && (a.scopes.get_cloned("llamas") ?? a.account_ids.clone()).contains(id)
+    only.reroll.enabled = a.reroll.enabled && (a.scopes.get_cloned("reroll") ?? a.account_ids.clone()).contains(id)
+    only.pins.enabled = a.pins.enabled && (a.scopes.get_cloned("pins") ?? a.account_ids.clone()).contains(id)
+    only.watcher.enabled = a.watcher.enabled && (a.scopes.get_cloned("watcher") ?? a.account_ids.clone()).contains(id)
+    only
 }
 
 pub fn AutomationSettings.any_on(a: AutomationSettings) -> bool {

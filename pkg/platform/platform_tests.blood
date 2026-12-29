@@ -134,3 +134,10 @@ test "Penny never shares a folder with the old app" {
     let ours = penny.domain.to_ascii_lower(APP_DIR_NAME)
     assert ours != penny.domain.to_ascii_lower(OLD_PROFILE_DIR) && ours != LEGACY_PENNY_DIR
 }
+
+test "external game detection matches only Fortnite clients" {
+    assert game_process("\"FortniteClient-Win64-Shipping.exe\",\"123\"")
+    assert game_process("FortniteClient-Win64-Shipping_EAC_EOS.exe")
+    assert game_process("fortniteclient-win64-shipping_be")
+    assert !game_process("FortniteLauncher.exe") && !game_process("FortniteClient-Win64-Shipping.exe.backup")
+}

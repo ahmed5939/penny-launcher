@@ -1,0 +1,114 @@
+namespace penny
+
+priv fn end_copy(mut s: AppState) {
+    s.sharing = Map.new()
+    s.copy_target = ""
+    s.read_code = false
+    s.armed = ""
+}
+
+priv fn receive_code(mut s: AppState, code: str) {
+    if !(s.route is .Loadouts) { return }
+    let .Some(team) = penny.epic.decode_loadout(code) else {
+        notify(mut s, .Warning, "Copy a Penny loadout code first.")
+        return
+    }
+    end_copy(mut s)
+    s.sharing = move team
+}
+
+priv fn share_loadout(mut s: AppState, id: str, clipboard: bool) {
+    if !(s.route is .Loadouts) { return }
+    let templates: Map<str, str> = Map.new()
+    for i in 0..s.loadouts.len() {
+        if s.loadouts[i].id != id { continue }
+        let lookup = roster_items(s, [i], 0, 1)
+        for slot in penny.epic.loadout_slots() {
+            let .Some(key) = s.loadouts[i].members.get_cloned(slot.key()) else { continue }
+            let template = if lookup.get_view(key) is .Some(it) { it.template_id.clone() } else { key.clone() }
+            templates.insert(slot.key(), template)
+        }
+        break
+    }
+    let .Some(code) = penny.epic.encode_loadout(templates) else {
+        notify(mut s, .Warning, "Could not match this loadout to your inventory. Refresh and try again.")
+        return
+    }
+    if clipboard { s.share_code = move code }
+    else { receive_code(mut s, code) }
+}
+
+priv fn apply_copy(mut s: AppState) {
+    if s.sample || !(s.route is .Loadouts) || s.copy_target.is_empty() || s.armed != "copy_${s.copy_target}" { return }
+    s.armed = ""
+    let slots = penny.epic.resolve_loadout(s.sharing, s.items, s.gear)
+    if slots.is_empty() { return }
+    for l in s.loadouts.clone() {
+        if l.id != s.copy_target { continue }
+        let copy = penny.epic.LoadoutCopy { destination: l.id.clone(), before: l.members.clone(), templates: s.sharing.clone(), selected: slots.clone() }
+        if act(mut s, .CopyTeam(move copy)) { end_copy(mut s) }
+        return
+    }
+}
+
+priv fn copy_name(s: AppState, template: str) -> str {
+    let row = penny.epic.catalog_entry(s.item_labels, template) ?? after_colon(template)
+    std.text.split(row, "|")[0].clone()
+}
+
+priv fn draw_copy(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    let owned = penny.epic.resolve_loadout(s.sharing, s.items, s.gear)
+    let account = if s.primary_account() is .Some(a) { a.visible_name() } else { "" }
+    penny.kit.panel(mut v, "copy", p) { mut v =>
+        penny.kit.panel_header(mut v, "title", "Copy loadout", "${owned.len()} of ${s.sharing.len()} available on $account", p)
+        if s.accounts.len() > 1 {
+            penny.kit.key_value(mut v, "switch", "Destination account", "Selecting a player switches your active account", p)
+            let (cols, _) = tile_columns(s, mut v, 205.0, 32.0)
+            tile_grid(mut v, "accounts", s.accounts.len(), cols) { mut v, i =>
+                let a = s.accounts[i]
+                penny.kit.chip(mut v, "a_$i", a.visible_name(), is_on_screen(s, a.id), p.primary, p, .SelectAccount(a.id.clone()))
+            }
+        }
+        if s.loadouts.is_empty() {
+            penny.kit.key_value(mut v, "empty", "Destination", if s.syncing { "Loading loadouts…" } else { "No loadouts available" }, p)
+        } else {
+            let (cols, _) = tile_columns(s, mut v, 74.0, 32.0)
+            tile_grid(mut v, "target", s.loadouts.len(), cols) { mut v, i =>
+                let l = s.loadouts[i]
+                penny.kit.chip(mut v, "l_$i", "#${l.index}", s.copy_target == l.id, p.primary, p, .CopyTarget(l.id.clone()))
+            }
+        }
+        v.row("actions", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            penny.kit.button(mut v, "cancel", "Cancel", .Secondary, .Sm, p, .CancelCopy)
+            if s.copy_target.is_empty() {
+                penny.kit.pill(mut v, "pick", "Select a destination loadout", p.primary, p)
+            } else if !owned.is_empty() {
+                for l in s.loadouts {
+                    if l.id == s.copy_target {
+                        let key = "copy_${l.id}"
+                        penny.kit.confirm_button(mut v, "apply", "Replace #${l.index} · ${l.name}", "Confirm replacement on $account", s.armed == key, p, .Arm(key), .ApplyCopy)
+                    }
+                }
+            }
+            if owned.len() < s.sharing.len() { penny.kit.pill(mut v, "warning", "Missing items will leave empty slots", p.warning, p) }
+        }
+    }
+    let slots: Vec<penny.epic.LoadoutSlot> = []
+    for slot in penny.epic.loadout_slots() { if s.sharing.contains(slot.key()) { slots.push(slot) } }
+    let (cols, w) = tile_columns(s, mut v, 270.0, 0.0)
+    let style = v.style(ui.Style { bg: .Some(penny.kit.glass(p, 0.9)), radius: 9.0, pad: ui.Insets.all(9.0) })
+    let name_style = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(14.0, penny.kit.FACE_BOLD) })
+    tile_grid(mut v, "preview", slots.len(), cols) { mut v, i =>
+        let slot = slots[i]
+        let tpl = s.sharing.get_cloned(slot.key()) ?? ""
+        let name = copy_name(s, tpl)
+        let has = owned.contains(slot.key())
+        v.row("slot_$i", ui.Box { w: .Fixed { pt: w }, align: .Center, gap: 9.0, style }) { mut v =>
+            v.image("image", ui.Size { w: 56.0, h: 56.0 }, s.art.image(display_art(s, tpl, name)).id)
+            v.col("details", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                penny.kit.pill(mut v, "label", if has { slot.label() } else { "${slot.label()} · Missing" }, if has { p.teal } else { p.warning }, p)
+                v.text("name", name, name_style)
+            }
+        }
+    }
+}

@@ -12,7 +12,8 @@ mkdir -p "dist/$name"
 # Only what the program opens: the rest of assets/ is source material.
 copy_assets() {
   mkdir -p "$1/assets"
-  cp -R assets/brand assets/data assets/fonts assets/images assets/rare_finder "$1/assets/"
+  cp -R assets/brand assets/data assets/fonts assets/images assets/rare_finder assets/addons "$1/assets/"
+  rm -f "$1/assets/data/terminal_codes.json"
 }
 
 case "$target" in

@@ -1,0 +1,106 @@
+namespace penny.epic
+
+/// The friends service frequently omits displayName. Prefer Epic's name, then a linked console.
+pub fn account_names(raw: str) -> Map<str, str> fails { Error } {
+    let result: Map<str, str> = Map.new()
+    let list = mcp_parse_json(raw)?
+    if !list.is_array() { fail Error.Decode { detail: "Missing accounts" } }
+    for i in 0..list.len() {
+        let .Some(a) = list.at_view(i) else { continue }
+        let id = mcp_str(a, "id")
+        let name = mcp_str(a, "displayName").trim()
+        if name.is_empty() && a.get_view("externalAuths") is .Some(.Object { values, .. }) {
+            for j in 0..values.len() {
+                name = mcp_str(values.get(j), "externalDisplayName").trim()
+                if !name.is_empty() { break }
+            }
+        }
+        if !id.is_empty() && !name.is_empty() { result.insert(id, name) }
+    }
+    result
+}
+
+pub fn resolve_names(token: str, ids: Vec<str>) -> Map<str, str> needs { http.Client } {
+    let result: Map<str, str> = Map.new()
+    let start: u64 = 0
+    while start < ids.len() {
+        let end = std.num.min<u64>(start + 100, ids.len())
+        let query: Vec<str> = []
+        for i in start..end { query.push("accountId=${form_value(ids[i])}") }
+        start = end
+        let .Ok(raw) = try get_bearer("$ACCOUNT_BASE?${std.text.join(query, "&")}", token) else { continue }
+        let .Ok(names) = try account_names(raw) else { continue }
+        for (id, name) in std.Map.into_entries(move names) { result.insert(id.clone(), name.clone()) }
+    }
+    result
+}
+
+pub fn named_friends(token: str, raw: str) -> Vec<penny.domain.FriendEntry> needs { http.Client } fails { Error } {
+    let friends = parse_friends_summary(raw)?
+    let missing: Vec<str> = []
+    for f in friends { if f.display_name == f.account_id || f.display_name == f.alias { missing.push(f.account_id.clone()) } }
+    let names = resolve_names(token, missing)
+    // A missing row can still resolve on the individual endpoint. Avoid a request per
+    // friend when the batch service is down.
+    let probes: u64 = 0
+    for id in missing {
+        if names.contains(id) || !is_account_id(id) { continue }
+        if probes >= 3 { break }
+        probes += 1
+        if (try get_bearer("$ACCOUNT_BASE/$id", token)) is .Ok(profile) && (try account_names("[$profile]")) is .Ok(one) && one.get_cloned(id) is .Some(name) {
+            names.insert(id.clone(), name)
+        }
+    }
+    for f in mut friends {
+        if names.get_cloned(f.account_id) is .Some(name) { f.display_name = name }
+        if f.display_name == f.account_id { f.display_name = "Unknown player" }
+    }
+    friends.sort_by_key { f => penny.domain.to_ascii_lower(f.display_name) }
+    friends
+}
+
+pub struct Gift {
+    pub sent: bool = false
+    pub player_id: str
+    pub player: str = ""
+    pub date: str
+    pub item: Option<penny.domain.LockerItem> = .None
+}
+
+/// A sender from common_core may no longer have an item in the locker.
+pub fn gift_history(core: str, locker: Vec<penny.domain.LockerItem>) -> Vec<Gift> fails { Error } {
+    let root = mcp_parse_json(core)?
+    let .Some(profile) = extract_mcp_profile(root) else { fail Error.Decode { detail: "Missing gift history profile" } }
+    let dates: Map<str, str> = Map.new()
+    let entries: Vec<Gift> = []
+    if profile.get_view("stats") is .Some(stats) && stats.get_view("attributes") is .Some(attrs) && attrs.get_view("gift_history") is .Some(gh) {
+        if gh.get_view("receivedFrom") is .Some(.Object { keys, values }) {
+            for i in 0..keys.len() { dates.insert(keys.get(i).clone(), values.get(i).as_str() ?? "") }
+        }
+        // Epic exposes only the last outgoing gift for each recipient.
+        if gh.get_view("sentTo") is .Some(.Object { keys, values }) {
+            for i in 0..keys.len() {
+                entries.push(Gift { sent: true, player_id: keys.get(i).clone(), date: values.get(i).as_str() ?? "" })
+            }
+        }
+    }
+    let listed: Set<str> = Set.new()
+    for it in locker {
+        if it.sender.is_empty() { continue }
+        listed.insert(it.sender.clone())
+        let date = if it.created.is_empty() { dates.get_cloned(it.sender) ?? "" } else { it.created.clone() }
+        entries.push(Gift { player_id: it.sender.clone(), date, item: .Some(it.clone()) })
+    }
+    for id in dates.keys_view() {
+        if !listed.contains(id) { entries.push(Gift { player_id: id.clone(), date: dates.get_cloned(id) ?? "" }) }
+    }
+    entries.sort_by { a, b => if a.date > b.date { .Less } else if a.date < b.date { .Greater } else { .Equal } }
+    entries
+}
+
+pub fn name_gifts(token: str, mut gifts: Vec<Gift>) needs { http.Client } {
+    let ids: Vec<str> = []
+    for g in gifts { if !ids.contains(g.player_id) { ids.push(g.player_id.clone()) } }
+    let names = resolve_names(token, ids)
+    for g in mut gifts { g.player = names.get_cloned(g.player_id) ?? "Unknown player" }
+}

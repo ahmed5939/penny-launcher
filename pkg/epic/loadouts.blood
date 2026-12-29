@@ -1,0 +1,153 @@
+namespace penny.epic
+
+/// Slot names are case-sensitive in writes. Campaign profiles use lowercase names.
+@derive(Copy, Eq, Show)
+pub enum LoadoutSlot {
+    Hero(u8)
+    Perk
+    Gadget(u8)
+    Defender(u8)
+    Weapon(u8)
+    Clear
+}
+
+pub fn LoadoutSlot.key(slot: LoadoutSlot) -> str {
+    match slot {
+        .Hero(n) => if n == 0 { "CommanderSlot" } else { "FollowerSlot$n" }
+        .Perk => "TeamPerk"
+        .Gadget(n) => "Gadget$n"
+        .Defender(n) => "DefenderSlot$n"
+        .Weapon(n) => "Weapon$n"
+        .Clear => "Clear"
+    }
+}
+
+pub fn LoadoutSlot.label(slot: LoadoutSlot) -> str {
+    match slot {
+        .Hero(n) => if n == 0 { "Commander" } else { "Support $n" }
+        .Perk => "Team perk"
+        .Gadget(n) => "Gadget ${n+1}"
+        .Defender(n) => "Defender $n"
+        .Weapon(n) => "Defender $n weapon"
+        .Clear => "Clear loadout"
+    }
+}
+
+pub fn LoadoutSlot.accepts(slot: LoadoutSlot, template: str) -> bool {
+    match slot {
+        .Hero(n) => n <= 5 && template.starts_with("Hero:")
+        .Perk => template.starts_with("TeamPerk:")
+        .Gadget(n) => n < 2 && template.starts_with("Gadget:")
+        .Defender(n) => n >= 1 && n <= 3 && template.starts_with("Defender:")
+        .Weapon(n) => n >= 1 && n <= 3 && template.starts_with("Schematic:") && !penny.domain.to_ascii_lower(template).contains("trap")
+        .Clear => false
+    }
+}
+
+priv fn loadout_contents(attrs: std.json.Value, items: std.json.Value) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    if attrs.get_view("crew_members") is .Some(crew) {
+        for n in 0..6u64 {
+            let key = LoadoutSlot.Hero(n.to_u8()).key()
+            let id = mcp_str(crew, penny.domain.to_ascii_lower(key))
+            if !id.is_empty() { out.insert(key, id) }
+        }
+    }
+    let perk = mcp_str(attrs, "team_perk")
+    if !perk.is_empty() { out.insert("TeamPerk", perk) }
+    if attrs.get_view("gadgets") is .Some(g) {
+        for n in 0..std.num.min<u64>(2, g.len()) {
+            if g.at_view(n) is .Some(row) {
+                let id = mcp_str(row, "gadget")
+                if !id.is_empty() { out.insert("Gadget$n", id) }
+            }
+        }
+    }
+    for n in 1..4u64 {
+        let key = "defenderslot$n"
+        for field in ["defenders", "defender_slots", "crew_members"] {
+            let .Some(group) = attrs.get_view(field) else { continue }
+            let id = mcp_str(group, key)
+            if id.is_empty() { continue }
+            out.insert("DefenderSlot$n", id.clone())
+            if items.get_view(id) is .Some(def) && def.get_view("attributes") is .Some(a) {
+                for k in ["weapon_schematic_id", "assigned_weapon_schematic_id", "assigned_schematic_id", "weapon_schematic", "assigned_weapon_schematic", "defender_weapon_schematic_id"] {
+                    let weapon = mcp_str(a, k)
+                    if !weapon.is_empty() { out.insert("Weapon$n", weapon); break }
+                }
+            }
+            for k in ["defender_weapons", "defender_weapon_schematics"] {
+                if attrs.get_view(k) is .Some(weapons) {
+                    let weapon = mcp_str(weapons, key)
+                    if !weapon.is_empty() { out.insert("Weapon$n", weapon); break }
+                }
+            }
+            break
+        }
+    }
+    out
+}
+
+priv fn loadout_snapshot(raw: str, id: str, loadout: str) -> Map<str, str> fails { NotDone } {
+    let root = try { mcp_parse_json(raw)? } catch { _ => fail refuse("Invalid hero loadout response.") }
+    let .Some(profile) = extract_mcp_profile(root) else { fail refuse("Missing campaign data.") }
+    if mcp_str(profile, "accountId") != id || mcp_str(profile, "profileId") != "campaign" { fail refuse("The campaign did not match this account.") }
+    let .Some(items) = profile.get_view("items") else { fail refuse("Missing inventory.") }
+    let .Some(l) = items.get_view(loadout) else { fail refuse("This loadout is no longer available.") }
+    if !mcp_str(l, "templateId").starts_with("CampaignHeroLoadout:") { fail refuse("Invalid loadout.") }
+    let .Some(attrs) = l.get_view("attributes") else { fail refuse("Missing loadout details.") }
+    loadout_contents(attrs, items)
+}
+
+pub fn edit_loadout(id: str, token: str, loadout: str, slot: LoadoutSlot, selected: str, expected: str, defender: str)
+    needs { http.Client } fails { NotDone }
+{
+    let raw = try { mcp_call(id, token, .QueryProfile, .Campaign, "{}")? } catch { e => fail read_failed(e) }
+    let before = loadout_snapshot(raw, id, loadout)?
+    let key = slot.key()
+    if (before.get_cloned(key) ?? "") != expected { fail refuse("This slot has changed. Refresh your loadouts.") }
+    let inv = try { read_inventory(raw)? } catch { _ => fail refuse("Could not check your inventory.") }
+    if slot is .Gadget(_) {
+        if !valid_loadout_template(slot, selected) { fail refuse("Invalid gadget.") }
+    } else if !(slot is .Clear) {
+        let owned = inv.find(selected)
+        let .Some(it) = owned else { fail refuse("This item is no longer in your inventory.") }
+        if !slot.accepts(it.template_id) { fail refuse("That item cannot go in this slot.") }
+    }
+    send_slot(id, token, loadout, slot, selected, defender, before)?
+    let answer = try { mcp_call(id, token, .QueryProfile, .Campaign, "{}")? } catch { _ => fail refuse("Could not confirm the change. Refresh your loadouts.") }
+    let after = loadout_snapshot(answer, id, loadout)?
+    let confirmed = if slot is .Clear { after.is_empty() } else { after.get_cloned(key) == .Some(selected.clone()) }
+    if !confirmed { fail refuse("Epic has not confirmed the new loadout. Refresh to see the current slots.") }
+}
+
+priv fn send_slot(id: str, token: str, loadout: str, slot: LoadoutSlot, selected: str, defender: str, before: Map<str, str>)
+    needs { http.Client } fails { NotDone }
+{
+    let fields: Map<str, str> = Map.new()
+    fields.insert("loadoutId", loadout.clone())
+    let key = slot.key()
+    let command = match slot {
+        .Hero(_) => { fields.insert("heroId", selected.clone()); fields.insert("slotName", key.clone()); McpCommand.AssignHeroToLoadout }
+        .Perk => { fields.insert("teamPerkId", selected.clone()); McpCommand.AssignTeamPerkToLoadout }
+        .Gadget(_) => McpCommand.AssignGadgetToLoadout
+        .Defender(_) => { fields.insert("defenderId", selected.clone()); fields.insert("slotName", key.clone()); McpCommand.AssignDefenderToLoadout }
+        .Weapon(n) => {
+            if defender.is_empty() || before.get_cloned("DefenderSlot$n") != .Some(defender.clone()) { fail refuse("The chosen defender has changed.") }
+            fields.remove("loadoutId")
+            fields.insert("defenderId", defender.clone())
+            fields.insert("weaponSchematicId", selected.clone())
+            McpCommand.AssignWeaponToDefender
+        }
+        .Clear => McpCommand.ClearHeroLoadout
+    }
+    let body = if slot is .Gadget(n) { std.json.encode(AssignGadget { loadout: loadout.clone(), gadget: selected.clone(), slot: n }) } else { std.json.encode(fields) }
+    let _ = change(id, token, command, .Campaign, body)?
+}
+
+@derive(std.Json)
+priv struct AssignGadget {
+    @std.Json(rename: "loadoutId") loadout: str
+    @std.Json(rename: "gadgetId") gadget: str
+    @std.Json(rename: "slotIndex") slot: u8
+}

@@ -46,10 +46,10 @@ priv fn read_addons(root: str, ours: bool, on: Vec<str>, mut out: Vec<penny.doma
     names.sort()
     for id in names {
         let folder = std.path.join(root, id)
-        let raw = std.sys.Fs.read_text(std.path.join(folder, "addon.json")) ?? ""
-        let info = match try std.json.decode<AddonFile>(raw) { .Ok(i) => move i, .Err(_) => continue }
-        // The player's own copy never replaces one that came with Penny.
-        let key = if ours { id.clone() } else { "own/$id" }
+        let .Some(files) = addon_files(folder) else { continue }
+        let info = files.info.clone()
+        // New or edited local code needs its own permission grant.
+        let key = if ours { id.clone() } else { "own/$id/${files.revision}" }
         out.push(penny.domain.AddonInfo {
             id: key.clone()
             name: clip(info.name)
@@ -58,6 +58,7 @@ priv fn read_addons(root: str, ours: bool, on: Vec<str>, mut out: Vec<penny.doma
             summary: clip(info.summary)
             enabled: on.contains(key)
             verified: ours
+            revision: files.revision.clone()
             permissions: info.permissions.clone()
             folder
         })
@@ -139,7 +140,61 @@ priv fn run_lua(code: str) needs { lua.Host } fails { lua.Error } {
     let _ = vm.eval_with_host(std.bytes.of_str(code))?
 }
 
-priv fn run_addon(folder: str, allowed: Vec<str>, facts: AddonFacts) -> AddonPage needs { std.sys.Fs } {
-    let code: Option<str> = try std.sys.Fs.read_text(std.path.join(folder, "main.lua"))
-    if code is .Some(text) { run_addon_code(text, allowed, facts) } else { AddonPage { trouble: "Its main.lua could not be read" } }
+priv struct AddonFiles {
+    raw: str
+    code: str
+    info: AddonFile
+    revision: str
+}
+
+priv fn addon_text(path: str, limit: u64) -> Option<str> needs { std.sys.Fs } {
+    let .Ok(stat) = try std.sys.Fs.stat(path) else { return .None }
+    if !(stat.kind is .File) || stat.len > limit { return .None }
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    text
+}
+
+priv fn addon_files(folder: str) -> Option<AddonFiles> needs { std.sys.Fs } {
+    let .Some(raw) = addon_text(std.path.join(folder, "addon.json"), 65536) else { return .None }
+    let .Some(code) = addon_text(std.path.join(folder, "main.lua"), 1_048_576) else { return .None }
+    let .Ok(info) = try std.json.decode<AddonFile>(raw) else { return .None }
+    if info.name.trim().is_empty() { return .None }
+    for name in info.permissions {
+        let allowed = false
+        for permission in ADDON_PERMISSIONS { if name == permission { allowed = true } }
+        if !allowed { return .None }
+    }
+    let revision = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str("$raw\0$code")))
+    .Some(AddonFiles { raw, code, info, revision })
+}
+
+priv fn run_addon(addon: penny.domain.AddonInfo, facts: AddonFacts) -> AddonPage needs { std.sys.Fs } {
+    let .Some(files) = addon_files(addon.folder) else { return AddonPage { trouble: "Cannot read the add-on files. Refresh to rescan." } }
+    if files.revision != addon.revision { return AddonPage { trouble: "The add-on changed. Refresh and review its permissions." } }
+    run_addon_code(files.code, addon.permissions, facts)
+}
+
+/// Copy only the two files used by the sandbox. An import never overwrites an installation.
+priv fn install_addon(source: str, data_dir: str) -> str needs { std.sys.Fs } {
+    if !std.path.is_abs(source) || !std.path.is_abs(data_dir) { return "Choose an absolute folder path." }
+    let name = std.path.file_name(std.path.normalize(source)) ?? ""
+    if name.is_empty() || name == "." || name == ".." || name.contains("\\") || name.contains(":") { return "Choose a named add-on folder." }
+    let .Some(files) = addon_files(source) else { return "Check addon.json, main.lua and the requested permissions." }
+    let root = penny.platform.addons_dir(data_dir)
+    let folder = std.path.join(root, name)
+    if (try std.sys.Fs.make_dir_all(root)).is_err() || (try std.sys.Fs.create_dir_mode(folder, 0o700)).is_err() {
+        return "Could not create the add-on folder. Check for an existing copy."
+    }
+    if (try std.sys.Fs.write_atomic(std.path.join(folder, "main.lua"), std.bytes.of_str(files.code))).is_err()
+        || (try std.sys.Fs.write_atomic(std.path.join(folder, "addon.json"), std.bytes.of_str(files.raw))).is_err() {
+        if (try std.sys.Fs.remove_tree(folder)).is_err() { return "Import failed. Could not remove the partially copied add-on." }
+        return "Could not write the add-on files."
+    }
+    ""
+}
+
+priv fn scan_addons(mut s: AppState, source: str) {
+    if s.addon_scanning || s.sample { return }
+    s.addon_scanning = true
+    s.outbox.push(.ScanAddons { source: source.clone(), data_dir: s.data_dir.clone(), assets: s.assets_root.clone() })
 }

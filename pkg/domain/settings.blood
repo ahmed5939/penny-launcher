@@ -139,6 +139,8 @@ pub struct AppSettings {
     pub overlay: OverlaySettings = OverlaySettings {}
     pub launch: LaunchSettings = LaunchSettings {}
     /// Ids of the add-ons that are on. New ones start off.
+    pub lineups: Map<str, Vec<SquadLineup>> = Map.new()
     pub addons_on: Vec<str> = []
+    pub addon_safe_mode: bool = false
     pub notifications: NotificationSettings = NotificationSettings {}
 }

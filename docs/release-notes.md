@@ -1,29 +1,36 @@
-First public alpha of Penny rewritten without Electron. Keep the regular Penny installed: this one does not replace it yet.
+Penny’s second native alpha adds illustrated loadouts and inventories, live account pages and actions that can change your Epic account. Check the selected account and review your automation settings before you start.
 
-## Install
+## Download and install
 
-| System | File | How to open it |
+Choose the archive for your computer. Keep the extracted files together. The source code archives are for developers.
+
+| System | Download | How to open it |
 |---|---|---|
-| Windows 10 or 11 | `windows-x64.zip` | Unzip, run `penny.exe`. Windows may warn that it is not signed: **More info → Run anyway**. |
-| macOS 15, Apple silicon | `macos-arm64.zip` | Unzip, move Penny to Applications. It is not notarized: allow it in **System Settings → Privacy & Security**. |
-| Linux, glibc 2.39 or newer | `linux-x64.tar.gz`, `linux-arm64.tar.gz` | Unpack, run `./penny`. Needs Vulkan, libsecret and a keyring. |
+| Windows 10 or 11, x64 | [Windows ZIP](https://github.com/ahmed5939/penny-launcher/releases/download/native-v2.0.0-alpha.2/penny-2.0.0-alpha.2-windows-x64.zip) | Extract the folder and run `penny.exe`. Windows may warn that the program is unsigned. |
+| macOS 15 or later, Apple silicon | [Mac ZIP](https://github.com/ahmed5939/penny-launcher/releases/download/native-v2.0.0-alpha.2/penny-2.0.0-alpha.2-macos-arm64.zip) | Unzip and move Penny to Applications. This build is not notarized. macOS may ask you to approve it under **System Settings → Privacy & Security**. |
+| Linux x64 | [Linux x64 archive](https://github.com/ahmed5939/penny-launcher/releases/download/native-v2.0.0-alpha.2/penny-2.0.0-alpha.2-linux-x64.tar.gz) | Extract the archive and run `./penny`. |
+| Linux ARM64 | [Linux ARM64 archive](https://github.com/ahmed5939/penny-launcher/releases/download/native-v2.0.0-alpha.2/penny-2.0.0-alpha.2-linux-arm64.tar.gz) | Extract the archive and run `./penny`. |
 
-## Coming from the regular Penny
+Linux requires glibc 2.39 or newer, Vulkan, libsecret and a running keyring. [SHA-256 checksums](https://github.com/ahmed5939/penny-launcher/releases/download/native-v2.0.0-alpha.2/SHA256SUMS.txt) cover all four downloads.
 
-Choose **Bring over your accounts** on the first screen. Your accounts, nicknames and launch settings come over, and the old app keeps working. Automations, tags and add-ons do not come over. A Mac asks for permission to read "Penny Safe Storage"; choose **Allow**.
+## Upgrading
 
-## What works
+**From Alpha 1**, close Penny and extract Alpha 2 to a new folder. It uses your existing native data directory. Review which accounts are selected before enabling a rule.
 
-- Signing in, several accounts, and loading your missions, quests, squads, heroes, inventory, shop and V-Bucks
-- The survivor squad planner, Codex, relics and 6th perks
-- Play, on Windows only. It has not been tried with the real game yet
+**From Electron**, choose **Bring over your accounts** on the sign-in screen. Penny imports your accounts, nicknames and launch settings into a separate native folder and leaves Electron’s files intact. On a Mac, you may be asked to allow access to Penny Safe Storage. Set up automations again and review the accounts each rule covers. Native add-ons use Lua. Electron JavaScript add-ons need a port.
 
-## What does not work yet
+## What changed
 
-- Anything that changes your account: recycling, upgrading, rerolling quests, opening llamas, redeeming codes, friend requests. Those buttons say so and change nothing
-- Automations, add-ons, file tweaks and saving game settings
-- Some pages, such as Locker, leaderboards and Library, have no live data
+- **Accounts and friends** show power levels and wallet balances per account, look up friend names and show linked platforms, email verification and two-factor status. Epic web settings can open or copy a single-use sign-in link. Keep that link private.
+- **BR Locker, Sprites, Gifts and History** now use live account data. The locker shows equipped cosmetics, favorites and archived items. Gift history includes received items and the latest outgoing gift Epic records per recipient.
+- **Missions** has an **All missions** shortcut on Home, grouped rewards and updated V-Buck and X-Ray Ticket amounts. **Resources** replaces Terminal Codes. Backpack, Storage and Ventures now read their own inventories.
+- **Heroes, schematics and survivor squads** use item artwork. Preview squad changes, save lineups and edit hero loadouts. Share teams with Electron codes or copy them between accounts. Confirming a copy replaces the chosen loadout and leaves missing items empty.
+- **Epic Library** shows games, playtime, achievements, free offers and Fortnite entitlements. You can download cloud saves to a new folder. The per-file limit is 128 MiB.
+- **Account actions** include recycling, upgrading, rerolling, opening llamas, redeeming codes and managing friend requests. Some changes are irreversible. Automations are opt-in. You can also save game settings, manage file tweaks, import native add-ons and pause them with Safe mode.
+- **Presence** supports timers and reconnection. **Close game** is available on Windows and Linux. Launching Fortnite from Penny requires Windows.
 
-## Before you sign in
+## Alpha notes
 
-Penny is written in Blood, a very new language whose encryption and secure-connection code has not been independently audited. Your sign-ins are encrypted with a key held by your system, but use an account you can afford to be careful with.
+PennyDB was returning errors during release testing. If global rankings are unavailable, Leaderboards can compare your linked accounts locally. Epic may omit some display names and artwork.
+
+Account-changing operations and cloud-save downloads were tested with simulated responses. The live account check used read-only requests. Penny stores encrypted sign-ins using a system-held key. Blood’s encryption and secure-connection code has not been independently audited.

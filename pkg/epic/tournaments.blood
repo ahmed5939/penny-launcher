@@ -1,0 +1,104 @@
+namespace penny.epic
+
+/// Only the authenticated player's calendar and history are queried.
+pub fn recent_tournaments(token: str, account: str, now: str) -> Vec<penny.domain.TournamentEvent> needs { http.Client } fails { Error } {
+    let raw = match try fetch_tournaments(token, account, "") {
+        .Ok(body) => move body
+        .Err(e) => {
+            if !(e is .BadStatus { status: 400, .. }) { fail e }
+            let fallback = ""
+            for area in ["EU", "NAE", "NAC", "NAW", "ASIA", "OCE", "BR", "ME"] {
+                match try fetch_tournaments(token, account, area) {
+                    .Ok(body) => { fallback = body.clone(); break }
+                    .Err(.BadStatus { status: 400, .. }) => {}
+                    .Err(err) => fail err.clone()
+                }
+            }
+            if fallback.is_empty() { fail e }
+            fallback
+        }
+    }
+    let events = calendar(raw, now)?
+    let checked: u64 = 0
+    for e in mut events {
+        if checked >= 5 { break }
+        if e.event_id == "." || e.event_id == ".." { continue }
+        checked += 1
+        let url = "$EVENTS_BASE/events/Fortnite/${form_value(e.event_id)}/history/$account"
+        if (try get_bearer(url, token)) is .Ok(reply) && (try mcp_parse_json(reply)) is .Ok(result) {
+            tournament_result(mut e, result)
+        }
+    }
+    events
+}
+
+priv fn eligible_window(window: std.json.Value, held: Set<str>) -> bool {
+    if window.get_view("requireAllTokens") is .Some(all) {
+        for i in 0..all.len() {
+            if all.at_view(i) is .Some(key) && !held.contains(key.as_str() ?? "") { return false }
+        }
+    }
+    if window.get_view("requireAnyTokens") is .Some(any) && any.len() > 0 {
+        for i in 0..any.len() {
+            if any.at_view(i) is .Some(key) && held.contains(key.as_str() ?? "") { return true }
+        }
+        return false
+    }
+    true
+}
+
+priv fn calendar(raw: str, now: str) -> Vec<penny.domain.TournamentEvent> fails { Error } {
+    let root = mcp_parse_json(raw)?
+    let held: Set<str> = Set.new()
+    if root.get_view("player") is .Some(player) && player.get_view("tokens") is .Some(list) {
+        for i in 0..list.len() { if list.at_view(i) is .Some(t) { held.insert(t.as_str() ?? "") } }
+    }
+    let .Some(rows) = root.get_view("events") else { fail Error.Decode { detail: "No competitive calendar" } }
+    let events: Vec<penny.domain.TournamentEvent> = []
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        let id = mcp_str(row, "eventId")
+        let start = mcp_str(row, "beginTime")
+        if id.is_empty() || start > now { continue }
+        let name = mcp_str(row, "displayDataId")
+        let eligible = false
+        if row.get_view("eventWindows") is .Some(windows) {
+            for j in 0..windows.len() {
+                if windows.at_view(j) is .Some(window) && eligible_window(window, held) { eligible = true; break }
+            }
+        }
+        let regions: Vec<str> = []
+        if row.get_view("regions") is .Some(list) {
+            for j in 0..list.len() { if list.at_view(j) is .Some(area) { regions.push(area.as_str() ?? "") } }
+        }
+        events.push(penny.domain.TournamentEvent {
+            event_id: id.clone(), title: svc_title_case(if name.is_empty() { id } else { name })
+            schedule: start, eligible, server_region: std.text.join(regions, " / ")
+        })
+    }
+    events.sort_by { a, b =>
+        if a.eligible != b.eligible { if a.eligible { .Less } else { .Greater } }
+        else if a.schedule > b.schedule { .Less } else if a.schedule < b.schedule { .Greater } else { .Equal }
+    }
+    let recent: Vec<penny.domain.TournamentEvent> = []
+    for i in 0..std.num.min<u64>(events.len(), 5) { recent.push(events[i].clone()) }
+    recent
+}
+
+/// Keep one coherent result for the best round, including its own score and placement.
+priv fn tournament_result(mut event: penny.domain.TournamentEvent, root: std.json.Value) {
+    let rows = if root.is_array() { root.clone() } else if root.get_view("history") is .Some(list) { list.to_owned() } else if root.get_view("eventWindowHistory") is .Some(list) { list.to_owned() } else { return }
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        if mcp_str(row, "eventWindowId").is_empty() { continue }
+        let rank = mcp_u64(row, "rank", mcp_u64(row, "liveSessionAttributes", 0))
+        let points = mcp_u64(row, "pointsEarned", mcp_u64(row, "score", 0))
+        let matches = if row.get_view("sessionHistory") is .Some(list) && list.len() > 0 { list.len() } else { mcp_u64(row, "matchesPlayed", 0) }
+        if rank == 0 && points == 0 && matches == 0 { continue }
+        if event.played && (event.rank > 0 && (rank == 0 || rank > event.rank) || rank == event.rank && points <= event.points) { continue }
+        event.played = true
+        event.rank = rank
+        event.points = points
+        event.matches = matches
+    }
+}

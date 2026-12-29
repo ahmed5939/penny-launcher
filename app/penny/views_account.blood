@@ -35,6 +35,20 @@ priv fn input_field(
     }
 }
 
+priv fn request_security(mut s: AppState) {
+    if s.sample || s.security_pending || !(s.route is .AccountHub) { return }
+    let .Some(account) = s.primary_account() else { return }
+    s.security_pending = true
+    s.outbox.push(.FetchSecurity { account })
+}
+
+priv fn request_events(mut s: AppState) {
+    if s.sample || s.events_pending || !(s.route is .AccountHub) { return }
+    let .Some(account) = s.primary_account() else { return }
+    s.events_pending = true
+    s.outbox.push(.FetchEvents { account })
+}
+
 // Account Hub (Overview, BR Stats & Ranked, Penny Rewind)
 
 pub fn draw_account_hub(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
@@ -42,7 +56,7 @@ pub fn draw_account_hub(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) 
         mut v,
         "hdr",
         "Account hub",
-        "Security, standing, BR stats, Ranked, Tournaments, Playtime, and Penny Rewind",
+        "Linked accounts, Battle Royale stats, tournaments and Penny Rewind",
         penny.kit.HeaderBadges {},
         p,
         .Some(.RefreshCurrent),
@@ -50,6 +64,7 @@ pub fn draw_account_hub(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) 
 
     v.row("tabs", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
         penny.kit.chip(mut v, "t_ov", "Overview", s.account_hub_tab is .Overview, p.primary, p, .SetAccountHubTab(.Overview))
+        penny.kit.chip(mut v, "t_security", "Security", s.account_hub_tab is .Security, p.primary, p, .SetAccountHubTab(.Security))
         penny.kit.chip(mut v, "t_st", "BR Stats & Ranked", s.account_hub_tab is .Stats, p.primary, p, .SetAccountHubTab(.Stats))
         penny.kit.chip(mut v, "t_rw", "Penny Rewind", s.account_hub_tab is .Rewind, p.primary, p, .SetAccountHubTab(.Rewind))
         v.space()
@@ -86,8 +101,12 @@ pub fn draw_account_hub(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) 
                         })
                         v.row_ix(i, ui.Box { align: .Center, gap: 8.0, style: row_st }) { mut v =>
                             v.col("info", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                                v.text("nm", "${a.visible_name()} (${a.display_name})", name_st)
-                                v.text("meta", "PL ${a.power_level} · ${penny.domain.format_commas(a.vbucks)} V-Bucks · ${a.auth_status.label()}", sub_st)
+                                v.text("nm", if a.visible_name() == a.display_name { a.display_name.clone() } else { "${a.visible_name()} (${a.display_name})" }, name_st)
+                                let meta = if s.summaries_pending.contains(a.id) || (is_primary && s.syncing && (!s.loaded.wallet || !s.loaded.stw)) {
+                                    "Loading power and V-Bucks…"
+                                } else if s.summaries_missing.contains(a.id) { "Could not refresh · ${a.auth_status.label()}" }
+                                else { "PL ${a.power_level} · ${penny.domain.format_commas(a.vbucks)} V-Bucks · ${a.auth_status.label()}" }
+                                v.text("meta", meta, sub_st)
                             }
                             if a.founder {
                                 penny.kit.pill(mut v, "fnd", "Founder", p.teal, p)
@@ -118,6 +137,20 @@ pub fn draw_account_hub(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) 
                 }
             }
         }
+        .Security => {
+            penny.kit.account_gate(mut v, "gate", has_linked_account(s), "your Epic security settings", p, .Navigate(.AddAccount)) { mut v =>
+                penny.kit.panel(mut v, "security", p) { mut v =>
+                    penny.kit.panel_header(mut v, "sh", "Account security", if s.primary_account() is .Some(a) { a.visible_name() } else { "" }, p)
+                    if s.security_pending { penny.kit.pill(mut v, "loading", "Checking settings…", p.teal, p) }
+                    else if s.security is .Some(settings) {
+                        penny.kit.key_value(mut v, "email", "Email verification", match settings.verified { .Some(true) => "Verified", .Some(false) => "Verification required", .None => "Unknown" }, p)
+                        penny.kit.key_value(mut v, "tfa", "Two-factor authentication", match settings.two_factor { .Some(true) => "Enabled", .Some(false) => "Disabled", .None => "Unknown" }, p)
+                        penny.kit.key_value(mut v, "links", "Linked platforms", if settings.platforms.is_empty() { "None listed" } else { std.text.join(settings.platforms, ", ") }, p)
+                    } else { penny.kit.button(mut v, "retry", "Check settings", .Secondary, .Sm, p, .RefreshCurrent) }
+                    penny.kit.button(mut v, "manage", "Manage on Epic", .Primary, .Md, p, .Navigate(.EpicSettings))
+                }
+            }
+        }
         .Stats => {
             penny.kit.account_gate(mut v, "stats_gate", has_linked_account(s), "BR stats, Ranked divisions, and Tournaments", p, .Navigate(.AddAccount)) { mut v =>
                 v.row("br", ui.Box { gap: 10.0 }) { mut v =>
@@ -141,12 +174,19 @@ pub fn draw_account_hub(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) 
                 }
                 penny.kit.panel(mut v, "tourneys", p) { mut v =>
                     penny.kit.panel_header(mut v, "ph", "Competitive tournaments", "${s.tournaments.len()} events", p)
-                    if s.tournaments.is_empty() {
-                        penny.kit.empty_state(mut v, "empty_tn", "No tournament results", "Recent regional cup placements will appear here once synced.", p)
+                    if s.events_pending {
+                        penny.kit.pill(mut v, "loading", "Checking recent events…", p.teal, p)
+                    } else if s.tournaments.is_empty() {
+                        penny.kit.empty_state(mut v, "empty_tn", "No recent tournaments", "Refresh to check the competitive calendar.", p)
                     } else {
                         for i in 0..s.tournaments.len() {
                             let t = s.tournaments[i].clone()
-                            penny.kit.key_value(mut v, "tn_$i", "${t.title} (${t.server_region} · ${t.schedule})", "${t.points} pts · Top ${t.rank_percent}%", p)
+                            let region_text = if t.server_region.is_empty() { "" } else { "${t.server_region} · " }
+                            let place = if t.rank > 0 { " · #${t.rank}" } else if t.rank_percent > 0 { " · Top ${t.rank_percent}%" } else { "" }
+                            let score = if t.played { "${t.points} pts$place" } else if t.eligible { "Eligible" } else { "No result" }
+                            penny.kit.art_row(mut v, "tn_$i", penny.kit.Pic.none(), t.title, "$region_text${short_date(t.schedule)}", p) { mut v =>
+                                penny.kit.pill(mut v, "result", score, if t.played { p.teal } else { p.muted }, p)
+                            }
                         }
                     }
                 }
@@ -154,7 +194,7 @@ pub fn draw_account_hub(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) 
         }
         .Rewind => {
             let name = if s.primary_account() is .Some(a) { a.visible_name() } else { "Commander" }
-            let slides = penny.domain.build_rewind_slides(name, s.commander.power_level.to_u64(), 12_450, 384, s.br_stats.wins, s.br_stats.minutes_played / 60)
+            let slides = penny.domain.build_rewind_slides(name, s.commander.power_level.to_u64(), s.commander.matches_played, s.commander.zones_completed, s.br_stats.wins, s.br_stats.minutes_played / 60)
             let ix = if s.rewind_slide_index < slides.len() { s.rewind_slide_index } else { 0 }
             penny.kit.rewind_slide_card(mut v, "slide", slides[ix].clone(), p)
             v.row("nav", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
@@ -252,10 +292,11 @@ pub fn draw_friends(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
             if filtered.is_empty() {
                 penny.kit.empty_state(mut v, "empty", "Nothing in ${s.friends_filter.label()}", "Clear your search filter, switch relation tabs, or refresh from Epic Friends.", p)
             } else {
-                let cap: u64 = if filtered.len() > 25 { 25 } else { filtered.len() }
-                for i in 0..cap {
+                let (start, end, pages) = penny.domain.paginate_bounds(filtered.len(), s.vault_page, 25)
+                if pages > 1 { penny.kit.pager(mut v, "pages", penny.kit.PagerProps { page: s.vault_page, total_pages: pages, total_items: filtered.len() }, p, .VaultPrevPage, .VaultNextPage) }
+                for i in start..end {
                     let f = filtered[i].clone()
-                    let label = if f.alias.trim().is_empty() {
+                    let label = if f.alias.trim().is_empty() || f.display_name == f.alias {
                         f.display_name.clone()
                     } else {
                         "${f.display_name} (${f.alias})"
@@ -264,6 +305,18 @@ pub fn draw_friends(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
                         penny.kit.avatar(mut v, "av", f.display_name, f.online, p)
                         penny.kit.art_row(mut v, "who", penny.kit.Pic.none(), label, "${f.status_text} · ${f.mutual_count} mutual", p) { mut v =>
                             if f.online { penny.kit.pill(mut v, "on", "Online", p.success, p) }
+                            match f.relation {
+                                .Incoming => {
+                                    friend_button(s, mut v, p, f.account_id, "Accept", .Accept)
+                                    friend_button(s, mut v, p, f.account_id, "Decline", .Remove)
+                                }
+                                .Friend => {
+                                    friend_button(s, mut v, p, f.account_id, "Remove", .Remove)
+                                    friend_button(s, mut v, p, f.account_id, "Block", .Block)
+                                }
+                                .Outgoing => friend_button(s, mut v, p, f.account_id, "Cancel", .Remove)
+                                .Blocked => friend_button(s, mut v, p, f.account_id, "Unblock", .Unblock)
+                            }
                         }
                     }
                 }
@@ -287,16 +340,22 @@ pub fn draw_presence(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
 
     penny.kit.account_gate(mut v, "gate", has_linked_account(s), "custom Epic Online Services presence", p, .Navigate(.AddAccount)) { mut v =>
         penny.kit.panel(mut v, "cfg", p) { mut v =>
-            penny.kit.panel_header(mut v, "ph", "Presence controls", if s.presence.active { "Active" } else { "Paused" }, p)
+            penny.kit.panel_header(mut v, "ph", "Presence controls", if s.presence_waiting { "Connecting…" } else if s.presence.active { "Active" } else { "Paused" }, p)
             penny.kit.field_row(mut v, "act", "Custom presence", "Show friends your own status", p) { mut v =>
-                penny.kit.toggle(mut v, "sw", "", s.presence.active, p, .ToggleCustomPresence)
+                penny.kit.toggle(mut v, "sw", "", s.presence.active || s.presence_waiting, p, .ToggleCustomPresence)
+            }
+            penny.kit.field_row(mut v, "duration", "Duration", "Stops when Fortnite opens", p) { mut v =>
+                v.row("options", ui.Box { gap: 5.0 }) { mut v =>
+                    for n in [15u64, 60, 240, 0] {
+                        let label = if n == 0 { "Until stopped" } else if n == 15 { "15 min" } else { "${n / 60} hr" }
+                        penny.kit.chip(mut v, "time_$n", label, s.presence_minutes == n, p.primary, p, .PresenceMinutes(n))
+                    }
+                }
             }
             penny.kit.field_row(mut v, "st_row", "Availability status", "Select the status badge displayed to your friends", p) { mut v =>
                 v.row("st", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
                     penny.kit.chip(mut v, "s_on", "Online", s.presence.status is .Online, p.primary, p, .SetPresenceStatus(.Online))
                     penny.kit.chip(mut v, "s_aw", "Away", s.presence.status is .Away, p.primary, p, .SetPresenceStatus(.Away))
-                    penny.kit.chip(mut v, "s_dn", "Do not disturb", s.presence.status is .DoNotDisturb, p.primary, p, .SetPresenceStatus(.DoNotDisturb))
-                    penny.kit.chip(mut v, "s_of", "Appear offline", s.presence.status is .Offline, p.primary, p, .SetPresenceStatus(.Offline))
                 }
             }
             let lbl_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(penny.kit.SIZE_XS, penny.kit.FACE_MEDIUM) })
@@ -319,7 +378,12 @@ pub fn draw_presence(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
             penny.kit.key_value(mut v, "pv_act", "Connection", if s.presence.active { "Broadcasting custom presence" } else { "Inactive" }, p)
             penny.kit.key_value(mut v, "pv_msg", "Status text", if s.presence.message.trim().is_empty() { "(empty)" } else { s.presence.message.clone() }, p)
             penny.kit.key_value(mut v, "pv_pl", "Playlist", if s.presence.playlist.trim().is_empty() { "(none)" } else { s.presence.playlist.clone() }, p)
-            penny.kit.key_value(mut v, "pv_pt", "Party slots", "${s.presence.party_size} / ${s.presence.party_max}", p)
+            let text = presence_text(s.presence)
+            penny.kit.key_value(mut v, "length", "Status length", "${text.len()}/128 bytes", p)
+            if s.presence.active {
+                penny.kit.key_value(mut v, "live", "Published", s.presence_sent, p)
+                if !s.presence_waiting { penny.kit.button(mut v, "apply", "Update presence", .Primary, .Sm, p, .UpdatePresence) }
+            }
         }
     }
 }
@@ -331,25 +395,14 @@ pub fn draw_locker(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
         mut v,
         "hdr",
         "BR locker",
-        "Browse outfits, loadouts, and export a locker showcase card",
+        "Outfits, emotes, gear and more",
         penny.kit.HeaderBadges { beta: true },
         p,
         .Some(.RefreshCurrent),
     )
 
     penny.kit.account_gate(mut v, "gate", has_linked_account(s), "your Battle Royale locker", p, .Navigate(.AddAccount)) { mut v =>
-        let needle = penny.domain.to_ascii_lower(s.locker_search.trim())
-        let filtered: Vec<penny.domain.LockerItem> = []
-        for c in s.locker_items {
-            let matched = needle.is_empty()
-                || penny.domain.to_ascii_lower(c.name).contains(needle)
-                || penny.domain.to_ascii_lower(c.category).contains(needle)
-                || penny.domain.to_ascii_lower(c.rarity.label()).contains(needle)
-            if matched {
-                filtered.push(c.clone())
-            }
-        }
-
+        let filtered = locker_matches(s)
         penny.kit.search_filter_bar(
             mut v,
             "search",
@@ -363,218 +416,123 @@ pub fn draw_locker(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
             .SetLockerSearch(move q)
         }
 
+        v.row("types", ui.Box { align: .Center, gap: 5.0 }) { mut v =>
+            for (filter, label) in [("", "All"), ("equipped", "Equipped"), ("favourites", "Favourites"), ("Outfit", "Outfits"), ("Emote", "Emotes"), ("Pickaxe", "Pickaxes"), ("archived", "Archived")] {
+                penny.kit.chip(mut v, "opt_$filter", label, s.locker_filter == filter, p.primary, p, .SetLockerFilter(filter.clone()))
+            }
+        }
         if filtered.is_empty() {
             penny.kit.panel(mut v, "list", p) { mut v =>
                 penny.kit.empty_state(mut v, "empty", "Nothing matches", "Try a different search.", p)
             }
         } else {
-            let (start, end, pages) = penny.domain.paginate_bounds(filtered.len(), s.vault_page, 60)
+            let (start, end, pages) = penny.domain.paginate_bounds(filtered.len(), s.vault_page, LOCKER_PAGE)
+            if pages > 1 { penny.kit.pager(mut v, "pager", penny.kit.PagerProps { page: s.vault_page, total_pages: pages, total_items: filtered.len() }, p, .VaultPrevPage, .VaultNextPage) }
             let (cols, w) = tile_columns(s, mut v, 176.0, 0.0)
             tile_grid(mut v, "tiles", end - start, cols) { mut v, i =>
-                let c = filtered[start + i].clone()
+                let c = s.locker_items[filtered[start + i]]
                 let props = penny.kit.TileProps {
                     title: c.name.clone()
-                    sub: if c.favourite { "${c.category} · Favourite" } else { c.category.clone() }
+                    sub: if c.equipped { "${c.category} · Equipped" } else if c.favourite { "${c.category} · Favourite" } else { c.category.clone() }
                     tint: penny.kit.rarity_color(c.rarity)
+                    swatch: if c.category == "Banner colour" { banner_colour(c.name) } else { .None }
                     faded: c.archived
                 }
-                penny.kit.art_tile(mut v, "lk_$i", penny.kit.Pic.none(), props, w, 200.0, .None)
+                penny.kit.art_tile(mut v, "lk_$i", s.art.image(cosmetic_art(c)), props, w, 200.0, .None)
             }
-            if pages > 1 { penny.kit.pager(mut v, "pager", penny.kit.PagerProps { page: s.vault_page, total_pages: pages, total_items: filtered.len() }, p, .VaultPrevPage, .VaultNextPage) }
-        }
-    }
-}
-
-// Terminal Codes
-
-pub fn draw_terminal_codes(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
-    penny.kit.page_header(
-        mut v,
-        "hdr",
-        "Terminal codes",
-        "Redeem lobby terminal codes for sprites and dust",
-        penny.kit.HeaderBadges { beta: true },
-        p,
-        .Some(.RefreshCurrent),
-    )
-
-    penny.kit.account_gate(mut v, "gate", has_linked_account(s), "terminal codes", p, .Navigate(.AddAccount)) { mut v =>
-        penny.kit.panel(mut v, "custom", p) { mut v =>
-            penny.kit.panel_header(mut v, "ph", "Submit custom terminal code", "", p)
-            v.row("form", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                input_field(mut v, "code_in", "Enter terminal code (e.g. HOMEBASE-SUPPLY)", s.terminal_code_input, p) { move c =>
-                    .SetTerminalCodeInput(move c)
-                }
-                penny.kit.button(mut v, "sub_custom", "Submit", .Primary, .Sm, p, .SubmitTerminalCode(s.terminal_code_input.clone()))
-            }
-        }
-
-        penny.kit.panel(mut v, "codes", p) { mut v =>
-            penny.kit.panel_header(mut v, "ph", "Known codes", "${s.terminal_codes.len()} codes", p)
-            for i in 0..s.terminal_codes.len() {
-                let c = s.terminal_codes[i].clone()
-                let path = terminal_art_path(s, c.title)
-                let pic = if path.is_empty() { penny.kit.Pic.none() } else { s.art.image(path) }
-                penny.kit.art_row(mut v, "tc_$i", pic, c.title, c.code, p) { mut v =>
-                    penny.kit.button(mut v, "sub", "Submit", .Secondary, .Sm, p, .SubmitTerminalCode(c.code.clone()))
-                }
-            }
-        }
-
-        penny.kit.panel(mut v, "results", p) { mut v =>
-            penny.kit.panel_header(mut v, "ph", "Submission log", "${s.terminal_results.len()} recorded", p)
-            if s.terminal_results.is_empty() {
-                penny.kit.empty_state(mut v, "empty", "No terminal codes submitted yet", "Codes you submit appear here.", p)
-            } else {
-                let name_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(penny.kit.SIZE_UI, penny.kit.FACE_MEDIUM) })
-                let sub_st = v.style(ui.Style { color: .Some(penny.kit.soft_text(p)), font: ui.Font.sized(penny.kit.SIZE_XS, penny.kit.FACE_REGULAR) })
-                let res_cap: u64 = if s.terminal_results.len() > 10 { 10 } else { s.terminal_results.len() }
-                for i in 0..res_cap {
-                    let r = s.terminal_results[s.terminal_results.len() - 1 - i].clone()
-                    v.row_ix(i, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                        v.col("info", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                            v.text("cd", r.code, name_st)
-                            v.text("dt", r.detail, sub_st)
-                        }
-                        penny.kit.pill(
-                            mut v,
-                            "st",
-                            if r.succeeded { "Queued" } else { "Failed" },
-                            if r.succeeded { p.success } else { p.danger },
-                            p,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Relics
-
-pub fn draw_relics(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
-    penny.kit.page_header(
-        mut v,
-        "hdr",
-        "Relics",
-        "Every sprite, and which of your accounts own it",
-        penny.kit.HeaderBadges { beta: true },
-        p,
-        .Some(.RefreshCurrent),
-    )
-
-    penny.kit.account_gate(mut v, "gate", has_linked_account(s), "your BR Sprites & Relics catalog", p, .Navigate(.AddAccount)) { mut v =>
-        let owned_count: u64 = 0
-        let recoverable_count: u64 = 0
-        for r in s.relics {
-            if !r.owned_accounts.is_empty() { owned_count += 1 }
-            if r.recoverable { recoverable_count += 1 }
-        }
-
-        v.row("stats", ui.Box { gap: 10.0 }) { mut v =>
-            penny.kit.stat_tile(mut v, "tot", "Sprites", penny.domain.format_commas(s.relics.len()), true, p)
-            penny.kit.stat_tile(mut v, "own", "Owned", penny.domain.format_commas(owned_count), false, p)
-            penny.kit.stat_tile(mut v, "rec", "Recoverable", penny.domain.format_commas(recoverable_count), false, p)
-        }
-
-        if s.relics.is_empty() {
-            penny.kit.panel(mut v, "list", p) { mut v =>
-                penny.kit.empty_state(mut v, "empty", "No sprites yet", "Refresh to load your sprites.", p)
-            }
-        }
-        let (cols, w) = tile_columns(s, mut v, 152.0, 0.0)
-        tile_grid(mut v, "tiles", s.relics.len(), cols) { mut v, i =>
-            let rl = s.relics[i].clone()
-            let owned = !rl.owned_accounts.is_empty()
-            let props = penny.kit.TileProps {
-                title: rl.name.clone()
-                sub: if rl.recoverable { "Recoverable" } else if owned { "Owned" } else { rl.rarity.label() }
-                tint: penny.kit.rarity_color(rl.rarity)
-            }
-            penny.kit.art_tile(mut v, "rl_$i", s.art.image(relic_art_path(rl.id, "base")), props, w, 184.0, .None)
         }
     }
 }
 
 // Epic Library
 
+const LIBRARY_PAGE: u64 = 18
+
+priv fn library_matches(s: AppState) -> Vec<u64> {
+    let matches: Vec<u64> = []
+    let needle = penny.domain.to_ascii_lower(s.vault_search.trim())
+    for i in 0..s.library.len() {
+        if s.library_tab == "Tools" {
+            if !s.library[i].tool { continue }
+        } else if s.library[i].tool { continue }
+        if s.library_tab == "Installed" && !s.library[i].installed { continue }
+        if penny.domain.to_ascii_lower(s.library[i].title).contains(needle) { matches.push(i) }
+    }
+    matches
+}
+
+priv fn playtime(minutes: u64) -> str {
+    if minutes < 60 { "${minutes}m" } else { "${penny.domain.format_commas(minutes / 60)}h ${minutes % 60}m" }
+}
+
 pub fn draw_library(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
-    penny.kit.page_header(
-        mut v,
-        "hdr",
-        "Epic library",
-        "Owned titles, weekly free games, playtime, and cloud saves",
-        penny.kit.HeaderBadges { beta: true },
-        p,
-        .Some(.RefreshCurrent),
-    )
-
+    penny.kit.page_header(mut v, "hdr", "Epic library", "Games, playtime, achievements and cloud saves", penny.kit.HeaderBadges {}, p, .Some(.RefreshCurrent))
     penny.kit.account_gate(mut v, "gate", has_linked_account(s), "your Epic Games library", p, .Navigate(.AddAccount)) { mut v =>
-        let total_hours: u64 = 0
-        let installed_count: u64 = 0
+        v.row("tabs", ui.Box { gap: 6.0 }) { mut v =>
+            for tab in ["Games", "Installed", "Cloud saves", "Tools", "Fortnite"] {
+                penny.kit.chip(mut v, tab, tab, s.library_tab == tab, p.primary, p, .LibraryTab(tab.clone()))
+            }
+        }
+        if s.library_tab == "Cloud saves" { draw_saves(s, mut v, p); return }
+        if s.library_tab == "Fortnite" { draw_grants(s, mut v, p); return }
+        let owned: u64 = 0
+        let minutes: u64 = 0
+        let played: u64 = 0
+        let free: u64 = 0
         for g in s.library {
-            total_hours += g.playtime_minutes / 60
-            if g.installed { installed_count += 1 }
+            if g.tool { continue }
+            owned += 1
+            minutes += g.playtime_minutes
+            if g.playtime_minutes > 0 { played += 1 }
         }
-
+        for g in s.free_games { if g.active_now { free += 1 } }
         v.row("stats", ui.Box { gap: 10.0 }) { mut v =>
-            penny.kit.stat_tile(mut v, "own", "Owned titles", "${s.library.len()}", true, p)
-            penny.kit.stat_tile(mut v, "ins", "Installed", "$installed_count", false, p)
-            penny.kit.stat_tile(mut v, "hrs", "Total playtime", "${penny.domain.format_commas(total_hours)}h", false, p)
-            penny.kit.stat_tile(mut v, "fr", "Weekly free", "${s.free_games.len()}", false, p)
+            penny.kit.stat_tile(mut v, "own", "Owned games", "$owned", true, p)
+            penny.kit.stat_tile(mut v, "played", "Played", "$played", false, p)
+            penny.kit.stat_tile(mut v, "hrs", "Total playtime", playtime(minutes), false, p)
+            penny.kit.stat_tile(mut v, "fr", "Free now", "$free", false, p)
         }
-
-        penny.kit.panel(mut v, "lib", p) { mut v =>
-            penny.kit.panel_header(mut v, "ph", "Owned titles", "${s.library.len()} games", p)
-            if s.library.is_empty() {
-                penny.kit.empty_state(mut v, "empty", "No owned titles synced", "Refresh to fetch your Epic Games Store library and playtime.", p)
-            } else {
-                let name_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(penny.kit.SIZE_UI, penny.kit.FACE_MEDIUM) })
-                let sub_st = v.style(ui.Style { color: .Some(penny.kit.soft_text(p)), font: ui.Font.sized(penny.kit.SIZE_XS, penny.kit.FACE_REGULAR) })
-                for i in 0..s.library.len() {
-                    let g = s.library[i].clone()
-                    let row_st = v.style(ui.Style {
-                        bg: .Some(penny.kit.row_fill(p))
-                        radius: 8.0
-                        pad: ui.Insets.xy(14.0, 10.0)
-                    })
-                    v.row_ix(i, ui.Box { align: .Center, gap: 8.0, style: row_st }) { mut v =>
-                        v.col("info", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                            v.text("nm", g.title, name_st)
-                            v.text("mt", "${penny.domain.format_commas(g.playtime_minutes / 60)}h played · ${g.achievements_unlocked}/${g.achievements_total} achievements", sub_st)
-                        }
-                        if g.has_cloud_saves {
-                            penny.kit.pill(mut v, "cld", "Cloud saves", p.teal, p)
-                        }
-                        if g.installed {
-                            penny.kit.pill(mut v, "ins", "Installed", p.success, p)
-                        }
+        if s.library_tab == "Games" && !s.free_games.is_empty() {
+            penny.kit.panel(mut v, "free", p) { mut v =>
+                penny.kit.panel_header(mut v, "ph", "Weekly free games", "Epic Games Store", p)
+                for i in 0..s.free_games.len() {
+                    let fg = s.free_games[i].clone()
+                    penny.kit.art_row(mut v, "offer_$i", s.art.image(fg.cover_url), fg.title, fg.ends_at, p) { mut v =>
+                        penny.kit.pill(mut v, "st", if fg.owned { "Owned" } else if fg.active_now { "Free now" } else { "Upcoming" }, if fg.owned { p.success } else if fg.active_now { p.primary } else { p.muted }, p)
                     }
                 }
             }
         }
-
-        penny.kit.panel(mut v, "free", p) { mut v =>
-            penny.kit.panel_header(mut v, "ph", "Weekly free games", "${s.free_games.len()} active", p)
-            if s.free_games.is_empty() {
-                penny.kit.empty_state(mut v, "empty", "No active free game offers", "Refresh to check the current Epic Games Store weekly vault.", p)
-            } else {
-                let name_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(penny.kit.SIZE_UI, penny.kit.FACE_MEDIUM) })
-                let sub_st = v.style(ui.Style { color: .Some(penny.kit.soft_text(p)), font: ui.Font.sized(penny.kit.SIZE_XS, penny.kit.FACE_REGULAR) })
-                for i in 0..s.free_games.len() {
-                    let fg = s.free_games[i].clone()
-                    v.row_ix(i, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                        v.col("info", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                            v.text("nm", fg.title, name_st)
-                            v.text("mt", "${fg.subtitle} · ${fg.ends_at}", sub_st)
+        let hits = library_matches(s)
+        let (start, end, pages) = penny.domain.paginate_bounds(hits.len(), s.vault_page, LIBRARY_PAGE)
+        penny.kit.search_filter_bar(mut v, "search", penny.kit.SearchFilterProps {
+            query: s.vault_search.clone(), placeholder_label: "Search your library", count_text: "${hits.len()} titles"
+        }, p) { move txt => .SetVaultSearch(move txt) }
+        if pages > 1 { penny.kit.pager(mut v, "pager", penny.kit.PagerProps { page: s.vault_page, total_pages: pages, total_items: hits.len() }, p, .VaultPrevPage, .VaultNextPage) }
+        if hits.is_empty() {
+            penny.kit.empty_state(mut v, "empty", "No games found", if s.vault_search.is_empty() { "Refresh to sync your Epic Games library." } else { "Try a different search." }, p)
+        }
+        let (cols, w) = tile_columns(s, mut v, 205.0, 0.0)
+        let card = v.style(ui.Style { bg: .Some(penny.kit.glass(p, 0.92)), radius: 10.0, clip_children: true })
+        let title = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(16.0, penny.kit.FACE_BOLD) })
+        let sub = v.style(ui.Style { color: .Some(penny.kit.soft_text(p)), font: ui.Font.sized(13.0, penny.kit.FACE_MEDIUM) })
+        tile_grid(mut v, "games", end - start, cols) { mut v, i =>
+            let g = s.library[hits[start+i]].clone()
+            let pic = s.art.image(g.cover_url)
+            v.col("game_$i", ui.Box { w: .Fixed { pt: w }, style: card }) { mut v =>
+                if !pic.id.is_none() {
+                    v.image("art", ui.Size { w, h: w * pic.h / pic.w }, pic.id)
+                }
+                v.col("details", ui.Box { gap: 5.0, pad: ui.Insets.all(12.0) }) { mut v =>
+                    v.text("name", g.title, title)
+                    v.text("time", "${playtime(g.playtime_minutes)} played", sub)
+                    if !g.acquired.is_empty() { v.text("added", "Acquired ${short_date(g.acquired)}", sub) }
+                    if g.achievements_total > 0 { v.text("awards", "${g.achievements_unlocked}/${g.achievements_total} achievements", sub) }
+                    if g.has_cloud_saves || g.installed {
+                        v.row("badges", ui.Box { gap: 5.0 }) { mut v =>
+                            if g.has_cloud_saves { penny.kit.pill(mut v, "cloud", "Cloud saves", p.teal, p) }
+                            if g.installed { penny.kit.pill(mut v, "local", "Installed", p.success, p) }
                         }
-                        penny.kit.pill(
-                            mut v,
-                            "st",
-                            if fg.owned { "Owned" } else if fg.active_now { "Free now" } else { "Upcoming" },
-                            if fg.owned { p.success } else if fg.active_now { p.primary } else { p.muted },
-                            p,
-                        )
                     }
                 }
             }
@@ -596,14 +554,17 @@ pub fn draw_account_history(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palet
     )
 
     penny.kit.account_gate(mut v, "gate", has_linked_account(s), "your mission and quest history", p, .Navigate(.AddAccount)) { mut v =>
+        draw_defences(s, mut v, p)
         penny.kit.panel(mut v, "list", p) { mut v =>
             penny.kit.panel_header(mut v, "ph", "Recent activity", "${s.history.len()} entries", p)
             if s.history.is_empty() {
                 penny.kit.empty_state(mut v, "empty", "No history recorded yet", "Completed Save the World alerts and quests appear here after syncing.", p)
             } else {
-                for i in 0..s.history.len() {
+                let (start, end, pages) = penny.domain.paginate_bounds(s.history.len(), s.vault_page, 25)
+                if pages > 1 { penny.kit.pager(mut v, "pages", penny.kit.PagerProps { page: s.vault_page, total_pages: pages, total_items: s.history.len() }, p, .VaultPrevPage, .VaultNextPage) }
+                for i in start..end {
                     let h = s.history[i].clone()
-                    penny.kit.art_row(mut v, "h_$i", s.art.image(reward_label_art(h.reward_summary)), h.title, "${h.timestamp} · ${h.detail}", p) { mut v =>
+                    penny.kit.art_row(mut v, "h_$i", s.art.image(history_art(s, h)), h.title, if h.timestamp.is_empty() { h.detail.clone() } else { "${short_date(h.timestamp)} · ${h.detail}" }, p) { mut v =>
                         if !h.reward_summary.is_empty() { penny.kit.pill(mut v, "rw", h.reward_summary, p.teal, p) }
                         if h.zone is .Some(z) { penny.kit.pill(mut v, "zn", z.label(), penny.kit.zone_color(z), p) }
                     }
@@ -663,6 +624,7 @@ pub fn draw_gifts(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
             penny.kit.stat_tile(mut v, "snt", "Sent total", penny.domain.format_commas(s.gifts.sent_total), false, p)
             penny.kit.stat_tile(mut v, "rcv", "Received total", penny.domain.format_commas(s.gifts.received_total), false, p)
         }
+        draw_gift_history(s, mut v, p)
         penny.kit.panel(mut v, "status", p) { mut v =>
             penny.kit.panel_header(mut v, "ph", "Gifting eligibility", if s.gifts.gifting_enabled { "Enabled" } else { "Disabled" }, p)
             penny.kit.key_value(mut v, "el", "Account status", if s.gifts.gifting_enabled { "Ready to send gifts" } else { "Gifting disabled on account" }, p)
@@ -751,9 +713,13 @@ pub fn draw_epic_settings(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette
                 "note",
                 .Neutral,
                 "One-time exchange handoff",
-                "Signs you in once and opens your browser.",
+                "Anyone with this link can sign in once. Keep it private and use it immediately.",
                 p,
             )
+            v.row("actions", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                penny.kit.button(mut v, "open", if s.web_busy { "Generating…" } else { "Open in browser" }, .Primary, .Md, p, .WebSettings(false))
+                penny.kit.button(mut v, "copy", "Generate & copy link", .Secondary, .Md, p, .WebSettings(true))
+            }
         }
     }
 }
@@ -914,6 +880,83 @@ pub fn draw_remove_account(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palett
                 v.space()
                 penny.kit.button(mut v, "sw", "Switch account", .Ghost, .Sm, p, .Navigate(.AccountHub))
             }
+        }
+    }
+}
+
+const LOCKER_PAGE: u64 = 30
+priv fn locker_matches(s: AppState) -> Vec<u64> {
+    let needle = penny.domain.to_ascii_lower(s.locker_search.trim())
+    let filtered: Vec<u64> = []
+    for i in 0..s.locker_items.len() {
+        let c = s.locker_items[i]
+        let show = match s.locker_filter {
+            "" => true
+            "equipped" => c.equipped
+            "favourites" => c.favourite
+            "archived" => c.archived
+            _ => c.category == s.locker_filter
+        }
+        if !show { continue }
+        let matched = needle.is_empty()
+            || penny.domain.to_ascii_lower(c.name).contains(needle)
+            || penny.domain.to_ascii_lower(c.category).contains(needle)
+            || penny.domain.to_ascii_lower(c.rarity.label()).contains(needle)
+        if matched {
+            filtered.push(i)
+        }
+    }
+    filtered
+}
+
+priv fn friend_button(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette, id: str, label: str, change: penny.epic.FriendChange) {
+    let key = "$id/$change"
+    penny.kit.confirm_button(mut v, label, label, "Confirm", s.armed == key, p, .Arm(key), .ChangeFriend(id.clone(), change))
+}
+
+priv fn request_grants(mut s: AppState) {
+    if s.sample || s.grants_loading || !(s.route is .Library) { return }
+    let .Some(a) = s.primary_account() else { return }
+    s.grants_loading = true
+    s.outbox.push(.FetchGrants { account: a })
+}
+
+priv fn grant_matches(s: AppState) -> Vec<u64> {
+    let matches: Vec<u64> = []
+    let query = penny.domain.to_ascii_lower(s.vault_search.trim())
+    if s.grants is .Some(list) {
+        for i in 0..list.len() {
+            if query.is_empty() || penny.domain.to_ascii_lower("${list[i].title} ${list[i].kind}").contains(query) { matches.push(i) }
+        }
+    }
+    matches
+}
+
+priv fn draw_grants(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    if s.loaded.wallet {
+        penny.kit.panel(mut v, "access", p) { mut v =>
+            penny.kit.panel_header(mut v, "ph", "Save the World", s.commander.founder_tier, p)
+            penny.kit.key_value(mut v, "token", "Campaign access", if s.campaign_access { "Granted" } else { "No campaign access recorded" }, p)
+            penny.kit.key_value(mut v, "intro", "Tutorial", if s.tutorial_complete { "Complete" } else { "Incomplete" }, p)
+        }
+    }
+    if s.grants_loading { penny.kit.pill(mut v, "pending", "Loading Fortnite entitlements…", p.teal, p) }
+    let .Some(list) = s.grants else {
+        if !s.grants_loading { penny.kit.button(mut v, "retry", "Load Fortnite entitlements", .Primary, .Md, p, .RefreshCurrent) }
+        return
+    }
+    let hits = grant_matches(s)
+    let (start, end, pages) = penny.domain.paginate_bounds(hits.len(), s.vault_page, LIBRARY_PAGE)
+    penny.kit.search_filter_bar(mut v, "search", penny.kit.SearchFilterProps {
+        query: s.vault_search.clone(), placeholder_label: "Search packs, rewards and access", count_text: "${hits.len()} entitlements"
+    }, p) { move txt => .SetVaultSearch(move txt) }
+    if pages > 1 { penny.kit.pager(mut v, "pages", penny.kit.PagerProps { page: s.vault_page, total_pages: pages, total_items: hits.len() }, p, .VaultPrevPage, .VaultNextPage) }
+    if hits.is_empty() { penny.kit.empty_state(mut v, "none", "No entitlements found", "Try another search or refresh the list.", p) }
+    for i in start..end {
+        let row = list[hits[i]]
+        let detail = if row.date.is_empty() { row.kind.clone() } else { "${short_date(row.date)} · ${row.kind}" }
+        penny.kit.art_row(mut v, "item_$i", s.art.image(grant_art(s, row)), row.title, detail, p) { mut v =>
+            penny.kit.pill(mut v, "active", if row.active { "Active" } else { "Inactive" }, if row.active { p.success } else { p.muted }, p)
         }
     }
 }

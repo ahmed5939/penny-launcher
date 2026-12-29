@@ -147,3 +147,45 @@ pub fn prepare_launch_plan(
     })
     LaunchPlan { binary_path: exe.clone(), args }
 }
+
+/// Close only the game client after the player's confirmation.
+pub fn close_game() -> bool needs { std.sys.Process, std.sys.Env } {
+    let (program, args): (str, Vec<str>) = match std.os.target() {
+        .Windows => {
+            let root = std.sys.Env.var("SystemRoot") ?? "C:\\Windows"
+            (std.path.join(root, "System32/taskkill.exe"), ["/F", "/IM", "FortniteClient-Win64-Shipping.exe"])
+        }
+        .Linux => ("pkill", ["-TERM", "-f", "(^|[/\\\\])FortniteClient-Win64-Shipping[.]exe( |$$)"])
+        _ => return false
+    }
+    let cmd = std.sys.Command { program, args, cwd: "", stdout: .Null, stderr: .Null, env: penny.graphics.child_env(), timeout_ns: 8_000_000_000 }
+    let result: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    result.is_some()
+}
+
+priv fn game_process(line: str) -> bool {
+    let first = std.text.split(line.trim(), ",")[0].clone()
+    let name = penny.domain.to_ascii_lower(std.text.replace(first, "\"", ""))
+    for suffix in ["", "_eac_eos", "_eac", "_be"] {
+        let expected = "fortniteclient-win64-shipping$suffix"
+        if name == expected || name == "$expected.exe" { return true }
+    }
+    false
+}
+
+/// Check the actual game, including launches outside Penny. Ignore the launcher and crash reporter.
+pub fn game_running() -> bool needs { std.sys.Process, std.sys.Env } {
+    let (program, args): (str, Vec<str>) = match std.os.target() {
+        .Windows => {
+            let root = std.sys.Env.var("SystemRoot") ?? "C:\\Windows"
+            (std.path.join(root, "System32/tasklist.exe"), ["/FO", "CSV", "/NH", "/FI", "IMAGENAME eq FortniteClient*"])
+        }
+        .Linux => ("/usr/bin/pgrep", ["-if", "(^|[/\\\\])FortniteClient-Win64-Shipping(_EAC_EOS|_EAC|_BE)?([.]exe)?( |$$)"])
+        _ => return false
+    }
+    let cmd = std.sys.Command { program, args, cwd: "", stdout: .Capture, stderr: .Null, env: penny.graphics.child_env(), timeout_ns: 2_500_000_000 }
+    let result: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    let .Some(out) = result else { return false }
+    if std.os.target() is .Linux { return !out.stdout.trim().is_empty() }
+    std.text.split(out.stdout, "\n").any({ line => game_process(line) })
+}

@@ -60,6 +60,11 @@ pub struct CustomPresence {
 /// Battle Royale locker cosmetic entry.
 @derive(Eq, Show, std.Json)
 pub struct LockerItem {
+    pub icon: str = ""
+    pub template_id: str = ""
+    pub equipped: bool = false
+    pub sender: str = ""
+    pub created: str = ""
     pub id: str
     pub name: str
     pub category: str
@@ -82,6 +87,12 @@ pub struct LockerLoadout {
 /// Battle Royale Relic / Sprite entry (cleaned up from `sprites`).
 @derive(Eq, Show, std.Json)
 pub struct RelicEntry {
+    pub aliases: Vec<str> = []
+    pub discovered: bool = false
+    pub family: str = ""
+    pub icon: str = ""
+    pub variant: str = "base"
+    pub ability: str = ""
     pub id: str
     pub name: str
     pub rarity: Rarity
@@ -90,29 +101,16 @@ pub struct RelicEntry {
     pub recoverable: bool = false
 }
 
-/// Remote MCP `ExecuteTerminalCommand` code entry (cleaned up from `lobby-hacks`).
-@derive(Eq, Show, std.Json)
-pub struct TerminalCode {
-    pub code: str
-    pub title: str
-    pub reward_summary: str
-    pub category: str = "Campaign"
-    pub active: bool = true
-}
-
-@derive(Eq, Show, std.Json)
-pub struct TerminalCodeResult {
-    pub code: str
-    pub succeeded: bool
-    pub detail: str
-}
-
 /// Epic Games Library title, free game offer, cloud save, and playtime.
 @derive(Eq, Show, std.Json)
 pub struct LibraryTitle {
+    pub app_names: Vec<str> = []
+    pub acquired: str = ""
+    pub tool: bool = false
     pub catalog_id: str
     pub title: str
     pub namespace_id: str
+    pub cover_url: str = ""
     pub installed: bool = false
     pub playtime_minutes: u64 = 0
     pub achievements_unlocked: u64 = 0
@@ -122,6 +120,8 @@ pub struct LibraryTitle {
 
 @derive(Eq, Show, std.Json)
 pub struct FreeGameOffer {
+    pub cover_url: str = ""
+    pub namespace_id: str = ""
     pub title: str
     pub subtitle: str
     pub ends_at: str
@@ -149,6 +149,10 @@ pub struct RankedDivision {
 
 @derive(Eq, Show, std.Json)
 pub struct TournamentEvent {
+    pub eligible: bool = false
+    pub played: bool = false
+    pub rank: u64 = 0
+    pub matches: u64 = 0
     pub event_id: str
     pub title: str
     pub server_region: str
@@ -171,7 +175,7 @@ pub struct RewindSlide {
 pub fn build_rewind_slides(
     account_name: str,
     power_level: u64,
-    vbucks_earned: u64,
+    matches_played: u64,
     missions_done: u64,
     br_wins: u64,
     playtime_hours: u64,
@@ -180,7 +184,7 @@ pub fn build_rewind_slides(
         RewindSlide {
             eyebrow: "Penny Rewind"
             headline_figure: account_name.clone()
-            caption: "Your Save the World & Battle Royale year at a glance"
+            caption: "Your Save the World and Battle Royale at a glance"
             footnote: "Computed locally from your synced profiles"
             accent_theme: .Penny
         },
@@ -188,20 +192,20 @@ pub fn build_rewind_slides(
             eyebrow: "Homebase Power"
             headline_figure: "PL ${power_level}"
             caption: "Commander strength across all eight survivor squads"
-            footnote: "Pre-v39 Homebase rating curve"
+            footnote: "Includes research and squad bonuses"
             accent_theme: .TwinePeaks
         },
         RewindSlide {
-            eyebrow: "Mission Alerts"
+            eyebrow: "Save the World"
             headline_figure: format_commas(missions_done)
-            caption: "Tracked Save the World missions completed"
-            footnote: "${format_commas(vbucks_earned)} V-Bucks earned from alerts & dailies"
+            caption: "Zones completed"
+            footnote: "${format_commas(matches_played)} matches played"
             accent_theme: .Stonewood
         },
         RewindSlide {
             eyebrow: "Battle Royale & Playtime"
             headline_figure: "${format_commas(playtime_hours)}h"
-            caption: "Total hours played across Fortnite modes"
+            caption: "Hours played in Battle Royale"
             footnote: "${format_commas(br_wins)} Victory Royales recorded"
             accent_theme: .Ventures
         },
@@ -252,6 +256,8 @@ pub struct EulaEntry {
 /// Account mission / quest history record.
 @derive(Eq, Show, std.Json)
 pub struct HistoryEntry {
+    pub alert_id: str = ""
+    pub template_id: str = ""
     pub timestamp: str
     pub title: str
     pub detail: str

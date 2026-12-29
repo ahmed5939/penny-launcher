@@ -123,12 +123,54 @@ pub fn run_check(s: AppState, names: penny.epic.ItemCatalog) -> u8
     }
     let tokens = penny.epic.TokenCache.new()
     let bad = false
-    let routes: [penny.domain.Route; 7] = [.Locker, .Library, .BackpackStorage, .Eula, .Leaderboards, .Islands, .ServerStatus]
+    let routes: [penny.domain.Route; 9] = [.Locker, .Relics, .Gifts, .Library, .BackpackStorage, .Eula, .Leaderboards, .Islands, .ServerStatus]
     for route in routes {
         let who: Option<penny.domain.Account> = if page_loads(route) == .Some(true) { .Some(account.clone()) } else { .None }
         let page = load_page(route, who, s.leaderboard_metric, mut tokens, names)
-        let count = if page.locker is .Some(v) { v.len() } else if page.library is .Some(v) { v.len() } else if page.stowed is .Some(v) { v.len() } else if page.leaderboard is .Some(v) { v.len() } else if page.islands is .Some(v) { v.len() } else if page.status is .Some(v) { v.components.len() } else if page.agreements is .Some((v, _)) { v.len() } else { 0 }
+        let count = if page.sprites is .Some(c) { c.sprites.len() } else if page.gifts is .Some(g) { g.len() } else if page.locker is .Some(v) { v.len() } else if page.library is .Some(v) { v.len() } else if page.stowed is .Some(v) { v.len() } else if page.leaderboard is .Some(v) { v.len() } else if page.islands is .Some(v) { v.len() } else if page.status is .Some(v) { v.components.len() } else if page.agreements is .Some((v, _)) { v.len() } else { 0 }
         let extra = if page.free_games is .Some(g) { ", ${g.len()} free games" } else { "" }
+        if page.sprites is .Some(live) {
+            let sample = AppState.fresh()
+            sample.relics = s.relics.clone()
+            join_sprites(mut sample, live.clone())
+            let known: u64 = 0
+            for r in sample.relics {
+                if sample.sprites.sprites.contains(penny.epic.sprite_key(r.id)) && !r.icon.is_empty() { known += 1 }
+            }
+            extra = "$extra, $known illustrated"
+        }
+        if page.library is .Some(titles) {
+            let covers: u64 = 0
+            for g in titles { if !g.cover_url.is_empty() { covers += 1 } }
+            let dated: u64 = 0
+            for g in titles { if !g.acquired.is_empty() { dated += 1 } }
+            extra = "$extra, $covers covers, $dated acquisition dates"
+            for g in titles {
+                if g.cover_url.is_empty() { continue }
+                let ok = cached_art(s.data_dir, g.cover_url, .Icon { px: 320 }).is_some()
+                extra = "$extra, first cover decoded $ok"
+                if !ok { bad = true }
+                break
+            }
+        }
+        if page.locker is .Some(items) {
+            let active: u64 = 0
+            let named: u64 = 0
+            for it in items {
+                if it.equipped { active += 1 }
+                if !it.icon.is_empty() { named += 1 }
+            }
+            let colours: u64 = 0
+            for it in items { if it.category == "Banner colour" { colours += 1 } }
+            extra = "$extra, $active equipped, $named catalog images, $colours colours"
+            for it in items {
+                if it.icon.is_empty() { continue }
+                let ok = cached_art(s.data_dir, it.icon, .Icon { px: 192 }).is_some()
+                extra = "$extra, first icon decoded $ok"
+                if !ok { bad = true }
+                break
+            }
+        }
         std.sys.Stdio.eprintln("$route: ${if page.trouble.is_empty() { "$count$extra" } else { "$count$extra, ${page.trouble}" }}")
         if !page.trouble.is_empty() { bad = true }
     }
@@ -136,6 +178,52 @@ pub fn run_check(s: AppState, names: penny.epic.ItemCatalog) -> u8
         std.sys.Stdio.eprintln(e.reason)
         return 1
     } }
+    if (try penny.epic.launcher_token(token)) is .Ok(launcher) {
+        match try penny.epic.cloud_saves(launcher, account.id) {
+            .Ok(games) => std.sys.Stdio.eprintln("Library: ${games.len()} games with cloud saves")
+            .Err(_) => { bad = true; std.sys.Stdio.eprintln("Library: cloud save listing failed") }
+        }
+        let security = try penny.epic.security_settings(launcher)
+        std.sys.Stdio.eprintln("Security: response decoded ${security.is_ok()}")
+        if security.is_err() { bad = true }
+        match try penny.epic.fortnite_grants(launcher, account.id) {
+            .Ok(list) => {
+                let illustrated: u64 = 0
+                let catalogued: u64 = 0
+                for g in list {
+                    if g.resolved { catalogued += 1 }
+                    if !g.cover.is_empty() { illustrated += 1 }
+                }
+                std.sys.Stdio.eprintln("Library: ${list.len()} Fortnite entitlements, $catalogued catalog matches, $illustrated covers")
+            }
+            .Err(_) => { bad = true; std.sys.Stdio.eprintln("Library: entitlement request failed") }
+        }
+    }
+    match try penny.epic.recent_tournaments(token, account.id, epic_now()) {
+        .Ok(events) => std.sys.Stdio.eprintln("Events: ${events.len()} recent tournaments")
+        .Err(_) => { bad = true; std.sys.Stdio.eprintln("Events: calendar request failed") }
+    }
+    match try load_friends(token, account.id) {
+        .Ok(friends) => {
+            let resolved: u64 = 0
+            for f in friends { if !f.display_name.is_empty() && f.display_name != f.account_id && f.display_name != "Unknown player" { resolved += 1 } }
+            std.sys.Stdio.eprintln("Friends: $resolved/${friends.len()} named")
+        }
+        .Err(_) => { std.sys.Stdio.eprintln("Friends: request failed"); bad = true }
+    }
+    match try load_campaign(account, token, names) {
+        .Ok(c) => {
+            let art: u64 = 0
+            let total: u64 = 0
+            for it in c.items {
+                if !(it.kind is .Hero | .Schematic) { continue }
+                total += 1
+                if penny.epic.catalog_entry(s.item_images, it.template_id).is_some() { art += 1 }
+            }
+            std.sys.Stdio.eprintln("Campaign: ${c.quests.len()} quests, ${c.history.len()} history, ${c.loadouts.len()} loadouts, ${assigned_now(c.survivors).len()} squad slots, $art/$total hero and schematic images")
+        }
+        .Err(_) => { std.sys.Stdio.eprintln("Campaign: request failed"); bad = true }
+    }
     match try penny.epic.fresh_inventory(account.id, token) {
         .Ok(inv) => {
             let kept: u64 = 0

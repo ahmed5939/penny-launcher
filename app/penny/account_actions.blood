@@ -6,12 +6,15 @@ pub enum AccountAction {
     LevelUp { item_id: str, name: str, level: u64 }
     Evolve { item_id: str, name: str, level: u64, tier: u8, material: i64 }
     Transfer { item_id: str, name: str, quantity: u64, to_storage: bool }
+    Squads { assignments: Vec<penny.domain.SquadAssignment> }
+    CopyTeam(penny.epic.LoadoutCopy)
     UseLoadout { loadout_id: str, name: str }
+    EditLoadout { loadout: str, slot: penny.epic.LoadoutSlot, selected: str, expected: str, defender: str }
     Reroll { quest_id: str }
     OpenLlamas { ceiling: penny.domain.RecycleCeiling }
     UseXpBoost
     AddFriend { typed: str }
-    TerminalCode { code: str }
+    Friend { id: str, change: penny.epic.FriendChange }
     /// Runs for every account in scope, so it carries its own.
     RedeemCode { code: str }
     CheckAgreements
@@ -28,7 +31,6 @@ pub struct ActionResult {
     pub reload: bool = false
     pub ledger: Vec<penny.domain.RewardLedgerEntry> = []
     pub player: Option<penny.domain.MatchmakingTrackEntry> = .None
-    pub terminal: Option<penny.domain.TerminalCodeResult> = .None
     pub redeemed: Option<penny.domain.RedeemResult> = .None
     pub agreements: Option<Vec<penny.domain.EulaEntry>> = .None
     pub agreement_page: str = ""
@@ -62,7 +64,6 @@ priv fn run_action(account: penny.domain.Account, move action: AccountAction, mu
 priv fn explain_failure(account: penny.domain.Account, kind: AccountAction, e: penny.epic.NotDone) -> ActionResult {
     let out = ActionResult { account_id: account.id.clone(), ok: false, note: e.reason.clone(), reload: !e.untouched }
     match kind {
-        .TerminalCode { code } => out.terminal = .Some(penny.domain.TerminalCodeResult { code: code.clone(), succeeded: false, detail: e.reason.clone() })
         .RedeemCode { code } => out.redeemed = .Some(penny.domain.RedeemResult { code: code.clone(), succeeded: false, detail: "${account.visible_name()}: ${e.reason}" })
         _ => {}
     }
@@ -91,9 +92,21 @@ priv fn carry_out(account: penny.domain.Account, token: str, kind: AccountAction
             penny.epic.transfer_item(id, token, item_id, quantity, to_storage)?
             out.note = "$name moved to ${if to_storage { "storage" } else { "the backpack" }}"
         }
+        .Squads { assignments } => {
+            penny.epic.apply_squads(id, token, assignments)?
+            out.note = "Survivor squads updated"
+        }
+        .CopyTeam(copy) => {
+            penny.epic.copy_loadout(id, token, copy)?
+            out.note = "Copied ${copy.selected.len()} slots to ${account.visible_name()}"
+        }
         .UseLoadout { loadout_id, name } => {
             penny.epic.use_loadout(id, token, loadout_id)?
             out.note = "$name is now active"
+        }
+        .EditLoadout { loadout, slot, selected, expected, defender } => {
+            penny.epic.edit_loadout(id, token, loadout, slot, selected, expected, defender)?
+            out.note = if slot is .Clear { "Loadout cleared" } else { "${slot.label()} updated" }
         }
         .Reroll { quest_id } => {
             penny.epic.reroll_daily(id, token, quest_id)?
@@ -109,15 +122,13 @@ priv fn carry_out(account: penny.domain.Account, token: str, kind: AccountAction
             penny.epic.use_xp_boost(id, token)?
             out.note = "XP boost activated"
         }
+        .Friend { id: other, change } => {
+            penny.epic.change_friend(id, token, other, change)?
+            out.note = "Friends list updated"
+        }
         .AddFriend { typed } => {
             let who = penny.epic.send_friend_request(id, token, typed)?
             out.note = "Friend request sent to ${if who.name.is_empty() { typed.clone() } else { who.name.clone() }}"
-        }
-        .TerminalCode { code } => {
-            let said = penny.epic.send_terminal_code(id, token, code)?
-            out.ok = said == "Reward granted"
-            out.terminal = .Some(penny.domain.TerminalCodeResult { code: code.clone(), succeeded: out.ok, detail: said.clone() })
-            out.note = said
         }
         .RedeemCode { code } => {
             penny.epic.redeem_code(id, token, code)?
@@ -175,7 +186,7 @@ priv fn ledger_for(h: penny.epic.Haul, account_id: str, source: str, names: penn
     let out: Vec<penny.domain.RewardLedgerEntry> = []
     for list in 0..2u64 {
         let recycled = list == 1
-        for r in if recycled { h.recycled.clone() } else { h.kept.clone() } {
+        for r in if recycled { h.recycled } else { h.kept } {
             out.push(penny.domain.RewardLedgerEntry {
                 timestamp: now.clone()
                 account_id: account_id.clone()
@@ -193,7 +204,7 @@ priv fn ledger_for(h: penny.epic.Haul, account_id: str, source: str, names: penn
 /// The player's own date and time.
 priv fn written_now() -> str needs { std.sys.Clock } {
     let t = std.sys.Clock.wall()
-    let dt = try { std.time.local(t)? } catch { _ => std.time.utc(t) }
+    let dt = std.time.local(t) ?? std.time.utc(t)
     std.time.format_civil(dt, "%Y-%m-%d %H:%M")
 }
 

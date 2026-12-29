@@ -1,158 +1,411 @@
 {
-  "_comment": "Names, rarities, abilities and art for BR sprite families, keyed by the backend relic family (the part of a relic id before _Variant_). Epic's catalogue carries none of this. Sources: fortnite.gg icon CDN; community trackers for names/abilities. Regenerate/extend by hand when a season adds sprites.",
+  "_comment": "Display metadata extracted from Fortnite game files via FN API. Epic game-service catalogue and magpie inventory remain authoritative for live costs and account state. Refresh with node scripts/update-sprites.mjs. Disabled historical seasons are retained; disabled current forms are excluded.",
+  "_source": "https://prod.fn-api.cc/v1/sprites",
+  "_updatedAt": "2026-12-04T11:56:58.172Z",
+  "currentSeason": "c7ms",
   "families": {
     "8BitBlaster": {
       "name": "8-Bit",
       "rarity": "rare",
       "season": "c7s4",
-      "ability": "Find an 8-Bit Shotgun in your first chest with a damage multiplier.",
+      "ability": "Find an 8-Bit Shotgun in your first chest and gain a score multiplier for it.",
+      "aliases": [
+        "8BitBlasterSprite"
+      ],
       "icons": {
         "base": "8bitblaster_base.webp",
         "cheatmaster": "8bitblaster_cheatmaster.webp",
-        "gold": "8bitblaster_gold.webp"
+        "gold": "8bitblaster_gold.webp",
+        "hacker": "8bitblaster_hacker.webp",
+        "reaper": "8bitblaster_reaper.webp",
+        "tricktreat": "8bitblaster_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "8BitBlaster_Variant_A",
+        "cheatmaster": "8BitBlaster_Variant_CheatMaster",
+        "gold": "8BitBlaster_Variant_Gold",
+        "hacker": "8BitBlaster_Variant_LootHacker",
+        "reaper": "8BitBlaster_Variant_Reaper",
+        "tricktreat": "8BitBlaster_Variant_TrickTreat"
       }
     },
     "AirSprite": {
       "name": "Air",
       "rarity": "rare",
       "season": "c7s3",
-      "ability": "Sprint faster, jump higher, and take zero fall damage.",
+      "ability": "Increases sprinting speed and sprinting jump height. Also nullifies fall damage. Jump height increased with each Level Up!",
       "icons": {
         "base": "airsprite_base.webp",
         "candy": "airsprite_candy.webp",
         "galaxy": "airsprite_galaxy.webp",
         "gold": "airsprite_gold.webp",
         "holofoil": "airsprite_holofoil.webp"
+      },
+      "relicIds": {
+        "base": "AirSprite_Variant_A",
+        "candy": "AirSprite_Variant_Candy",
+        "galaxy": "AirSprite_Variant_Galaxy",
+        "gold": "AirSprite_Variant_Gold",
+        "holofoil": "AirSprite_Variant_Holofoil"
+      }
+    },
+    "BarrelOfFish": {
+      "name": "Barry O'Fish",
+      "rarity": "rare",
+      "season": "c7ms",
+      "ability": "Reduces tactical sprint stamina drain when in water. Gain Slap at max level!",
+      "icons": {
+        "base": "barreloffish_base.webp",
+        "cursed": "barreloffish_cursed.webp",
+        "fortune": "barreloffish_fortune.webp",
+        "gold": "barreloffish_gold.webp"
+      },
+      "relicIds": {
+        "base": "BarrelOfFish_Variant_A",
+        "cursed": "BarrelOfFish_Variant_Cursed",
+        "fortune": "BarrelOfFish_Variant_Jeweled",
+        "gold": "BarrelOfFish_Variant_LiquidGold"
+      }
+    },
+    "BirthdaySprite": {
+      "name": "Birthday",
+      "rarity": "rare",
+      "season": "c7s4",
+      "ability": "Opening chests has a chance to spawn a piece of cake. Eliminations can spawn cake at max level. Chance to spawn cake increases with each Level Up!",
+      "icons": {
+        "base": "birthdaysprite_base.webp",
+        "cheatmaster": "birthdaysprite_cheatmaster.webp",
+        "gold": "birthdaysprite_gold.webp",
+        "hacker": "birthdaysprite_hacker.webp",
+        "reaper": "birthdaysprite_reaper.webp",
+        "tricktreat": "birthdaysprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "BirthdaySprite_Variant_A",
+        "cheatmaster": "BirthdaySprite_Variant_CheatMaster",
+        "gold": "BirthdaySprite_Variant_Gold",
+        "hacker": "BirthdaySprite_Variant_LootHacker",
+        "reaper": "BirthdaySprite_Variant_Reaper",
+        "tricktreat": "BirthdaySprite_Variant_TrickTreat"
+      }
+    },
+    "BodySlamSprite": {
+      "name": "Crash Bandicoot",
+      "rarity": "legendary",
+      "season": "c7s4",
+      "ability": "(Active - Jump In Air) Triggers a whirlwind attack, damaging and knocking back nearby enemies. Damage increases and cooldown decreases with each Level Up!",
+      "icons": {
+        "base": "bodyslamsprite_base.webp",
+        "cheatmaster": "bodyslamsprite_cheatmaster.webp",
+        "gold": "bodyslamsprite_gold.webp",
+        "hacker": "bodyslamsprite_hacker.webp",
+        "reaper": "bodyslamsprite_reaper.webp",
+        "tricktreat": "bodyslamsprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "BodySlamSprite_Variant_A",
+        "cheatmaster": "BodySlamSprite_Variant_CheatMaster",
+        "gold": "BodySlamSprite_Variant_Gold",
+        "hacker": "BodySlamSprite_Variant_LootHacker",
+        "reaper": "BodySlamSprite_Variant_Reaper",
+        "tricktreat": "BodySlamSprite_Variant_TrickTreat"
       }
     },
     "BossSprite": {
       "name": "Boss",
       "rarity": "legendary",
       "season": "c7s3",
-      "ability": "Boosts maximum Health and Shield (up to +25).",
+      "ability": "Grants an increase to your max HP and Shield. Increases at each Level Up: 5 HP/Shield -> 10 HP/Shield -> 15 HP/Shield -> 20 HP/Shield -> 25 HP/Shield",
       "icons": {
         "base": "bosssprite_base.webp",
         "candy": "bosssprite_candy.webp",
         "cube": "bosssprite_cube.webp",
         "galaxy": "bosssprite_galaxy.webp",
         "gold": "bosssprite_gold.webp"
+      },
+      "relicIds": {
+        "base": "BossSprite_Variant_A",
+        "candy": "BossSprite_Variant_Candy",
+        "cube": "BossSprite_Variant_Cube",
+        "galaxy": "BossSprite_Variant_Galaxy",
+        "gold": "BossSprite_Variant_Gold"
       }
     },
     "BurntPeanut": {
       "name": "Burnt Peanut",
       "rarity": "mythic",
       "season": "c7s3",
-      "ability": "Low chance for extra loot from eliminations, incl. mythic loot when maxed.",
+      "ability": "Goop! When eliminating players, you may find more loot. Sometimes mythic! Chance increases at each Level Up: 20% -> 30% -> 40% -> 50% -> 60% chance to find more loot. 10% chance to find Mythic at Max Level!",
       "icons": {
         "base": "burntpeanut_base.webp"
+      },
+      "relicIds": {
+        "base": "BurntPeanut_Variation_A"
       }
     },
     "BushRangerSprite": {
       "name": "Bush",
       "rarity": "rare",
       "season": "c7s4",
-      "ability": "Spawns a Bush on you for camouflage; at max level, gain a Bush after an elimination too.",
+      "ability": "Grants a bush on you after a duration, gain a bush on elimination at max level. Time between bush activating decreases with each Level Up!",
       "icons": {
         "base": "bushrangersprite_base.webp",
         "cheatmaster": "bushrangersprite_cheatmaster.webp",
-        "gold": "bushrangersprite_gold.webp"
+        "gold": "bushrangersprite_gold.webp",
+        "hacker": "bushrangersprite_hacker.webp",
+        "quack": "bushrangersprite_quack.webp",
+        "reaper": "bushrangersprite_reaper.webp",
+        "tricktreat": "bushrangersprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "BushRangerSprite_Variant_A",
+        "cheatmaster": "BushRangerSprite_Variant_CheatMaster",
+        "gold": "BushRangerSprite_Variant_Gold",
+        "hacker": "BushRangerSprite_Variant_LootHacker",
+        "quack": "BushRangerSprite_Variant_Quack",
+        "reaper": "BushRangerSprite_Variant_Reaper",
+        "tricktreat": "BushRangerSprite_Variant_TrickTreat"
+      }
+    },
+    "CargoLyingSprite": {
+      "name": "One Wish Willow",
+      "rarity": "mythic",
+      "season": "c7s4",
+      "ability": "Extract other players equipped Sprites when eliminating them. Push everything away when damaged. Gets upset when removed and marks you on the map",
+      "icons": {
+        "base": "cargolyingsprite_base.webp",
+        "cheatmaster": "cargolyingsprite_cheatmaster.webp",
+        "gold": "cargolyingsprite_gold.webp",
+        "hacker": "cargolyingsprite_hacker.webp",
+        "reaper": "cargolyingsprite_reaper.webp",
+        "tricktreat": "cargolyingsprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "CargoLyingSprite_Variant_A",
+        "cheatmaster": "CargoLyingSprite_Variant_CheatMaster",
+        "gold": "CargoLyingSprite_Variant_Gold",
+        "hacker": "CargoLyingSprite_Variant_LootHacker",
+        "reaper": "CargoLyingSprite_Variant_Reaper",
+        "tricktreat": "CargoLyingSprite_Variant_TrickTreat"
+      }
+    },
+    "CoinPile": {
+      "name": "Plundarrgh",
+      "rarity": "mythic",
+      "season": "c7ms",
+      "ability": "Opening Chest grants increased pickaxe speed and movement speed. Increased duration with each Level Up!",
+      "icons": {
+        "base": "coinpile_base.webp",
+        "cursed": "coinpile_cursed.webp",
+        "fortune": "coinpile_fortune.webp",
+        "gold": "coinpile_gold.webp"
+      },
+      "relicIds": {
+        "base": "CoinPile_Variant_A",
+        "cursed": "CoinPile_Variant_Cursed",
+        "fortune": "CoinPile_Variant_Jeweled",
+        "gold": "CoinPile_Variant_LiquidGold"
       }
     },
     "CokeParmesan": {
       "name": "Vini Jr.",
       "rarity": "mythic",
       "season": "c7s3",
-      "ability": "Grants a Slidekick that boosts fire rate and reload speed.",
+      "ability": "Sprinting for a short time makes your slide destructive. Slidekicking enemies increases rate of fire and reload speed. Increases in power at each Level Up: 40 dmg / 10% fire rate -> 45 dmg / 20% fire rate -> 50 dmg / 30% fire rate -> 55 dmg / 40% fire rate -> 60 dmg / 50% fire rate",
+      "aliases": [
+        "CokeParmesanSprite"
+      ],
       "icons": {
         "base": "cokeparmesan_base.webp"
+      },
+      "relicIds": {
+        "base": "CokeParmesan_Variant_A"
       }
     },
     "CompanyStargazer": {
       "name": "Pollo",
       "rarity": "mythic",
       "season": "c7s3",
-      "ability": "Regenerates squad shields after an elimination.",
+      "ability": "Upon earning an elimination, slowly replenish shield for you and nearby squad members for a duration. Duration increases at each Level Up: 6 Seconds -> 7 Seconds -> 8 Seconds -> 9 Seconds -> 10 Seconds",
       "icons": {
         "base": "companystargazer_base.webp"
+      },
+      "relicIds": {
+        "base": "CompanyStargazer_Variant_A"
+      }
+    },
+    "Compass": {
+      "name": "Wayfinder",
+      "rarity": "rare",
+      "season": "c7ms",
+      "ability": "Reveals Sprites nearby and grants more items when opening Buried Chests. Sprite detection radius increases with each Level Up!",
+      "icons": {
+        "base": "compass_base.webp",
+        "cursed": "compass_cursed.webp",
+        "fortune": "compass_fortune.webp",
+        "gold": "compass_gold.webp"
+      },
+      "relicIds": {
+        "base": "Compass_Variant_A",
+        "cursed": "Compass_Variant_Cursed",
+        "fortune": "Compass_Variant_Jeweled",
+        "gold": "Compass_Variant_LiquidGold"
       }
     },
     "CosmicThunderDoubleJumpSprite": {
-      "name": "Jazz Jackrabbit",
+      "name": "Jackrabbit",
       "rarity": "legendary",
       "season": "c7s4",
-      "ability": "Perform a second jump while mid-air (double jump).",
+      "ability": "(Active - Jump In Air) Double Jump. Cooldown between jumps decreases with each Level Up!",
       "icons": {
         "base": "cosmicthunderdoublejumpsprite_base.webp",
         "cheatmaster": "cosmicthunderdoublejumpsprite_cheatmaster.webp",
-        "gold": "cosmicthunderdoublejumpsprite_gold.webp"
+        "gold": "cosmicthunderdoublejumpsprite_gold.webp",
+        "hacker": "cosmicthunderdoublejumpsprite_hacker.webp",
+        "reaper": "cosmicthunderdoublejumpsprite_reaper.webp",
+        "tricktreat": "cosmicthunderdoublejumpsprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "CosmicThunderDoubleJumpSprite_Variant_A",
+        "cheatmaster": "CosmicThunderDoubleJumpSprite_Variant_CheatMaster",
+        "gold": "CosmicThunderDoubleJumpSprite_Variant_Gold",
+        "hacker": "CosmicThunderDoubleJumpSprite_Variant_LootHacker",
+        "reaper": "CosmicThunderDoubleJumpSprite_Variant_Reaper",
+        "tricktreat": "CosmicThunderDoubleJumpSprite_Variant_TrickTreat"
       }
     },
     "CrownSprite": {
       "name": "Crown",
       "rarity": "mythic",
       "season": "c7s4",
-      "ability": "Gain extra Crown Wins after a Victory Royale. Only levels up by winning matches.",
+      "ability": "Only levels up by winning matches while equipped. Mastery with 1 win.  New variants unlocked after mastering!",
       "icons": {
         "base": "crownsprite_base.webp",
         "cheatmaster": "crownsprite_cheatmaster.webp",
-        "gold": "crownsprite_gold.webp"
+        "gold": "crownsprite_gold.webp",
+        "hacker": "crownsprite_hacker.webp",
+        "reaper": "crownsprite_reaper.webp",
+        "tricktreat": "crownsprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "CrownSprite_Variant_A",
+        "cheatmaster": "CrownSprite_Variant_CheatMaster",
+        "gold": "CrownSprite_Variant_Gold",
+        "hacker": "CrownSprite_Variant_LootHacker",
+        "reaper": "CrownSprite_Variant_Reaper",
+        "tricktreat": "CrownSprite_Variant_TrickTreat"
+      }
+    },
+    "DaffodilChurn": {
+      "name": "Mini Miku",
+      "rarity": "mythic",
+      "season": "c7ms",
+      "ability": "Grants a Friendship Bubble when emoting with other players. Decreased cooldown with each Level Up!",
+      "icons": {
+        "base": "daffodilchurn_base.webp",
+        "cursed": "daffodilchurn_cursed.webp",
+        "fortune": "daffodilchurn_fortune.webp",
+        "gold": "daffodilchurn_gold.webp"
+      },
+      "relicIds": {
+        "base": "DaffodilChurn_Variant_A",
+        "cursed": "DaffodilChurn_Variant_Cursed",
+        "fortune": "DaffodilChurn_Variant_Jeweled",
+        "gold": "DaffodilChurn_Variant_LiquidGold"
       }
     },
     "DemonSprite": {
       "name": "Demon",
       "rarity": "epic",
       "season": "c7s3",
-      "ability": "Siphons health and shields when you eliminate an opponent.",
+      "ability": "Siphon some health and shields when you eliminate an opponent. Increases in power at each Level Up: 10 Healing -> 15 Healing -> 20 Healing -> 25 Healing -> 30 Healing per elimination",
       "icons": {
         "base": "demonsprite_base.webp",
         "candy": "demonsprite_candy.webp",
         "galaxy": "demonsprite_galaxy.webp",
         "gem": "demonsprite_gem.webp",
         "gold": "demonsprite_gold.webp"
+      },
+      "relicIds": {
+        "base": "DemonSprite_Variant_A",
+        "candy": "DemonSprite_Variant_Candy",
+        "galaxy": "DemonSprite_Variant_Galaxy",
+        "gem": "DemonSprite_Variant_Gem",
+        "gold": "DemonSprite_Variant_Gold"
       }
     },
     "DrifterSprite": {
       "name": "Aura",
       "rarity": "epic",
       "season": "c7s3",
-      "ability": "Grants a Shock Rock charge after dealing a damage threshold.",
+      "ability": "Gain a Shock Rock charge when you deal enough damage to enemies! Required damage decreases at each Level Up: 175 Damage -> 150 Damage -> 125 Damage -> 100 Damage -> 75 Damage to trigger",
       "icons": {
         "base": "driftersprite_base.webp",
         "candy": "driftersprite_candy.webp",
         "galaxy": "driftersprite_galaxy.webp",
         "gem": "driftersprite_gem.webp",
         "gold": "driftersprite_gold.webp"
+      },
+      "relicIds": {
+        "base": "DrifterSprite_Variant_A",
+        "candy": "DrifterSprite_Variant_Candy",
+        "galaxy": "DrifterSprite_Variant_Galaxy",
+        "gem": "DrifterSprite_Variant_Gem",
+        "gold": "DrifterSprite_Variant_Gold"
       }
     },
     "DuckSprite": {
       "name": "Duck",
       "rarity": "epic",
       "season": "c7s3",
-      "ability": "Emoting or Jamming replenishes your shields.",
+      "ability": "Emoting or Jamming replenishes shields. Increases in power at each Level Up: 2 Shield -> 3 Shield -> 4 Shield -> 6 Shield -> 8 Shield per tick",
       "icons": {
         "base": "ducksprite_base.webp",
         "candy": "ducksprite_candy.webp",
         "galaxy": "ducksprite_galaxy.webp",
         "gem": "ducksprite_gem.webp",
         "gold": "ducksprite_gold.webp"
+      },
+      "relicIds": {
+        "base": "DuckSprite_Variant_A",
+        "candy": "DuckSprite_Variant_Candy",
+        "galaxy": "DuckSprite_Variant_Galaxy",
+        "gem": "DuckSprite_Variant_Gem",
+        "gold": "DuckSprite_Variant_Gold"
       }
     },
     "Dwarf": {
       "name": "Adventure",
       "rarity": "rare",
       "season": "c7s4",
-      "ability": "Upgrades a random item in your inventory at each level.",
+      "ability": "Upgrades a random item in the player's inventory with each Level Up!",
+      "aliases": [
+        "DwarfSprite"
+      ],
       "icons": {
         "base": "dwarf_base.webp",
         "cheatmaster": "dwarf_cheatmaster.webp",
-        "gold": "dwarf_gold.webp"
+        "gold": "dwarf_gold.webp",
+        "hacker": "dwarf_hacker.webp",
+        "quack": "dwarf_quack.webp",
+        "reaper": "dwarf_reaper.webp",
+        "tricktreat": "dwarf_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "Dwarf_Variant_A",
+        "cheatmaster": "Dwarf_Variant_CheatMaster",
+        "gold": "Dwarf_Variant_Gold",
+        "hacker": "Dwarf_Variant_LootHacker",
+        "quack": "Dwarf_Variant_Quack",
+        "reaper": "Dwarf_Variant_Reaper",
+        "tricktreat": "Dwarf_Variant_TrickTreat"
       }
     },
     "EarthSprite": {
       "name": "Earth",
       "rarity": "rare",
       "season": "c7s3",
-      "ability": "Chance to find additional rare items when opening chests.",
+      "ability": "You have a chance to find additional rare items when opening chests. Chance increases at each Level Up: 10% -> 12.5% -> 15% -> 17.5% -> 20% chance to find additional rare loot",
       "icons": {
         "base": "earthsprite_base.webp",
         "candy": "earthsprite_candy.webp",
@@ -161,35 +414,66 @@
         "gem": "earthsprite_gem.webp",
         "gold": "earthsprite_gold.webp",
         "quack": "earthsprite_quack.webp"
+      },
+      "relicIds": {
+        "base": "EarthSprite_Variant_A",
+        "candy": "EarthSprite_Variant_Candy",
+        "cube": "EarthSprite_Variant_Cube",
+        "galaxy": "EarthSprite_Variant_Galaxy",
+        "gem": "EarthSprite_Variant_Gem",
+        "gold": "EarthSprite_Variant_Gold",
+        "quack": "EarthSprite_Variant_Quack"
+      }
+    },
+    "FeedJet": {
+      "name": "Transponder Snail",
+      "rarity": "legendary",
+      "season": "c7ms",
+      "ability": "Grants extra resources on pickup, with Teammates who also have this Sprite equipped receiving some extra resources as well! Increased amount of resources received at each Level Up!",
+      "icons": {
+        "base": "feedjet_base.webp"
+      },
+      "relicIds": {
+        "base": "FeedJet_Variant_A"
       }
     },
     "FillerGruntSprite": {
       "name": "John Wick",
       "rarity": "mythic",
       "season": "c7s3",
-      "ability": "Reveals nearby enemies for ~5s after knocking an opponent.",
+      "ability": "Knocking players reveals others nearby. Mark duration increases at each Level Up: 3 Seconds -> 3.5 Seconds -> 4 Seconds -> 4.5 Seconds -> 5 Seconds",
       "icons": {
         "base": "fillergruntsprite_base.webp"
+      },
+      "relicIds": {
+        "base": "FillerGruntSprite_Variant_A"
       }
     },
     "FishySprite": {
       "name": "Fishy",
       "rarity": "rare",
       "season": "c7s3",
-      "ability": "Greatly increases swim speed and gives a brief movement boost.",
+      "ability": "Swim speed greatly increased. Taking damage also briefly increases movement speed. Increases in power at each Level Up: 25% Swim Speed / 10% Movement Speed -> 50% Swim Speed / 20% Movement Speed -> 100% Swim Speed / 30% Movement Speed -> 150% Swim Speed / 40% Movement Speed -> 200% Swim Speed / 50% Movement Speed Bonuses",
       "icons": {
         "base": "fishysprite_base.webp",
         "candy": "fishysprite_candy.webp",
         "cube": "fishysprite_cube.webp",
         "galaxy": "fishysprite_galaxy.webp",
         "gold": "fishysprite_gold.webp"
+      },
+      "relicIds": {
+        "base": "FishySprite_Variant_A",
+        "candy": "FishySprite_Variant_Candy",
+        "cube": "FishySprite_Variant_Cube",
+        "galaxy": "FishySprite_Variant_Galaxy",
+        "gold": "FishySprite_Variant_Gold"
       }
     },
     "FossilMealSprite": {
       "name": "Batman",
       "rarity": "mythic",
       "season": "c7s3",
-      "ability": "Glide with the Bat Cape and find rare sprites more often.",
+      "ability": "Grants the ability to deploy the Bat Cape midair!",
       "icons": {
         "base": "fossilmealsprite_base.webp",
         "candy": "fossilmealsprite_candy.webp",
@@ -197,26 +481,63 @@
         "galaxy": "fossilmealsprite_galaxy.webp",
         "gold": "fossilmealsprite_gold.webp",
         "holofoil": "fossilmealsprite_holofoil.webp"
+      },
+      "relicIds": {
+        "base": "FossilMealSprite_Variant_A",
+        "candy": "FossilMealSprite_Variant_Candy",
+        "cube": "FossilMealSprite_Variant_Cube",
+        "galaxy": "FossilMealSprite_Variant_Galaxy",
+        "gold": "FossilMealSprite_Variant_Gold",
+        "holofoil": "FossilMealSprite_Variant_Holofoil"
+      }
+    },
+    "GhostDamage": {
+      "name": "Blinky",
+      "rarity": "legendary",
+      "season": "c7s4",
+      "ability": "Grants cloak for a duration when you take damage. Cloak duration increases with each Level Up!",
+      "icons": {
+        "base": "ghostdamage_base.webp",
+        "cheatmaster": "ghostdamage_cheatmaster.webp",
+        "gold": "ghostdamage_gold.webp",
+        "hacker": "ghostdamage_hacker.webp",
+        "reaper": "ghostdamage_reaper.webp",
+        "tricktreat": "ghostdamage_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "GhostDamage_Variant_A",
+        "cheatmaster": "GhostDamage_Variant_CheatMaster",
+        "gold": "GhostDamage_Variant_Gold",
+        "hacker": "GhostDamage_Variant_LootHacker",
+        "reaper": "GhostDamage_Variant_Reaper",
+        "tricktreat": "GhostDamage_Variant_TrickTreat"
       }
     },
     "GhostSprite": {
       "name": "Ghost",
       "rarity": "epic",
       "season": "c7s3",
-      "ability": "Grants a short cloak upon reloading (up to ~4s at max level).",
+      "ability": "Grants cloak for a duration upon reloading. Increases in duration at each Level Up: 3 Seconds -> 3.5 Seconds -> 4 Seconds -> 4.5 Seconds -> 5 Seconds",
       "icons": {
         "base": "ghostsprite_base.webp",
         "candy": "ghostsprite_candy.webp",
         "galaxy": "ghostsprite_galaxy.webp",
         "gold": "ghostsprite_gold.webp",
         "holofoil": "ghostsprite_holofoil.webp"
+      },
+      "relicIds": {
+        "base": "GhostSprite_Variant_A",
+        "candy": "GhostSprite_Variant_Candy",
+        "galaxy": "GhostSprite_Variant_Galaxy",
+        "gold": "GhostSprite_Variant_Gold",
+        "holofoil": "GhostSprite_Variant_Holofoil"
       }
     },
     "GrimSprite": {
-      "name": "Grim Reaper",
+      "name": "Grim",
       "rarity": "mythic",
       "season": "c7s3",
-      "ability": "Marks players who attack you for a few seconds.",
+      "ability": "Players who attack you are marked for a duration. Increases in duration at each Level Up: 3 Seconds -> 3.5 Seconds -> 4 Seconds -> 4.5 Seconds -> 5 Seconds",
       "icons": {
         "base": "grimsprite_base.webp",
         "candy": "grimsprite_candy.webp",
@@ -225,180 +546,530 @@
         "gem": "grimsprite_gem.webp",
         "gold": "grimsprite_gold.webp",
         "holofoil": "grimsprite_holofoil.webp"
+      },
+      "relicIds": {
+        "base": "GrimSprite_Variant_A",
+        "candy": "GrimSprite_Variant_Candy",
+        "cube": "GrimSprite_Variant_Cube",
+        "galaxy": "GrimSprite_Variant_Galaxy",
+        "gem": "GrimSprite_Variant_Gem",
+        "gold": "GrimSprite_Variant_Gold",
+        "holofoil": "GrimSprite_Variant_Holofoil"
+      }
+    },
+    "HealthSiphonSprite": {
+      "name": "Vampire",
+      "rarity": "legendary",
+      "season": "c7s4",
+      "ability": "Recover health when damaging an enemy. Health recovered percent increases with each Level Up!",
+      "icons": {
+        "base": "healthsiphonsprite_base.webp",
+        "cheatmaster": "healthsiphonsprite_cheatmaster.webp",
+        "gold": "healthsiphonsprite_gold.webp",
+        "hacker": "healthsiphonsprite_hacker.webp",
+        "reaper": "healthsiphonsprite_reaper.webp",
+        "tricktreat": "healthsiphonsprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "HealthSiphonSprite_Variant_A",
+        "cheatmaster": "HealthSiphonSprite_Variant_CheatMaster",
+        "gold": "HealthSiphonSprite_Variant_Gold",
+        "hacker": "HealthSiphonSprite_Variant_LootHacker",
+        "reaper": "HealthSiphonSprite_Variant_Reaper",
+        "tricktreat": "HealthSiphonSprite_Variant_TrickTreat"
+      }
+    },
+    "ImprovedSlide": {
+      "name": "Mega Man",
+      "rarity": "rare",
+      "season": "c7s4",
+      "ability": "Slip and slide around with reduced friction while Sliding. Slide farther with each Level Up!",
+      "icons": {
+        "base": "improvedslide_base.webp"
+      },
+      "relicIds": {
+        "base": "ImprovedSlide_Variant_A"
+      }
+    },
+    "IncreasedMeleeSprite": {
+      "name": "The Deer",
+      "rarity": "legendary",
+      "season": "c7s4",
+      "ability": "Melee attacks deal more damage. Melee attack damage increases with each Level Up!",
+      "icons": {
+        "base": "increasedmeleesprite_base.webp",
+        "cheatmaster": "increasedmeleesprite_cheatmaster.webp",
+        "gold": "increasedmeleesprite_gold.webp",
+        "hacker": "increasedmeleesprite_hacker.webp",
+        "reaper": "increasedmeleesprite_reaper.webp",
+        "tricktreat": "increasedmeleesprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "IncreasedMeleeSprite_Variant_A",
+        "cheatmaster": "IncreasedMeleeSprite_Variant_CheatMaster",
+        "gold": "IncreasedMeleeSprite_Variant_Gold",
+        "hacker": "IncreasedMeleeSprite_Variant_LootHacker",
+        "reaper": "IncreasedMeleeSprite_Variant_Reaper",
+        "tricktreat": "IncreasedMeleeSprite_Variant_TrickTreat"
+      }
+    },
+    "IncreaseHealsSprite": {
+      "name": "Morgana",
+      "rarity": "epic",
+      "season": "c7s4",
+      "ability": "Increases the effectiveness of healing items. Healing effectiveness increases with each Level Up!",
+      "icons": {
+        "base": "increasehealssprite_base.webp",
+        "cheatmaster": "increasehealssprite_cheatmaster.webp",
+        "gold": "increasehealssprite_gold.webp",
+        "hacker": "increasehealssprite_hacker.webp",
+        "reaper": "increasehealssprite_reaper.webp",
+        "tricktreat": "increasehealssprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "IncreaseHealsSprite_Variant_A",
+        "cheatmaster": "IncreaseHealsSprite_Variant_CheatMaster",
+        "gold": "IncreaseHealsSprite_Variant_Gold",
+        "hacker": "IncreaseHealsSprite_Variant_LootHacker",
+        "reaper": "IncreaseHealsSprite_Variant_Reaper",
+        "tricktreat": "IncreaseHealsSprite_Variant_TrickTreat"
       }
     },
     "Jonesy": {
       "name": "Jonesy",
       "rarity": "rare",
       "season": "c7s4",
-      "ability": "After a short delay, recover some Health or Shield after taking damage.",
+      "ability": "Recover some health or shields after being damaged after a short duration. Increase amount healed with each Level Up!",
+      "aliases": [
+        "JonesySprite"
+      ],
       "icons": {
         "base": "jonesy_base.webp",
         "cheatmaster": "jonesy_cheatmaster.webp",
-        "gold": "jonesy_gold.webp"
+        "gold": "jonesy_gold.webp",
+        "hacker": "jonesy_hacker.webp",
+        "quack": "jonesy_quack.webp",
+        "reaper": "jonesy_reaper.webp",
+        "tricktreat": "jonesy_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "Jonesy_Variant_A",
+        "cheatmaster": "Jonesy_Variant_CheatMaster",
+        "gold": "Jonesy_Variant_Gold",
+        "hacker": "Jonesy_Variant_LootHacker",
+        "quack": "Jonesy_Variant_Quack",
+        "reaper": "Jonesy_Variant_Reaper",
+        "tricktreat": "Jonesy_Variant_TrickTreat"
       }
     },
     "KillswitchSprite": {
       "name": "Killswitch",
-      "rarity": "epic",
+      "rarity": "legendary",
       "season": "c7s4",
-      "ability": "Enter Hangtime with improved accuracy.",
+      "ability": "(Active - Aim In Air) Enter Hangtime with improved accuracy. Accuracy increases with each Level Up!",
       "icons": {
         "base": "killswitchsprite_base.webp",
         "cheatmaster": "killswitchsprite_cheatmaster.webp",
-        "gold": "killswitchsprite_gold.webp"
+        "gold": "killswitchsprite_gold.webp",
+        "hacker": "killswitchsprite_hacker.webp",
+        "reaper": "killswitchsprite_reaper.webp",
+        "tricktreat": "killswitchsprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "KillswitchSprite_Variant_A",
+        "cheatmaster": "KillswitchSprite_Variant_CheatMaster",
+        "gold": "KillswitchSprite_Variant_Gold",
+        "hacker": "KillswitchSprite_Variant_LootHacker",
+        "reaper": "KillswitchSprite_Variant_Reaper",
+        "tricktreat": "KillswitchSprite_Variant_TrickTreat"
       }
     },
     "KingSprite": {
       "name": "King",
       "rarity": "epic",
       "season": "c7s3",
-      "ability": "Your Pickaxe deals significantly more damage (up to +125%).",
+      "ability": "Your Pickaxe deals more damage. Increases in damage at each Level Up: 30 -> 40 -> 60 -> 80 -> 120 bonus damage",
       "icons": {
         "base": "kingsprite_base.webp",
         "candy": "kingsprite_candy.webp",
         "galaxy": "kingsprite_galaxy.webp",
         "gold": "kingsprite_gold.webp",
         "holofoil": "kingsprite_holofoil.webp"
+      },
+      "relicIds": {
+        "base": "KingSprite_Variant_A",
+        "candy": "KingSprite_Variant_Candy",
+        "galaxy": "KingSprite_Variant_Galaxy",
+        "gold": "KingSprite_Variant_Gold",
+        "holofoil": "KingSprite_Variant_Holofoil"
       }
     },
     "Klombo": {
       "name": "Klombo",
       "rarity": "mythic",
       "season": "c7s4",
-      "ability": "Grants a random item at each level. Only levels up by using Health/Shield consumables.",
+      "ability": "Grants random items at each level, only levels up by consuming items. Item quality increases with each Level Up!",
+      "aliases": [
+        "KlomboSprite"
+      ],
       "icons": {
         "base": "klombo_base.webp",
         "cheatmaster": "klombo_cheatmaster.webp",
-        "gold": "klombo_gold.webp"
+        "gold": "klombo_gold.webp",
+        "hacker": "klombo_hacker.webp",
+        "quack": "klombo_quack.webp",
+        "reaper": "klombo_reaper.webp",
+        "tricktreat": "klombo_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "Klombo_Variant_A",
+        "cheatmaster": "Klombo_Variant_CheatMaster",
+        "gold": "Klombo_Variant_Gold",
+        "hacker": "Klombo_Variant_LootHacker",
+        "quack": "Klombo_Variant_Quack",
+        "reaper": "Klombo_Variant_Reaper",
+        "tricktreat": "Klombo_Variant_TrickTreat"
       }
     },
     "LlamaSprite": {
-      "name": "Lootin' Llama",
+      "name": "Llama",
       "rarity": "legendary",
       "season": "c7s3",
-      "ability": "Chance for a weapon upgrade when opening ammo boxes (~20%).",
+      "ability": "Opening ammo boxes has a chance to grant a weapon upgrade. Chance increases at each Level Up: 5% -> 10% -> 15% -> 17% -> 20%",
       "icons": {
         "base": "llamasprite_base.webp",
         "candy": "llamasprite_candy.webp",
         "galaxy": "llamasprite_galaxy.webp",
         "gem": "llamasprite_gem.webp",
         "gold": "llamasprite_gold.webp"
+      },
+      "relicIds": {
+        "base": "LlamaSprite_Variant_A",
+        "candy": "LlamaSprite_Variant_Candy",
+        "galaxy": "LlamaSprite_Variant_Galaxy",
+        "gem": "LlamaSprite_Variant_Gem",
+        "gold": "LlamaSprite_Variant_Gold"
       }
     },
     "NarrowFleaMonkeySprite": {
       "name": "Tails",
       "rarity": "epic",
       "season": "c7s4",
-      "ability": "Hover in the air with the help of Tails.",
+      "ability": "(Active - Jump In Air) Hover with the help of Tails! Hover speed increased with each Level Up!",
       "icons": {
         "base": "narrowfleamonkeysprite_base.webp",
         "cheatmaster": "narrowfleamonkeysprite_cheatmaster.webp",
-        "gold": "narrowfleamonkeysprite_gold.webp"
+        "gold": "narrowfleamonkeysprite_gold.webp",
+        "hacker": "narrowfleamonkeysprite_hacker.webp",
+        "reaper": "narrowfleamonkeysprite_reaper.webp",
+        "tricktreat": "narrowfleamonkeysprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "NarrowFleaMonkeySprite_Variant_A",
+        "cheatmaster": "NarrowFleaMonkeySprite_Variant_CheatMaster",
+        "gold": "NarrowFleaMonkeySprite_Variant_Gold",
+        "hacker": "NarrowFleaMonkeySprite_Variant_LootHacker",
+        "reaper": "NarrowFleaMonkeySprite_Variant_Reaper",
+        "tricktreat": "NarrowFleaMonkeySprite_Variant_TrickTreat"
       }
     },
     "NarrowFleaSprite": {
       "name": "Sonic",
       "rarity": "epic",
       "season": "c7s4",
-      "ability": "Sprint faster and use Sonic's Spin Dash.",
+      "ability": "Gotta Go Fast! Sprint faster with each Level Up!",
       "icons": {
         "base": "narrowfleasprite_base.webp",
         "cheatmaster": "narrowfleasprite_cheatmaster.webp",
-        "gold": "narrowfleasprite_gold.webp"
+        "gold": "narrowfleasprite_gold.webp",
+        "hacker": "narrowfleasprite_hacker.webp",
+        "reaper": "narrowfleasprite_reaper.webp",
+        "tricktreat": "narrowfleasprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "NarrowFleaSprite_Variant_A",
+        "cheatmaster": "NarrowFleaSprite_Variant_CheatMaster",
+        "gold": "NarrowFleaSprite_Variant_Gold",
+        "hacker": "NarrowFleaSprite_Variant_LootHacker",
+        "reaper": "NarrowFleaSprite_Variant_Reaper",
+        "tricktreat": "NarrowFleaSprite_Variant_TrickTreat"
+      }
+    },
+    "OvershieldSprite": {
+      "name": "Overshield",
+      "rarity": "epic",
+      "season": "c7s4",
+      "ability": "Grants overshield, scaling with level.",
+      "icons": {
+        "base": "overshieldsprite_base.webp",
+        "cheatmaster": "overshieldsprite_cheatmaster.webp",
+        "gold": "overshieldsprite_gold.webp",
+        "hacker": "overshieldsprite_hacker.webp",
+        "reaper": "overshieldsprite_reaper.webp",
+        "tricktreat": "overshieldsprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "OvershieldSprite_Variant_A",
+        "cheatmaster": "OvershieldSprite_Variant_CheatMaster",
+        "gold": "OvershieldSprite_Variant_Gold",
+        "hacker": "OvershieldSprite_Variant_LootHacker",
+        "reaper": "OvershieldSprite_Variant_Reaper",
+        "tricktreat": "OvershieldSprite_Variant_TrickTreat"
+      }
+    },
+    "Parrot": {
+      "name": "Re-Pete",
+      "rarity": "rare",
+      "season": "c7ms",
+      "ability": "Increases reload speed, with a chance that reloading refunds ammo. Reload faster and higher chance of ammo refunds with each Level Up!",
+      "icons": {
+        "base": "parrot_base.webp",
+        "cursed": "parrot_cursed.webp",
+        "fortune": "parrot_fortune.webp",
+        "gold": "parrot_gold.webp"
+      },
+      "relicIds": {
+        "base": "Parrot_Variant_A",
+        "cursed": "Parrot_Variant_Cursed",
+        "fortune": "Parrot_Variant_Jeweled",
+        "gold": "Parrot_Variant_LiquidGold"
       }
     },
     "PedicureAntacidSprite": {
       "name": "Ironmouse",
       "rarity": "mythic",
       "season": "c7s3",
-      "ability": "Regenerates health when low and cloaks with reduced gravity.",
+      "ability": "Regenerate health over time when low. While regenerating, gain Cloak and low gravity! Health regenerated to increases at each Level Up: 60 Health -> 70 Health -> 80 Health -> 90 Health -> 100 Health",
       "icons": {
         "base": "pedicureantacidsprite_base.webp"
+      },
+      "relicIds": {
+        "base": "PedicureAntacidSprite_Variant_A"
+      }
+    },
+    "PeelyBones": {
+      "name": "Halfpeel'd",
+      "rarity": "rare",
+      "season": "c7ms",
+      "ability": "Marks eliminations on the map. Effect radius increases with each level up!",
+      "icons": {
+        "base": "peelybones_base.webp",
+        "cursed": "peelybones_cursed.webp",
+        "fortune": "peelybones_fortune.webp",
+        "gold": "peelybones_gold.webp"
+      },
+      "relicIds": {
+        "base": "PeelyBones_Variant_A",
+        "cursed": "PeelyBones_Variant_Cursed",
+        "fortune": "PeelyBones_Variant_Jeweled",
+        "gold": "PeelyBones_Variant_LiquidGold"
       }
     },
     "PeelySprite": {
-      "name": "Peeky Peely",
+      "name": "Peely",
       "rarity": "legendary",
       "season": "c7s3",
-      "ability": "Marks rare variant carriers and nearby enemies within ~80m.",
+      "ability": "Emits a ping for players with rare sprites nearby, but marks you on the map. Ping radius increases at each Level Up: 40m -> 50m -> 60m -> 70m -> 80m",
       "icons": {
         "base": "peelysprite_base.webp",
         "candy": "peelysprite_candy.webp",
         "galaxy": "peelysprite_galaxy.webp",
         "gold": "peelysprite_gold.webp",
         "holofoil": "peelysprite_holofoil.webp"
+      },
+      "relicIds": {
+        "base": "PeelySprite_Variant_A",
+        "candy": "PeelySprite_Variant_Candy",
+        "galaxy": "PeelySprite_Variant_Galaxy",
+        "gold": "PeelySprite_Variant_Gold",
+        "holofoil": "PeelySprite_Variant_Holofoil"
+      }
+    },
+    "PhaseDashSprite": {
+      "name": "Spooky Dash",
+      "rarity": "mythic",
+      "season": "c7s4",
+      "ability": "(Active - Jump In Air) Spooky Dash lets you phase through some objects. Gain charges over time. Charge cooldown decreases with each Level Up!",
+      "icons": {
+        "base": "phasedashsprite_base.webp",
+        "cheatmaster": "phasedashsprite_cheatmaster.webp",
+        "gold": "phasedashsprite_gold.webp",
+        "hacker": "phasedashsprite_hacker.webp",
+        "quack": "phasedashsprite_quack.webp",
+        "reaper": "phasedashsprite_reaper.webp",
+        "tricktreat": "phasedashsprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "PhaseDashSprite_Variant_A",
+        "cheatmaster": "PhaseDashSprite_Variant_CheatMaster",
+        "gold": "PhaseDashSprite_Variant_Gold",
+        "hacker": "PhaseDashSprite_Variant_LootHacker",
+        "quack": "PhaseDashSprite_Variant_Quack",
+        "reaper": "PhaseDashSprite_Variant_Reaper",
+        "tricktreat": "PhaseDashSprite_Variant_TrickTreat"
+      }
+    },
+    "PirateCalamari": {
+      "name": "Squiplash",
+      "rarity": "epic",
+      "season": "c7ms",
+      "ability": "Deploys a Healing Smoke Bomb at low health. Decreased cooldown and increased duration and healing with each Level Up!",
+      "icons": {
+        "base": "piratecalamari_base.webp",
+        "cursed": "piratecalamari_cursed.webp",
+        "fortune": "piratecalamari_fortune.webp",
+        "gold": "piratecalamari_gold.webp"
+      },
+      "relicIds": {
+        "base": "PirateCalamari_Variant_A",
+        "cursed": "PirateCalamari_Variant_Cursed",
+        "fortune": "PirateCalamari_Variant_Jeweled",
+        "gold": "PirateCalamari_Variant_LiquidGold"
+      }
+    },
+    "PlaymakerBrewery": {
+      "name": "Lil' Flacko",
+      "rarity": "legendary",
+      "season": "c7ms",
+      "ability": "Creates a small shockwave on landing knocking back enemies, also nullifies fall damage. Increased knockback strength with each Level Up!",
+      "icons": {
+        "base": "playmakerbrewery_base.webp",
+        "cursed": "playmakerbrewery_cursed.webp",
+        "fortune": "playmakerbrewery_fortune.webp",
+        "gold": "playmakerbrewery_gold.webp"
+      },
+      "relicIds": {
+        "base": "PlaymakerBrewery_Variant_A",
+        "cursed": "PlaymakerBrewery_Variant_Cursed",
+        "fortune": "PlaymakerBrewery_Variant_Jeweled",
+        "gold": "PlaymakerBrewery_Variant_LiquidGold"
       }
     },
     "PunkSprite": {
       "name": "Punk",
       "rarity": "legendary",
       "season": "c7s3",
-      "ability": "Occasionally grants a buff for unlimited ammo.",
+      "ability": "Possibly nothing... or infinitely something",
       "icons": {
         "base": "punksprite_base.webp",
         "candy": "punksprite_candy.webp",
         "cube": "punksprite_cube.webp",
         "galaxy": "punksprite_galaxy.webp",
-        "gem": "punksprite_gem.webp",
         "gold": "punksprite_gold.webp"
+      },
+      "relicIds": {
+        "base": "PunkSprite_Variant_A",
+        "candy": "PunkSprite_Variant_Candy",
+        "cube": "PunkSprite_Variant_Cube",
+        "galaxy": "PunkSprite_Variant_Galaxy",
+        "gold": "PunkSprite_Variant_Gold"
       }
     },
     "ReloadOverTimeSprite": {
       "name": "Shadow",
       "rarity": "epic",
       "season": "c7s4",
-      "ability": "Automatically reload weapons over time, even while unequipped.",
+      "ability": "Automatically reload unequipped weapons over time. Reloads equipped weapon at max level. Automatic reload gets faster with each Level Up!",
       "icons": {
         "base": "reloadovertimesprite_base.webp",
         "cheatmaster": "reloadovertimesprite_cheatmaster.webp",
-        "gold": "reloadovertimesprite_gold.webp"
+        "gold": "reloadovertimesprite_gold.webp",
+        "hacker": "reloadovertimesprite_hacker.webp",
+        "reaper": "reloadovertimesprite_reaper.webp",
+        "tricktreat": "reloadovertimesprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "ReloadOverTimeSprite_Variant_A",
+        "cheatmaster": "ReloadOverTimeSprite_Variant_CheatMaster",
+        "gold": "ReloadOverTimeSprite_Variant_Gold",
+        "hacker": "ReloadOverTimeSprite_Variant_LootHacker",
+        "reaper": "ReloadOverTimeSprite_Variant_Reaper",
+        "tricktreat": "ReloadOverTimeSprite_Variant_TrickTreat"
+      }
+    },
+    "RookGecko": {
+      "name": "Lil' Uzi Vert Jr.",
+      "rarity": "legendary",
+      "season": "c7ms",
+      "ability": "Generates a Chug Splash effect when restoring shields. Decreased cooldown with each Level Up!",
+      "icons": {
+        "base": "rookgecko_base.webp",
+        "cursed": "rookgecko_cursed.webp",
+        "fortune": "rookgecko_fortune.webp",
+        "gold": "rookgecko_gold.webp"
+      },
+      "relicIds": {
+        "base": "RookGecko_Variant_A",
+        "cursed": "RookGecko_Variant_Cursed",
+        "fortune": "RookGecko_Variant_Jeweled",
+        "gold": "RookGecko_Variant_LiquidGold"
       }
     },
     "SevenSprite": {
       "name": "Seven",
       "rarity": "legendary",
       "season": "c7s3",
-      "ability": "Makes enemy footsteps/trails visible to your whole squad.",
+      "ability": "Enemy player foot trails are visible in the world for your Squad. Duration increases at each Level Up: 10 Seconds -> 15 Seconds -> 20 Seconds -> 25 Seconds -> 30 Second foot trails",
       "icons": {
         "base": "sevensprite_base.webp",
         "candy": "sevensprite_candy.webp",
         "galaxy": "sevensprite_galaxy.webp",
         "gold": "sevensprite_gold.webp",
         "holofoil": "sevensprite_holofoil.webp"
+      },
+      "relicIds": {
+        "base": "SevenSprite_Variant_A",
+        "candy": "SevenSprite_Variant_Candy",
+        "galaxy": "SevenSprite_Variant_Galaxy",
+        "gold": "SevenSprite_Variant_Gold",
+        "holofoil": "SevenSprite_Variant_Holofoil"
       }
     },
     "SleepySprite": {
       "name": "Dream",
       "rarity": "legendary",
       "season": "c7s3",
-      "ability": "Grants a random item each level, exploding with legendary loot at max.",
+      "ability": "Grants a random item at each level, exploding with legendary loot at Max Level. Loot value increases at each Level Up!",
       "icons": {
         "base": "sleepysprite_base.webp",
         "candy": "sleepysprite_candy.webp",
         "cube": "sleepysprite_cube.webp",
         "galaxy": "sleepysprite_galaxy.webp",
         "gold": "sleepysprite_gold.webp"
+      },
+      "relicIds": {
+        "base": "SleepySprite_Variant_A",
+        "candy": "SleepySprite_Variant_Candy",
+        "cube": "SleepySprite_Variant_Cube",
+        "galaxy": "SleepySprite_Variant_Galactic",
+        "gold": "SleepySprite_Variant_Gold"
       }
     },
     "SoccerSprite": {
       "name": "Striker",
       "rarity": "epic",
       "season": "c7s3",
-      "ability": "Gain Overdrive when mantling, hurdling or wall-scrambling.",
+      "ability": "Gain the Overdrive effect when you Mantle, Hurdle, or Wall Scramble. Duration increases at each Level Up: 6 Seconds -> 7 Seconds -> 8 Seconds -> 9 Seconds -> 10 Seconds of Overdrive",
       "icons": {
         "base": "soccersprite_base.webp",
         "candy": "soccersprite_candy.webp",
         "galaxy": "soccersprite_galaxy.webp",
         "gold": "soccersprite_gold.webp",
         "holofoil": "soccersprite_holofoil.webp"
+      },
+      "relicIds": {
+        "base": "SoccerSprite_Variant_A",
+        "candy": "SoccerSprite_Variant_Candy",
+        "galaxy": "SoccerSprite_Variant_Galaxy",
+        "gold": "SoccerSprite_Variant_Gold",
+        "holofoil": "SoccerSprite_Variant_Holofoil"
       }
     },
     "Spitfire": {
       "name": "Fire",
       "rarity": "rare",
       "season": "c7s3",
-      "ability": "Creates a fiery burst when you deal enough damage to an enemy.",
+      "ability": "Creates a fiery burst when you deal enough damage to an enemy! Required damage decreases at each Level Up: 150 Damage -> 125 Damage -> 100 Damage -> 75 Damage -> 50 Damage to trigger",
       "icons": {
         "base": "spitfire_base.webp",
         "candy": "spitfire_candy.webp",
@@ -407,24 +1078,128 @@
         "gold": "spitfire_gold.webp",
         "holofoil": "spitfire_holofoil.webp",
         "quack": "spitfire_quack.webp"
+      },
+      "relicIds": {
+        "base": "Spitfire_Variation_A",
+        "candy": "Spitfire_Variation_Candy",
+        "cube": "Spitfire_Variation_Cube",
+        "galaxy": "Spitfire_Variation_Galaxy",
+        "gold": "Spitfire_Variation_Gold",
+        "holofoil": "Spitfire_Variation_Holofoil",
+        "quack": "Spitfire_Variation_Quack"
+      }
+    },
+    "Squibbly": {
+      "name": "Lil' Squibbly",
+      "rarity": "epic",
+      "season": "c7ms",
+      "ability": "Fish fishing spots by jumping into them and gain bonus loot. Earn more and better items as you level up!",
+      "icons": {
+        "base": "squibbly_base.webp",
+        "cursed": "squibbly_cursed.webp",
+        "fortune": "squibbly_fortune.webp",
+        "gold": "squibbly_gold.webp"
+      },
+      "relicIds": {
+        "base": "Squibbly_Variant_A",
+        "cursed": "Squibbly_Variant_Cursed",
+        "fortune": "Squibbly_Variant_Jeweled",
+        "gold": "Squibbly_Variant_LiquidGold"
+      }
+    },
+    "StarLight": {
+      "name": "Sweet Dreams",
+      "rarity": "mythic",
+      "season": "c7ms",
+      "ability": "Grants a random item at each level, exploding with Mythic loot at Max Level. Loot value increases at each Level Up!",
+      "icons": {
+        "base": "starlight_base.webp"
+      },
+      "relicIds": {
+        "base": "StarLight_Variant_A"
       }
     },
     "StormScoutSprite": {
       "name": "Storm Scout",
-      "rarity": "legendary",
+      "rarity": "rare",
       "season": "c7s4",
-      "ability": "Applies Overdrive after taking storm damage.",
+      "ability": "Applies Overdrive after taking a certain amount of storm damage. Reveals future Storm Circles at max level. Increases Overdrive duration with each Level Up!",
       "icons": {
         "base": "stormscoutsprite_base.webp",
         "cheatmaster": "stormscoutsprite_cheatmaster.webp",
-        "gold": "stormscoutsprite_gold.webp"
+        "gold": "stormscoutsprite_gold.webp",
+        "hacker": "stormscoutsprite_hacker.webp",
+        "reaper": "stormscoutsprite_reaper.webp",
+        "tricktreat": "stormscoutsprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "StormScoutSprite_Variant_A",
+        "cheatmaster": "StormScoutSprite_Variant_CheatMaster",
+        "gold": "StormScoutSprite_Variant_Gold",
+        "hacker": "StormScoutSprite_Variant_LootHacker",
+        "reaper": "StormScoutSprite_Variant_Reaper",
+        "tricktreat": "StormScoutSprite_Variant_TrickTreat"
+      }
+    },
+    "TreasureChest": {
+      "name": "Chester",
+      "rarity": "epic",
+      "season": "c7ms",
+      "ability": "Grants a chance to spawn extra loot from Treasure Chests and nullifies fall damage. Increased chance of spawning an extra loot item with each Level Up!",
+      "icons": {
+        "base": "treasurechest_base.webp",
+        "cursed": "treasurechest_cursed.webp",
+        "fortune": "treasurechest_fortune.webp",
+        "gold": "treasurechest_gold.webp"
+      },
+      "relicIds": {
+        "base": "TreasureChest_Variant_A",
+        "cursed": "TreasureChest_Variant_Cursed",
+        "fortune": "TreasureChest_Variant_Jeweled",
+        "gold": "TreasureChest_Variant_LiquidGold"
+      }
+    },
+    "TreasureMap": {
+      "name": "Exmarks",
+      "rarity": "epic",
+      "season": "c7ms",
+      "ability": "Reveals Treasure Maps and Wanted Posters. Spawns a Treasure Map at Max Level!",
+      "icons": {
+        "base": "treasuremap_base.webp",
+        "cursed": "treasuremap_cursed.webp",
+        "fortune": "treasuremap_fortune.webp",
+        "gold": "treasuremap_gold.webp"
+      },
+      "relicIds": {
+        "base": "TreasureMap_Variant_A",
+        "cursed": "TreasureMap_Variant_Cursed",
+        "fortune": "TreasureMap_Variant_Jeweled",
+        "gold": "TreasureMap_Variant_LiquidGold"
+      }
+    },
+    "UnbotheredFish": {
+      "name": "Kelper",
+      "rarity": "epic",
+      "season": "c7ms",
+      "ability": "Restores health over time when in water. Increased amount of health with each Level Up!",
+      "icons": {
+        "base": "unbotheredfish_base.webp",
+        "cursed": "unbotheredfish_cursed.webp",
+        "fortune": "unbotheredfish_fortune.webp",
+        "gold": "unbotheredfish_gold.webp"
+      },
+      "relicIds": {
+        "base": "UnbotheredFish_Variant_A",
+        "cursed": "UnbotheredFish_Variant_Cursed",
+        "fortune": "UnbotheredFish_Variant_Jeweled",
+        "gold": "UnbotheredFish_Variant_LiquidGold"
       }
     },
     "Water": {
       "name": "Water",
       "rarity": "rare",
       "season": "c7s3",
-      "ability": "Replenishes shields for you and nearby squadmates while in water.",
+      "ability": "Replenish shields while standing in water! Increases in power at each Level Up: 2 Shield -> 3 Shield -> 4 Shield -> 5 Shield -> 6 Shield per tick",
       "icons": {
         "base": "water_base.webp",
         "candy": "water_candy.webp",
@@ -433,13 +1208,165 @@
         "gold": "water_gold.webp",
         "holofoil": "water_holofoil.webp",
         "quack": "water_quack.webp"
+      },
+      "relicIds": {
+        "base": "Water_Variant_Base",
+        "candy": "Water_Variant_Candy",
+        "galaxy": "Water_Variant_Galaxy",
+        "gem": "Water_Variant_Gem",
+        "gold": "Water_Variant_Gold",
+        "holofoil": "Water_Variant_Holofoil",
+        "quack": "Water_Variant_Quack"
+      }
+    },
+    "WhiteTiger": {
+      "name": "Sir Oscar the Second",
+      "rarity": "legendary",
+      "season": "c7ms",
+      "ability": "Grants increased Pickaxe damage, also gives a temporary speed boost when your Shield breaks. Increased Pickaxe damage and speed boost with each Level Up!",
+      "icons": {
+        "base": "whitetiger_base.webp",
+        "cursed": "whitetiger_cursed.webp",
+        "fortune": "whitetiger_fortune.webp",
+        "gold": "whitetiger_gold.webp"
+      },
+      "relicIds": {
+        "base": "WhiteTiger_Variant_A",
+        "cursed": "WhiteTiger_Variant_Cursed",
+        "fortune": "WhiteTiger_Variant_Jeweled",
+        "gold": "WhiteTiger_Variant_LiquidGold"
+      }
+    },
+    "WinnerASprite": {
+      "name": "Pond",
+      "rarity": "epic",
+      "season": "c7s4",
+      "ability": "(Active) - Jump shortly after landing to trigger a Super Jump, if charges are present. Gain charges over time. Super jump strength increases and cooldown decreases with each Level Up!",
+      "icons": {
+        "base": "winnerasprite_base.webp",
+        "cheatmaster": "winnerasprite_cheatmaster.webp",
+        "gold": "winnerasprite_gold.webp",
+        "hacker": "winnerasprite_hacker.webp",
+        "reaper": "winnerasprite_reaper.webp",
+        "tricktreat": "winnerasprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "WinnerASprite_Variant_A",
+        "cheatmaster": "WinnerASprite_Variant_CheatMaster",
+        "gold": "WinnerASprite_Variant_Gold",
+        "hacker": "WinnerASprite_Variant_LootHacker",
+        "reaper": "WinnerASprite_Variant_Reaper",
+        "tricktreat": "WinnerASprite_Variant_TrickTreat"
+      }
+    },
+    "WinnerBSprite": {
+      "name": "X-Ray",
+      "rarity": "legendary",
+      "season": "c7s4",
+      "ability": "Periodically mark enemies in an area around you. Mark more often with each Level Up!",
+      "icons": {
+        "base": "winnerbsprite_base.webp",
+        "cheatmaster": "winnerbsprite_cheatmaster.webp",
+        "gold": "winnerbsprite_gold.webp",
+        "hacker": "winnerbsprite_hacker.webp",
+        "reaper": "winnerbsprite_reaper.webp",
+        "tricktreat": "winnerbsprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "WinnerBSprite_Variant_A",
+        "cheatmaster": "WinnerBSprite_Variant_CheatMaster",
+        "gold": "WinnerBSprite_Variant_Gold",
+        "hacker": "WinnerBSprite_Variant_LootHacker",
+        "reaper": "WinnerBSprite_Variant_Reaper",
+        "tricktreat": "WinnerBSprite_Variant_TrickTreat"
+      }
+    },
+    "WinnerCSprite": {
+      "name": "Onigiri",
+      "rarity": "rare",
+      "season": "c7s4",
+      "ability": "Applies Overdrive after eating or drinking a Consumable. Overdrive lasts longer with each Level Up!",
+      "icons": {
+        "base": "winnercsprite_base.webp",
+        "cheatmaster": "winnercsprite_cheatmaster.webp",
+        "gold": "winnercsprite_gold.webp",
+        "hacker": "winnercsprite_hacker.webp",
+        "reaper": "winnercsprite_reaper.webp",
+        "tricktreat": "winnercsprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "WinnerCSprite_Variant_A",
+        "cheatmaster": "WinnerCSprite_Variant_CheatMaster",
+        "gold": "WinnerCSprite_Variant_Gold",
+        "hacker": "WinnerCSprite_Variant_LootHacker",
+        "reaper": "WinnerCSprite_Variant_Reaper",
+        "tricktreat": "WinnerCSprite_Variant_TrickTreat"
+      }
+    },
+    "WinnerDSprite": {
+      "name": "Dumpster Dive",
+      "rarity": "epic",
+      "season": "c7s4",
+      "ability": "Food provides bonus healing. Find food when jumping out of hiding props, and a small chance when opening containers. Find better food with each Level Up!",
+      "icons": {
+        "base": "winnerdsprite_base.webp",
+        "cheatmaster": "winnerdsprite_cheatmaster.webp",
+        "gold": "winnerdsprite_gold.webp",
+        "hacker": "winnerdsprite_hacker.webp",
+        "reaper": "winnerdsprite_reaper.webp",
+        "tricktreat": "winnerdsprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "WinnerDSprite_Variant_A",
+        "cheatmaster": "WinnerDSprite_Variant_CheatMaster",
+        "gold": "WinnerDSprite_Variant_Gold",
+        "hacker": "WinnerDSprite_Variant_LootHacker",
+        "reaper": "WinnerDSprite_Variant_Reaper",
+        "tricktreat": "WinnerDSprite_Variant_TrickTreat"
+      }
+    },
+    "WinnerESprite": {
+      "name": "Honey",
+      "rarity": "epic",
+      "season": "c7s4",
+      "ability": "Chance to spawn bees at the hit location upon dealing damage with a ranged weapon",
+      "aliases": [
+        "WinnerE"
+      ],
+      "icons": {
+        "base": "winneresprite_base.webp",
+        "cheatmaster": "winneresprite_cheatmaster.webp",
+        "gold": "winneresprite_gold.webp",
+        "hacker": "winneresprite_hacker.webp",
+        "reaper": "winneresprite_reaper.webp",
+        "tricktreat": "winneresprite_tricktreat.webp"
+      },
+      "relicIds": {
+        "base": "WinnerE_Variant_A",
+        "cheatmaster": "WinnerE_Variant_CheatMaster",
+        "gold": "WinnerE_Variant_Gold",
+        "hacker": "WinnerE_Variant_LootHacker",
+        "reaper": "WinnerE_Variant_Reaper",
+        "tricktreat": "WinnerE_Variant_TrickTreat"
+      }
+    },
+    "YortMelee": {
+      "name": "Zee",
+      "rarity": "mythic",
+      "season": "c7ms",
+      "ability": "Grants regenerating Zero Point dash charges. Max charges increase and recharge time decrease with Level Up!",
+      "icons": {
+        "base": "yortmelee_base.webp"
+      },
+      "relicIds": {
+        "base": "YortMelee_Variant_A"
       }
     },
     "ZeroPointSprite": {
       "name": "Zero Point",
       "rarity": "mythic",
       "season": "c7s3",
-      "ability": "Spawns a Shield Bubble Jr. when you use a healing item on yourself.",
+      "ability": "Spawn a Shield Bubble Jr. when you use a healing item on yourself (excluding splashes and grenades). Increases in duration at each Level Up: 6 Seconds -> 7 Seconds -> 8 Seconds -> 9 Seconds -> 10 Seconds",
       "icons": {
         "base": "zeropointsprite_base.webp",
         "candy": "zeropointsprite_candy.webp",
@@ -449,6 +1376,16 @@
         "gold": "zeropointsprite_gold.webp",
         "holofoil": "zeropointsprite_holofoil.webp",
         "quack": "zeropointsprite_quack.webp"
+      },
+      "relicIds": {
+        "base": "ZeroPointSprite_Variant_A",
+        "candy": "ZeroPointSprite_Variant_Candy",
+        "cube": "ZeroPointSprite_Variant_Cube",
+        "galaxy": "ZeroPointSprite_Variant_Galaxy",
+        "gem": "ZeroPointSprite_Variant_Gem",
+        "gold": "ZeroPointSprite_Variant_Gold",
+        "holofoil": "ZeroPointSprite_Variant_Holofoil",
+        "quack": "ZeroPointSprite_Variant_Quack"
       }
     }
   }

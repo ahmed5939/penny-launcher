@@ -70,7 +70,7 @@ test "automations need someone signed in" {
     let s = AppState.fresh()
     s.data_dir = "/data"
     press(mut s, .ToggleAutoLlamas)
-    assert s.outbox.is_empty() && s.toast_tone is .Warning
+    assert s.outbox.is_empty() && s.toast_tone is .Warning && !s.auto_llamas.enabled
 }
 
 test "each automation runs once when due" {
@@ -111,7 +111,9 @@ test "a reroll whose answer is lost is not tried again that day" {
         // Midnight UTC is the one moment nothing is due.
         if unix_secs() % DAY_SECS < 300 { return }
         let tokens = penny.epic.TokenCache.new()
-        for _ in 0..3u64 { let _ = run_automations([sealed_me()], want, "/data", "assets", mut tokens, penny.epic.ItemCatalog {}) }
+        let names = penny.epic.ItemCatalog {}
+        names.currency.insert("quest:daily_destroyarcademachines", 100)
+        for _ in 0..3u64 { let _ = run_automations([sealed_me()], want, "/data", "assets", mut tokens, names) }
         let sent: u64 = 0
         for r in http.ClientStubCtrl.requests() { if r.url.contains("FortRerollDailyQuest") { sent += 1 } }
         assert sent == 1
@@ -180,9 +182,380 @@ test "the add-ons that come with Penny run" {
         let s = AppState.initial()
         let facts = AddonFacts { accounts: s.accounts.clone(), quests: s.quests.clone(), missions: s.alerts.clone() }
         for a in found {
-            let page = run_addon(a.folder, a.permissions, facts)
+            let page = run_addon(a, facts)
             assert page.trouble == ""
             assert !page.title.is_empty() && !page.stats.is_empty()
         }
     }
+}
+
+test "the bundled catalog uses current currency and the correct power family" {
+    provide { std.sys.Host } {
+        let assets = locate_assets_root("")
+        let names = load_item_catalog(assets)
+        assert names.currency.get_cloned("quest:daily_destroyarcademachines") == .Some(100)
+        assert names.currency.get_cloned("quest:daily_high_priority") == .Some(150)
+        assert names.power("Hero:hid_commando_007_sr_t05", 50) == 130
+        assert names.power("Schematic:sid_assault_auto_founders_sr_ore_t05", 100) == 144
+        assert names.power("Worker:managerdoctor_sr_t05", 50) == 135
+        assert names.power("AccountResource:heroxp", 1) == 0
+        let pictures = std.json.decode<Map<str, str>>(std.sys.Fs.read_text("$assets/data/item_images.json") ?? "") ?? Map.new()
+        assert pictures.contains("hero:hid_commando_007_sr_t05") && pictures.contains("schematic:sid_assault_auto_founders_sr_ore_t05")
+        assert !safe_art_file("../test") && !safe_art_file("x?foo") && safe_art_file("T-Hero_002.png")
+    }
+}
+
+test "turning on one automation never moves another between accounts" {
+    let s = at_home()
+    s.accounts.push(penny.domain.Account { id: "b", display_name: "B" })
+    press(mut s, .ToggleAutoLlamas)
+    press(mut s, .SelectAccount("b"))
+    press(mut s, .ToggleDailyReroll)
+    let saved = std.json.decode<penny.domain.AutomationSettings>(std.json.encode(s.automation()))?
+    assert saved.for_account(ME).llamas.enabled && !saved.for_account(ME).reroll.enabled
+    assert saved.for_account("b").reroll.enabled && !saved.for_account("b").llamas.enabled
+}
+
+test "an account change discards private web links, old pages and confirmation buttons" {
+    let s = at_home()
+    s.route = .EpicSettings
+    press(mut s, .WebSettings(true))
+    apply_reply(mut s, .WebReady { id: ME, url: "temporary", copy_link: true })
+    assert s.copy_once == "temporary"
+    s.accounts.push(penny.domain.Account { id: "b", display_name: "B" })
+    press(mut s, .Arm("close_game"))
+    press(mut s, .SelectAccount("b"))
+    apply_reply(mut s, .WebReady { id: ME, url: "late", copy_link: true })
+    apply_reply(mut s, .PageLoaded { page: PageData { route: .Library, account_id: ME, library: .Some([penny.domain.LibraryTitle { title: "Other", catalog_id: "o", namespace_id: "a" }]) } })
+    assert s.copy_once.is_empty() && s.armed.is_empty() && s.library.is_empty()
+}
+
+test "hub refresh updates only the intended account and excludes unrelated currencies" {
+    let s = at_home()
+    s.accounts.push(penny.domain.Account { id: "b", display_name: "B" })
+    let wallet = penny.epic.parse_common_core_profile("b", r#"{"profileChanges":[{"profile":{"items":{"a":{"templateId":"Currency:MtxPurchased","quantity":300},"b":{"templateId":"Currency:Other","quantity":100}}}}]}"#)?
+    let campaign = penny.epic.parse_campaign_profile("b", "B", r#"{"profileChanges":[{"profile":{"items":{}}}]}"#, penny.epic.ItemCatalog {})?
+    campaign.commander.power_level = 135.0
+    apply_reply(mut s, .SummaryReady { data: AccountData { account_id: "b", campaign: .Some(campaign), common_core: .Some(wallet) }, expired: false })
+    assert s.accounts[1].vbucks == 300 && s.accounts[1].power_level == 135
+    assert s.accounts[0].vbucks == 0 && s.vbucks.total == 0 && s.commander.power_level != 135.0
+}
+
+test "ventures and campaign resources are separate and cannot be transferred" {
+    let s = at_home()
+    let it = penny.domain.StwItem { id: "w", name: "Weapon", template_id: "Weapon:wid", rarity: .Rare, kind: .Weapon, ventures: true }
+    s.stowed.push(it)
+    s.route = .BackpackStorage
+    assert bag_items(s).is_empty()
+    press(mut s, .ChooseBag(.Ventures))
+    assert bag_items(s).len() == 1
+    press(mut s, .SelectItem("w"))
+    press(mut s, .TransferSelectedItem)
+    assert s.outbox.is_empty()
+    s.route = .Resources
+    assert bag_items(s).is_empty()
+}
+
+test "stopping presence before a reply prevents late activation" {
+    let s = at_home()
+    s.route = .Presence
+    press(mut s, .ToggleCustomPresence)
+    assert s.presence_waiting && !s.presence.active && s.presence_intent.is_some()
+    let version = s.presence_version
+    press(mut s, .ToggleCustomPresence)
+    show_presence(mut s, PresenceResult { version, active: true, note: "late" })
+    assert !s.presence_waiting && !s.presence.active
+}
+
+test "squad editing updates the preview once and discards it without a request" {
+    let s = at_home()
+    s.route = .Squads
+    s.loaded.stw = true
+    s.survivors = [penny.domain.Survivor { item_id: "s", name: "Survivor", template_id: "Worker:worker_sr_t05", is_lead: false, rarity: .Legendary, tier: 5, level: 50, rating: 130, personality: "Dreamer", squad: .Some(.EmtSquad), slot: .Some(1) }]
+    s.squad_assignments = assigned_now(s.survivors)
+    press(mut s, .ChooseRoster(.Squad { squad: .TheThinkTank, pos: 2 }))
+    assert choices(s).len() == 1
+    let w = ui.Scene.open<Msg>(1024, 1024.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_main)
+    press(mut s, .PickMember("s"))
+    assert s.last_squad_diff.is_some() && s.squad_assignments.len() == 1 && s.squad_assignments[0].slot == 2
+    press(mut s, .ResetSquads)
+    assert s.squad_assignments[0].slot == 1 && s.outbox.is_empty()
+}
+
+test "a hero picker confirms the chosen follower slot before sending" {
+    let s = at_home()
+    s.route = .Loadouts
+    s.items.push(hero("member"))
+    s.loadouts.push(penny.domain.HeroLoadout { id: "l", name: "Team", index: 1, commander: "", team_perk: "" })
+    press(mut s, .ChooseRoster(.Loadout { id: "l", slot: .Hero(4) }))
+    press(mut s, .PickMember("member"))
+    assert s.outbox.is_empty()
+    press(mut s, .Arm("member"))
+    press(mut s, .PickMember("member"))
+    assert s.outbox.len() == 1 && s.choosing.is_none()
+    let correct = if s.outbox[0] is .Act { action: .EditLoadout { slot, selected, .. }, .. } { slot == .Hero(4) && selected == "member" } else { false }
+    assert correct
+}
+
+test "sprite search, aliases and new variants survive refresh without crossing accounts" {
+    let s = at_home()
+    s.relics = [
+        penny.domain.RelicEntry { id: "A", rarity: .Rare, name: "First", season: "c7s4" },
+        penny.domain.RelicEntry { id: "Water_Variant_A", family: "Water", name: "Water", aliases: ["WaterSprite"], rarity: .Rare, ability: "Restore health", icon: "water.webp", season: "c7s3" },
+    ]
+    let live = penny.epic.Collection {}
+    penny.epic.read_sprites(r#"{"inventory":[{"counts":{"WaterSprite_Variation_Base":2,"Water_Variant_Shiny":1}}]}"#, ME, mut live)?
+    join_sprites(mut s, live.clone())
+    join_sprites(mut s, live.clone())
+    let order = sprite_matches(s)
+    assert order.len() == 3 && order[0] == 1 && order[1] == 2 && s.relics[2].icon == "water.webp"
+    press(mut s, .SetVaultSearch("HEALTH"))
+    assert sprite_matches(s).len() == 2
+    press(mut s, .FilterSprites("Lost"))
+    assert sprite_matches(s).len() == 1
+    clear_account_data(mut s)
+    assert s.relics.len() == 2 && s.sprites.sprites.is_empty()
+}
+
+test "a real alert claim joins the mission after either load order, without a duplicate" {
+    let raw = r#"{"profileChanges":[{"profile":{"items":{"gold":{"templateId":"AccountResource:eventcurrency_scaling","quantity":11}},"stats":{"attributes":{"matches_played":68,"gameplay_stats":[{"statName":"zonescompleted","statValue":54}],"mission_alert_redemption_record":{"claimData":[{"missionAlertId":"a","redemptionDateUtc":"2026-06-19T12:34:00Z"},{"missionAlertId":"a"}]}}}}}]}"#
+    let c = penny.epic.parse_campaign_profile(ME, "Penny", raw, penny.epic.ItemCatalog {})?
+    let alerts: Vec<penny.domain.MissionAlert> = [penny.domain.MissionAlert { alert_guid: "a", mission_guid: "m", zone: .TwinePeaks, power_level: 132, mission_type: "Ride the Lightning", rewards: [penny.domain.MissionReward { item_id: "x", name: "V-Bucks", quantity: 40 }] }]
+    for first in [true, false] {
+        let s = at_home()
+        if first { apply_account_data(mut s, AccountData { account_id: ME, alerts: .Some(alerts.clone()) }) }
+        apply_account_data(mut s, AccountData { account_id: ME, campaign: .Some(c.clone()) })
+        if !first { apply_account_data(mut s, AccountData { account_id: ME, alerts: .Some(alerts.clone()) }) }
+        assert s.alerts[0].completed && s.history.len() == 1 && s.history[0].title == "Ride the Lightning" && s.history[0].reward_summary == "40 × V-Bucks"
+        assert s.history[0].timestamp == "2026-06-19T12:34:00Z" && s.commander.gold == 11 && s.commander.matches_played == 68 && s.commander.zones_completed == 54
+        clear_account_data(mut s)
+        assert !s.alerts[0].completed && s.history.is_empty()
+    }
+}
+
+test "late rankings cannot replace another metric and local comparisons follow the chosen metric" {
+    let s = at_home()
+    press(mut s, .Navigate(.Leaderboards))
+    press(mut s, .SetLeaderboard("gold"))
+    show_page(mut s, PageData { route: .Leaderboards, metric: "power_level", trouble: "old" })
+    assert page_is_loading(s) && s.page_trouble.is_empty()
+    show_page(mut s, PageData { route: .Leaderboards, metric: "gold", trouble: "offline" })
+    assert !page_is_loading(s) && s.page_trouble == "offline"
+    s.accounts.push(penny.domain.Account { id: "b", display_name: "B" })
+    s.local_metrics.insert(ME.clone(), penny.domain.CommanderProfile { account_id: ME, display_name: "A", gold: 4, commander_level: 320 })
+    s.local_metrics.insert("b", penny.domain.CommanderProfile { account_id: "b", display_name: "B", gold: 40, commander_level: 12 })
+    let gold = local_ranking(s)
+    assert gold.len() == 2 && gold[0].0 == 40
+    s.leaderboard_metric = "account_stw_level"
+    assert local_ranking(s)[0].0 == 320
+}
+
+test "changing the selected item cancels both pending confirmations" {
+    let s = at_home()
+    s.items = [hero("a"), hero("b")]
+    press(mut s, .SelectItem("a"))
+    press(mut s, .ArmRecycleItem)
+    press(mut s, .Arm("evo0"))
+    press(mut s, .SelectItem("b"))
+    press(mut s, .ConfirmRecycleItem)
+    assert s.outbox.is_empty() && s.armed.is_empty() && !s.recycle_armed
+}
+
+test "each public catalog refreshes independently and keeps good entries during an outage" {
+    provide { std.sys.MemFs, http.Client.Stub(.empty()) } {
+        std.sys.Fs.make_dir_all("/assets")?
+        std.sys.write_text("/assets/locker-br.json", r#"{"updated":10,"entries":{"cid":"Penny|Epic|"}} "#)?
+        std.sys.write_text("/assets/locker-cars.json", r#"{"updated":99999,"entries":{"car":"Old car|Epic|"}} "#)?
+        http.ClientStubCtrl.on_get("/v2/cosmetics/br", 503, "")
+        http.ClientStubCtrl.on_get("/v2/cosmetics/instruments", 200, r#"{"data":[{"id":"bass","name":"New bass"}]}"#)
+        let first = load_cosmetics("/assets", 100000)
+        assert first.contains("cid") && first.contains("car") && first.contains("bass")
+        assert http.ClientStubCtrl.request_count() == 5
+        let second = load_cosmetics("/assets", 100001)
+        assert second.contains("bass") && second.contains("cid")
+        assert http.ClientStubCtrl.request_count() == 9
+    }
+}
+
+test "library details stay on the selected account and tab" {
+    let s = at_home()
+    s.route = .Library
+    press(mut s, .LibraryTab("Fortnite"))
+    press(mut s, .LibraryTab("Fortnite"))
+    assert s.outbox.len() == 1 && s.grants_loading
+    apply_reply(mut s, .GrantsReady { id: "other", entries: .Some([]) })
+    assert s.grants.is_none() && s.grants_loading
+    apply_reply(mut s, .GrantsReady { id: ME, entries: .Some([penny.epic.FortniteGrant { item: "x", title: "Trial", date: "2026-11-23", kind: "Access", active: true }]) })
+    assert grant_matches(s).len() == 1 && !s.grants_loading
+    press(mut s, .SetVaultSearch("pack"))
+    assert grant_matches(s).is_empty()
+    clear_account_data(mut s)
+    assert s.grants.is_none() && s.library_tab == "Games"
+}
+
+test "banner swatches use catalog names and loadout paging keeps the equipped team first" {
+    assert banner_colour("GreenH140Dark").is_some() && banner_colour("Gray666666FFLight").is_some()
+    assert banner_colour("GreenH999").is_none() && banner_colour("malformed").is_none()
+    let s = at_home()
+    for i in 1..21u64 {
+        s.loadouts.push(penny.domain.HeroLoadout { id: "l$i", name: "Team $i", index: i.to_u8(), active: i == 14, commander: "", team_perk: "" })
+    }
+    s.route = .Loadouts
+    let order = loadout_order(s)
+    assert order.len() == 20 && order[0] == 13 && order[1] == 0
+    press(mut s, .VaultNextPage)
+    press(mut s, .ChooseRoster(.Loadout { id: "l8", slot: .Hero(4) }))
+    assert s.vault_page == 0
+    press(mut s, .CancelRoster)
+    assert s.vault_page == 1
+}
+
+test "the highest founders pack restores V-Bucks whether common core or campaign arrives first" {
+    let cc = penny.epic.parse_common_core_profile(ME, r#"{"profileChanges":[{"profile":{"items":{"a":{"templateId":"Token:founderspack_3"},"b":{"templateId":"Token:FoundersPack_1"},"c":{"templateId":"Token:CampaignAccess"},"d":{"templateId":"Token:CampaignTutorialComplete"}}}}]}"#)?
+    let names = penny.epic.ItemCatalog {}
+    names.currency.insert("quest:daily_destroyarcademachines", 100)
+    let campaign = penny.epic.parse_campaign_profile(ME, "Penny", DAILY, names)?
+    assert campaign.quests[0].vbucks_reward == 0 && campaign.quests[0].xray_tickets_reward == 100
+    for first in [false, true] {
+        let s = at_home()
+        if first { apply_account_data(mut s, AccountData { account_id: ME, common_core: .Some(cc.clone()) }) }
+        apply_account_data(mut s, AccountData { account_id: ME, campaign: .Some(campaign.clone()) })
+        if !first { apply_account_data(mut s, AccountData { account_id: ME, common_core: .Some(cc.clone()) }) }
+        assert s.quests[0].vbucks_reward == 100 && s.commander.founder_tier == "Super Deluxe Founder" && s.accounts[0].founder
+        assert s.campaign_access && s.tutorial_complete
+        clear_account_data(mut s)
+        assert s.founder_pack == 0 && !s.campaign_access && !s.tutorial_complete
+    }
+}
+
+test "security and tournament replies cannot cross account boundaries" {
+    let s = at_home()
+    s.route = .AccountHub
+    press(mut s, .SetAccountHubTab(.Security))
+    press(mut s, .SetAccountHubTab(.Security))
+    press(mut s, .SetAccountHubTab(.Stats))
+    assert s.outbox.len() == 2 && s.security_pending && s.events_pending
+    apply_reply(mut s, .SecurityReady { id: "old", settings: .Some(penny.epic.AccountSecurity { verified: .Some(true) }) })
+    apply_reply(mut s, .EventsReady { id: "old", events: .Some([]) })
+    assert s.security.is_none() && s.events_pending && !s.events_loaded
+    apply_reply(mut s, .SecurityReady { id: ME, settings: .Some(penny.epic.AccountSecurity { verified: .Some(true) }) })
+    apply_reply(mut s, .EventsReady { id: ME, events: .Some([]) })
+    assert s.security.is_some() && s.events_loaded && !s.events_pending && !s.security_pending
+    let w = ui.Scene.open<Msg>(1024, 1024.0, 760.0)
+    let sh = ui.FakeShell {}
+    for tab in [AccountHubTab.Security, .Stats, .Rewind] {
+        press(mut s, .SetAccountHubTab(tab))
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_main)
+    }
+    clear_account_data(mut s)
+    assert s.security.is_none() && !s.events_loaded && s.tournaments.is_empty()
+}
+
+test "loadouts cross accounts as templates and require a fresh destination and confirmation" {
+    let s = at_home()
+    s.route = .Loadouts
+    s.accounts.push(penny.domain.Account { id: "other", display_name: "Second" })
+    let team = penny.domain.HeroLoadout { id: "one", name: "First", index: 1, commander: "Ninja", team_perk: "" }
+    team.members.insert("CommanderSlot", "private")
+    s.items = [hero("private")]
+    s.loadouts = [team.clone()]
+    press(mut s, .ShareLoadout { id: "one", clipboard: true })
+    assert s.share_code.starts_with("PENNY-LOADOUT-1:")
+    press(mut s, .ShareLoadout { id: "one", clipboard: false })
+    assert s.sharing.get_cloned("CommanderSlot") == .Some("Hero:x_r_t01")
+    press(mut s, .SelectAccount("other"))
+    assert s.loadouts.is_empty() && !s.sharing.is_empty() && s.copy_target.is_empty()
+    s.items = [hero("low"), penny.domain.StwItem { level: 25, ..hero("high") }]
+    s.loadouts = [penny.domain.HeroLoadout { id: "two", index: 2, name: "Mine", commander: "", team_perk: "" }]
+    press(mut s, .CopyTarget("two"))
+    press(mut s, .ApplyCopy)
+    assert s.acting == 0
+    press(mut s, .Arm("copy_two"))
+    press(mut s, .ApplyCopy)
+    assert s.sharing.is_empty() && s.acting == 1
+    let found = false
+    for job in s.outbox {
+        if job is .Act { account, action: .CopyTeam(copy) } {
+            found = account.id == "other" && copy.destination == "two" && copy.selected.get_cloned("CommanderSlot") == .Some("high")
+        }
+    }
+    assert found
+}
+
+test "the save browser keeps progress and files with their account" {
+    let s = at_home()
+    s.route = .Library
+    press(mut s, .LibraryTab("Cloud saves"))
+    assert s.saves_pending && s.outbox.len() == 1
+    apply_reply(mut s, .SavesReady { id: "old", games: .Some([]) })
+    assert s.saves.is_none()
+    apply_reply(mut s, .SavesReady { id: ME, games: .Some([penny.epic.SaveGame { app: "Test", files: 1 }]) })
+    press(mut s, .BackupSaves("wrong"))
+    assert s.saving_app.is_empty()
+    press(mut s, .BackupSaves("Test"))
+    press(mut s, .BackupSaves("Test"))
+    assert s.saving_app == "Test" && s.outbox.len() == 2
+    s.jobs_open = 1
+    take_reply(mut s, .SaveProgress { id: ME, app: "Test", done: 1, total: 1 })
+    assert s.jobs_open == 1 && s.save_progress.contains("1 of 1")
+    take_reply(mut s, .SavesExported { id: ME, app: "Test", ok: true, note: "Done" })
+    assert s.jobs_open == 0 && s.saving_app.is_empty()
+}
+
+test "timed presence can be cancelled during reconnect and ignores a late session" {
+    let s = at_home()
+    s.route = .Presence
+    press(mut s, .PresenceMinutes(60))
+    press(mut s, .ToggleCustomPresence)
+    let version = s.presence_version
+    assert if s.presence_intent is .Some(intent) { intent.minutes == 60 } else { false }
+    show_presence(mut s, PresenceResult { version, active: false, waiting: true, note: "" })
+    assert s.presence_waiting && !s.presence.active
+    press(mut s, .ToggleCustomPresence)
+    show_presence(mut s, PresenceResult { version, active: true, note: "late" })
+    assert !s.presence.active && !s.presence_waiting && reconnect_delay(0) == 1 && reconnect_delay(4) == 16
+}
+
+test "importing an add-on copies only reviewed files and a local edit needs new approval" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/incoming/demo")?
+        std.sys.write_text("/incoming/demo/addon.json", r#"{"name":"Demo","permissions":["quests"]}"#)?
+        std.sys.write_text("/incoming/demo/main.lua", "title('Original')")?
+        std.sys.write_text("/incoming/demo/unused.txt", "extra")?
+        assert install_addon("/incoming/demo", "/data").is_empty()
+        let addons = find_addons("/assets", "/data", [])
+        assert addons.len() == 1 && !addons[0].enabled && !addons[0].verified
+        assert !std.sys.Fs.exists("/data/addons/demo/unused.txt")?
+        assert !install_addon("/incoming/demo", "/data").is_empty()
+        assert run_addon(addons[0], AddonFacts {}).title == "Original"
+        std.sys.write_text("/data/addons/demo/main.lua", "title('Changed')")?
+        assert !run_addon(addons[0], AddonFacts {}).trouble.is_empty()
+        let fresh = find_addons("/assets", "/data", [addons[0].id.clone()])
+        assert fresh.len() == 1 && !fresh[0].enabled
+        std.sys.write_text("/incoming/demo/addon.json", r#"{"name":"Bad","permissions":["network"]}"#)?
+        assert addon_files("/incoming/demo").is_none()
+    }
+}
+
+test "safe mode, account changes and stale add-on replies cannot resurrect old pages" {
+    let s = at_home()
+    s.route = .Addons
+    s.addons = [penny.domain.AddonInfo { id: "demo", name: "Demo", version: "1", author: "", summary: "", permissions: ["accounts"] }]
+    press(mut s, .ToggleAddon("demo"))
+    assert s.outbox.len() == 1
+    let version = s.addon_generation
+    let stripped = false
+    if s.outbox[0] is .RunAddon { facts, .. } { stripped = facts.accounts[0].id.is_empty() && facts.accounts[0].visible_name() == "Power Penny" && facts.items.is_empty() }
+    assert stripped
+    press(mut s, .AddonSafeMode)
+    apply_reply(mut s, .AddonRan { generation: version, id: "demo", page: AddonPage { title: "Old" } })
+    assert s.addon_pages.is_empty() && s.outbox.len() == 1 && s.settings.addon_safe_mode
+    press(mut s, .AddonSafeMode)
+    assert s.outbox.len() == 2 && !s.settings.addon_safe_mode
+    let last = s.addon_generation
+    clear_account_data(mut s)
+    apply_reply(mut s, .AddonRan { generation: last, id: "demo", page: AddonPage { title: "Old" } })
+    assert s.addon_pages.is_empty()
 }

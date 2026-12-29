@@ -7,7 +7,6 @@ pub struct LoadedCatalogs {
     pub legacy_perks: Set<str>
     pub current_perks: Set<str>
     pub daily_quest_targets: Map<str, u64>
-    pub terminal_codes: Vec<penny.domain.TerminalCode>
     pub relics: Vec<penny.domain.RelicEntry>
     pub codex_entries: Vec<penny.domain.CodexEntry>
     pub sixth_perk_entries: Vec<penny.domain.SixthPerkEntry>
@@ -28,19 +27,11 @@ priv struct RawWeaponDisplay {
 }
 
 @derive(std.Json)
-priv struct RawTerminalCode {
-    code: str = ""
-    category: str = "Campaign"
-    reward: str = ""
-}
-
-@derive(std.Json)
-priv struct RawTerminalCodesFile {
-    codes: Vec<RawTerminalCode> = []
-}
-
-@derive(std.Json)
 priv struct RawRelicFamily {
+    aliases: Vec<str> = []
+    icons: Map<str, str> = Map.new()
+    @std.Json(rename: "relicIds")
+    ids: Map<str, str> = Map.new()
     name: str = ""
     rarity: str = "rare"
     season: str = ""
@@ -219,28 +210,6 @@ priv fn load_daily_quest_targets(data_root: str) -> Map<str, u64> needs { std.sy
     }
 }
 
-priv fn load_terminal_codes(data_root: str) -> Vec<penny.domain.TerminalCode> needs { std.sys.Fs } {
-    let out: Vec<penny.domain.TerminalCode> = []
-    let path = std.path.join(data_root, "terminal_codes.json")
-    let .Some(text) = read_optional_text(path) else { return out }
-    let decoded = match try std.json.decode<RawTerminalCodesFile>(text) {
-        .Ok(v) => move v
-        .Err(_) => return out
-    }
-    for row in decoded.codes {
-        if row.code.trim().is_empty() { continue }
-        let title = if !row.reward.is_empty() { row.reward.clone() } else { row.code.clone() }
-        out.push(penny.domain.TerminalCode {
-            code: row.code.clone()
-            title
-            reward_summary: row.reward.clone()
-            category: row.category.clone()
-            active: true
-        })
-    }
-    out
-}
-
 priv fn load_relics(data_root: str) -> Vec<penny.domain.RelicEntry> needs { std.sys.Fs } {
     let out: Vec<penny.domain.RelicEntry> = []
     let path = std.path.join(data_root, "relics.json")
@@ -253,14 +222,21 @@ priv fn load_relics(data_root: str) -> Vec<penny.domain.RelicEntry> needs { std.
     let entries = std.Map.into_entries(move families)
     for (id, fam) in entries {
         if fam.name.trim().is_empty() { continue }
-        out.push(penny.domain.RelicEntry {
-            id: id.clone()
-            name: fam.name.clone()
-            rarity: parse_rarity_word(fam.rarity)
-            season: fam.season.clone()
-            owned_accounts: []
-            recoverable: false
-        })
+        for variant in fam.icons.keys_view() {
+            let icon = fam.icons.get_cloned(variant) ?? ""
+            if icon.is_empty() || icon.contains("/") || icon.contains("\\") || icon.contains("..") { continue }
+            out.push(penny.domain.RelicEntry {
+                id: fam.ids.get_cloned(variant) ?? "${id}_Variant_$variant"
+                family: id.clone()
+                aliases: fam.aliases.clone()
+                icon
+                variant: variant.clone()
+                name: fam.name.clone()
+                ability: fam.ability.clone()
+                rarity: parse_rarity_word(fam.rarity)
+                season: fam.season.clone()
+            })
+        }
     }
     out
 }
@@ -402,7 +378,6 @@ pub fn load_catalogs(assets_root: str) -> LoadedCatalogs needs { std.sys.Fs } {
     let legacy_perks = load_perk_set(legacy_path)
     let current_perks = load_perk_set(current_path)
     let daily_quest_targets = load_daily_quest_targets(data_root)
-    let terminal_codes = load_terminal_codes(data_root)
     let relics = load_relics(data_root)
     let codex_entries = load_codex_entries(data_root, item_names)
     let sixth_perk_entries = load_sixth_perk_entries(data_root)
@@ -413,7 +388,6 @@ pub fn load_catalogs(assets_root: str) -> LoadedCatalogs needs { std.sys.Fs } {
         legacy_perks
         current_perks
         daily_quest_targets
-        terminal_codes
         relics
         codex_entries
         sixth_perk_entries

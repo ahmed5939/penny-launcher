@@ -181,3 +181,122 @@ test "only the chosen kinds of expedition are sent, and only finished ones colle
     let t = OwnedItem { id: "x", template_id: "Expedition:a", ends_at: "2026-12-29T18:00:00.000Z" }
     assert is_back(t, "2026-12-29T18:00:01.000Z") && !is_back(t, "2026-12-29T17:00:00.000Z")
 }
+
+test "a loadout switch requires the selected loadout to change" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("$MCP/SetActiveHeroLoadout", 200, "{}")
+        http.ClientStubCtrl.on_post("$MCP/QueryProfile", 200, r#"{"profileChanges":[{"profile":{"stats":{"attributes":{"selected_hero_loadout":"lo"}}}}]}"#)
+        assert (try use_loadout("acc", "t", "lo")).is_ok()
+        assert (try use_loadout("acc", "t", "different")).is_err()
+    }
+}
+
+test "a stale stack cannot be transferred, and an unchanged source is not success" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("$MCP/StorageTransfer", 200, "{}")
+        http.ClientStubCtrl.on_post("$MCP/QueryProfile", 200, r#"{"profileChanges":[{"profile":{"accountId":"acc","profileId":"theater0","items":{"item":{"templateId":"Ingredient:wood","quantity":10}}}}]}"#)
+        assert (try transfer_item("acc", "t", "item", 11, true)).is_err()
+        assert (try transfer_item("acc", "t", "item", 10, true)).is_err()
+        let calls: u64 = 0
+        for r in http.ClientStubCtrl.requests() { if r.url.contains("StorageTransfer") { calls += 1 } }
+        assert calls == 1
+    }
+}
+
+test "squad moves reject duplicates, missing workers and invalid lead slots" {
+    let inv = vault()?
+    let slot = penny.domain.SquadAssignment { squad: .TheThinkTank, slot: 1, item_id: "w1", effective_rating: 1 }
+    assert squad_moves(inv, [slot.clone()])?.members.len() == 1
+    assert (try squad_moves(inv, [slot.clone(), slot.clone()])).is_err()
+    slot.slot = 0
+    assert (try squad_moves(inv, [slot.clone()])).is_err()
+    slot.item_id = "missing"
+    assert (try squad_moves(inv, [slot.clone()])).is_err()
+}
+
+test "friend acceptance waits for the account to appear among accepted friends" {
+    provide { http.Client.Stub(.empty()) } {
+        let other = "0123456789abcdef0123456789abcdef"
+        http.ClientStubCtrl.on_post("/friends/api/v1/me/friends/$other", 204, "")
+        http.ClientStubCtrl.on_get("/friends/api/v1/me/summary", 200, "{\"friends\":[{\"accountId\":\"$other\"}]}")
+        assert (try change_friend("me", "t", other, .Accept)).is_ok()
+        http.ClientStubCtrl.on_delete("/friends/api/v1/me/friends/$other", 204, "")
+        assert (try change_friend("me", "t", other, .Remove)).is_err()
+    }
+}
+
+test "loadout assignments use the selected slot and reject stale reads" {
+    provide { http.Client.Stub(.empty()) } {
+        let raw = r#"{"profileChanges":[{"profile":{"accountId":"acc","profileId":"campaign","items":{"h":{"templateId":"Hero:hid_ninja_sr_t05"},"d":{"templateId":"Defender:did_sr_t05","attributes":{"weapon_schematic_id":"w"}},"w":{"templateId":"Schematic:sid_sr_t05"},"l":{"templateId":"CampaignHeroLoadout:default","attributes":{"crew_members":{"commanderslot":"h"},"defenders":{"defenderslot1":"d"}}}}}}]}"#
+        let slots = loadout_snapshot(raw, "acc", "l")?
+        assert slots.get_cloned("CommanderSlot") == .Some("h") && slots.get_cloned("Weapon1") == .Some("w")
+        assert (try loadout_snapshot(raw, "wrong", "l")).is_err()
+        http.ClientStubCtrl.on_post("$MCP/QueryProfile", 200, raw)
+        http.ClientStubCtrl.on_post("$MCP/AssignHeroToLoadout", 200, "{}")
+        assert (try edit_loadout("acc", "t", "l", .Hero(0), "h", "", "")).is_err()
+        assert (try edit_loadout("acc", "t", "l", .Hero(3), "h", "", "")).is_err()
+        let writes: u64 = 0
+        for r in http.ClientStubCtrl.requests() {
+            if r.url.contains("AssignHeroToLoadout") && r.body is .Json { data } {
+                writes += 1
+                assert data.contains("FollowerSlot3") && data.contains("heroId") && data.contains("loadoutId")
+            }
+        }
+        assert writes == 1
+    }
+}
+
+test "presence handles only the connect event and uses the private account grant" {
+    assert presence_connection("MESSAGE\nid:1\n\n{\"type\":\"core.connect.v1.connected\",\"connectionId\":\"abc\"}\0") == .Some("abc")
+    assert presence_connection("MESSAGE\n\n{\"type\":\"chat\",\"connectionId\":\"abc\"}\0").is_none()
+    assert valid_presence("Playing") && !valid_presence("line\nbreak")
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/account/api/oauth/exchange", 200, r#"{"code":"ex"}"#)
+        http.ClientStubCtrl.on_post("/account/api/oauth/token", 200, r#"{"refresh_token":"r","account_id":"acc"}"#)
+        http.ClientStubCtrl.on_post("/epic/oauth/v2/token", 200, r#"{"account_id":"acc","access_token":"eas"}"#)
+        let grant = presence_grant("acc", "t")?
+        assert grant.access == "eas" && grant.renew_after == 3480
+        assert (try presence_grant("other", "t")).is_err()
+        http.ClientStubCtrl.on_patch("/epic/presence/v1/$DEPLOYMENT/acc/presence/abc", 204, "")
+        publish_presence(PresenceUpdate { id: "acc", token: "eas", connection: "abc", text: "At \"Homebase\"", away: true })?
+        let sent = false
+        for r in http.ClientStubCtrl.requests() {
+            if r.url.contains("/presence/abc") && r.body is .Json { data } {
+                let body = mcp_parse_json(data)?
+                sent = mcp_str(body, "status") == "away" && !data.contains("eas_token")
+            }
+        }
+        assert sent
+    }
+}
+
+test "Electron loadout codes preserve gaps, weapon pairs and template types" {
+    let team = decode_loadout("PENNY-LOADOUT-1:JYsxCoAwEAT_svW9ILWgpaBduCKYNYomkXj-X8FmimHGY2CrzngbxJfnPOU31TY2qGBmyCPb4a4PX4M-xET7FxXv0XFliWwuQjAtG3OwfXHpKVDVFw") ?? Map.new()
+    assert team.len() == 6 && team.get_cloned("CommanderSlot") == .Some("Hero:test")
+    assert !team.contains("FollowerSlot1") && team.get_cloned("FollowerSlot2") == .Some("Hero:other")
+    assert team.get_cloned("Weapon1") == .Some("Schematic:gun")
+    let code = encode_loadout(team) ?? ""
+    assert same_slots(decode_loadout(code) ?? Map.new(), team)
+    assert decode_loadout("PENNY-LOADOUT-1:i1bySC3KtypJLS5R0onOK83J0cFFxEKY0bFAFAsA").is_none()
+    assert decode_loadout("PENNY-LOADOUT-1:i1ZySU1LzUtJLbIqSS0uUdKJjtXJK83JAdHRsbEA").is_none()
+    assert decode_loadout("PENNY-LOADOUT-1:Zg").is_none()
+    team.insert("Gadget0", "not-an-item-guid")
+    assert encode_loadout(team).is_none()
+}
+
+test "copy checks the destination before writing and stops on partial failure" {
+    provide { http.Client.Stub(.empty()) } {
+        let raw = r#"{"profileChanges":[{"profile":{"accountId":"acc","profileId":"campaign","items":{"a":{"templateId":"Hero:one"},"b":{"templateId":"Hero:two"},"l":{"templateId":"CampaignHeroLoadout:default","attributes":{"crew_members":{"commanderslot":"a"}}}}}}]}"#
+        http.ClientStubCtrl.on_post("$MCP/QueryProfile", 200, raw)
+        http.ClientStubCtrl.on_post("$MCP/ClearHeroLoadout", 200, "{}")
+        http.ClientStubCtrl.on_post("$MCP/AssignHeroToLoadout", 401, "{}")
+        let copy = LoadoutCopy { destination: "l", before: Map.new(), templates: Map.new(), selected: Map.new() }
+        copy.templates.insert("CommanderSlot", "Hero:two")
+        copy.selected.insert("CommanderSlot", "b")
+        assert (try copy_loadout("acc", "t", copy)).is_err()
+        assert http.ClientStubCtrl.requests().len() == 1
+        copy.before.insert("CommanderSlot", "a")
+        let stopped = if (try copy_loadout("acc", "t", copy)) is .Err(e) { !e.signed_out && e.reason.contains("Commander") } else { false }
+        assert stopped && http.ClientStubCtrl.requests().len() == 4
+    }
+}

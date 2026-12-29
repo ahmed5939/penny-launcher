@@ -85,7 +85,7 @@ test "parse_campaign_profile extracts commander, survivors, loadouts, quests, ex
         "\"surv-lead\":{\"templateId\":\"Worker:managerdoctor_sr_kingsly_t05\",\"quantity\":1,\"attributes\":{\"level\":50,\"personality\":\"Homebase.Worker.Personality.IsAnalytical\",\"managerSynergy\":\"Homebase.Manager.IsDoctor\",\"squad_id\":\"Squad_Attribute_Medicine_EMTSquad\",\"squad_slot_idx\":0}},",
         "\"surv-sup\":{\"templateId\":\"Worker:worker_karolina_ur_t05\",\"quantity\":1,\"attributes\":{\"level\":50,\"personality\":\"Homebase.Worker.Personality.IsAnalytical\",\"set_bonus\":\"Homebase.Worker.SetBonus.IsTrapDurability\",\"squad_id\":\"Squad_Attribute_Medicine_EMTSquad\",\"squad_slot_idx\":1}},",
         "\"schem-1\":{\"templateId\":\"Schematic:sid_assault_xenon_sr_t05\",\"quantity\":1,\"attributes\":{\"level\":50,\"alterations\":[\"Alteration:aid_att_elemental_energy_sr\",\"Alteration:aid_att_critrating_sr\"]}},",
-        "\"q-daily-1\":{\"templateId\":\"Quest:daily_huskextermination_500\",\"quantity\":1,\"attributes\":{\"quest_state\":\"Active\",\"completion_husk\":240,\"objective_target\":500}},",
+        "\"q-daily-1\":{\"templateId\":\"Quest:daily_huskextermination_anyhero\",\"quantity\":1,\"attributes\":{\"quest_state\":\"Active\",\"completion_husk\":240,\"objective_target\":500}},",
         "\"q-claimed\":{\"templateId\":\"Quest:daily_destroy_gnomes\",\"quantity\":1,\"attributes\":{\"quest_state\":\"Claimed\"}},",
         "\"exp-1\":{\"templateId\":\"Expedition:expedition_land_redtoolbox_large\",\"quantity\":1,\"attributes\":{\"expedition_max_target_power\":685,\"expedition_success_chance\":0.92,\"expedition_end_time\":\"2026-12-28T10:00:00Z\"}},",
         "\"pack-1\":{\"templateId\":\"CardPack:cardpack_upgrade_sr\",\"quantity\":3,\"attributes\":{}},",
@@ -95,7 +95,8 @@ test "parse_campaign_profile extracts commander, survivors, loadouts, quests, ex
         "}}}]}",
     ], "")
 
-    let res = try parse_campaign_profile("acc-1", "PennyBoss", raw, ItemCatalog {})
+    let rewards = quest_currency(r#"{"Quest:daily_huskextermination_anyhero":[{"templateId":"AccountResource:currency_mtxswap","quantity":100}]}"#)
+    let res = try parse_campaign_profile("acc-1", "PennyBoss", raw, ItemCatalog { currency: rewards })
     assert res.is_ok()
     if res is .Ok(c) {
         assert c.commander.account_id == "acc-1"
@@ -113,12 +114,16 @@ test "parse_campaign_profile extracts commander, survivors, loadouts, quests, ex
         assert c.loadouts[0].name == "Twine Endurance"
         assert c.loadouts[0].support.len() == 1
         assert c.loadouts[0].gadgets.len() == 2
+        assert c.gear.any({ it => it.id == "Gadget:g_slow_field" })
 
         assert c.quests.len() == 1
         assert c.quests[0].is_daily
         assert c.quests[0].pinned
         assert c.quests[0].progress == 240
-        assert c.quests[0].vbucks_reward == 130
+        assert c.quests[0].vbucks_reward == 100
+        assert c.history.len() == 4
+        assert c.history[0].alert_id == "alert-done-1" && c.history[1].alert_id == "alert-done-2"
+        assert c.history[2].alert_id.is_empty() && c.history[3].alert_id.is_empty()
 
         assert c.expeditions.len() == 1
         assert c.expeditions[0].vehicle == "Truck"

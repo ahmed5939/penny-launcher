@@ -11,6 +11,7 @@ pub enum WinId {
 @derive(Copy, Eq, Ord, Hash, Show)
 pub enum AccountHubTab {
     Overview
+    Security
     Stats
     Rewind
 }
@@ -55,6 +56,7 @@ pub enum Msg {
     ConfirmRemoveAccount
 
     // Missions & Home
+    ClearAlerts
     SetAlertFilter(penny.domain.AlertFilterKind)
     SetAlertZoneFilter(Option<penny.domain.ZoneId>)
     SetAlertSearch(str)
@@ -62,6 +64,8 @@ pub enum Msg {
     ToggleGroupOnly
     ToggleMissionDone(str)
     LaunchGame
+    CloseGame
+    WebSettings(bool)
 
     // STW vaults, filters, pagination & actions
     SetVaultSearch(str)
@@ -85,6 +89,15 @@ pub enum Msg {
     SaveCurrentLineup
     LoadSavedLineup(str)
     SelectLoadout(u8)
+    ShareLoadout { id: str, clipboard: bool }
+    PasteLoadout
+    CancelCopy
+    CopyTarget(str)
+    ApplyCopy
+    ChooseRoster(RosterTarget)
+    CancelRoster
+    PickMember(str)
+    ClearLoadout(str)
     RerollDailyQuest(str)
     SetSixthPerkSearch(str)
     SixthPerkPrevPage
@@ -120,17 +133,29 @@ pub enum Msg {
     SetAccountHubTab(AccountHubTab)
     NextRewindSlide
     PrevRewindSlide
+    ChangeFriend(str, penny.epic.FriendChange)
     SetFriendsFilter(penny.domain.FriendRelation)
     SetFriendsSearch(str)
     SetAddFriendInput(str)
     SendFriendRequest
     ToggleCustomPresence
+    UpdatePresence
     SetPresenceStatus(penny.domain.PresenceStatus)
     SetPresenceMessage(str)
+    PresenceMinutes(u64)
     SetPresencePlaylist(str)
     SetLockerSearch(str)
-    SetTerminalCodeInput(str)
-    SubmitTerminalCode(str)
+    SetLockerFilter(str)
+    FilterSprites(str)
+    InspectSprite(str)
+    LibraryTab(str)
+    SaveFolder(str)
+    ViewSaves(str)
+    BackupSaves(str)
+    ChooseBag(Bag)
+    FilterBag(str)
+    ApplySquads
+    ResetSquads
     SetRedeemCodeInput(str)
     SubmitRedeemCode
     AcceptPendingEula
@@ -153,6 +178,9 @@ pub enum Msg {
     RestoreGameSettings
     ToggleFileTweak(penny.domain.FileTweakKind)
     ToggleAddon(str)
+    SetAddonSource(str)
+    ImportAddon
+    AddonSafeMode
     SetTheme(penny.domain.ThemeId)
     SetColorMode(penny.domain.ColorMode)
     SetLanguage(penny.domain.LanguageCode)
@@ -199,6 +227,7 @@ pub struct AppState {
     pub automating: bool = false
     /// Accounts the automations run for.
     pub automation_for: Vec<str> = []
+    pub automation_scopes: Map<str, Vec<str>> = Map.new()
     pub automation_notes: Vec<str> = []
     pub automation_dirty: bool = false
     pub ledger_dirty: bool = false
@@ -207,10 +236,17 @@ pub struct AppState {
     /// Why the page on screen could not load.
     pub page_trouble: str = ""
     /// The backpack and Storm Shield storage.
+    pub bag: Bag = .Backpack
+    pub bag_search: str = ""
     pub stowed: Vec<penny.domain.StwItem> = []
     pub agreement_page: str = ""
     pub leaderboard_metric: str = "power_level"
+    pub leaderboard_cache: Map<str, Vec<penny.domain.LeaderboardEntry>> = Map.new()
+    pub local_metrics: Map<str, penny.domain.CommanderProfile> = Map.new()
     pub tweaks_busy: bool = false
+    pub addon_source: str = ""
+    pub addon_scanning: bool = false
+    pub addon_generation: u64 = 0
     pub addon_pages: Map<str, AddonPage> = Map.new()
     // Background work
     pub sign_in: SignInStep = .Idle
@@ -243,6 +279,17 @@ pub struct AppState {
     pub window_h: f32 = 860.0
 
     // Pictures already on the GPU
+    pub sample_art_dir: str = ""
+    pub item_images: Map<str, str> = Map.new()
+    pub summaries_pending: Set<str> = Set.new()
+    pub summaries_missing: Set<str> = Set.new()
+    pub copy_once: str = ""
+    pub web_busy: bool = false
+    pub sprites: penny.epic.Collection = penny.epic.Collection {}
+    pub sprite_filter: str = ""
+    pub sprite_selected: str = ""
+    pub zone_quests: Map<str, Map<str, Vec<str>>> = Map.new()
+    pub gift_history: Vec<penny.epic.Gift> = []
     pub art: ArtBook = ArtBook {}
     /// Goes up whenever anything on screen may have changed.
     pub revision: u64 = 1
@@ -308,6 +355,7 @@ pub struct AppState {
         active_hero_rarity: .Legendary
     }
     pub items: Vec<penny.domain.StwItem> = []
+    pub roster_page: u64 = 0
     pub vault_search: str = ""
     pub vault_min_rarity: Option<penny.domain.Rarity> = .None
     pub vault_fav_only: bool = false
@@ -320,6 +368,13 @@ pub struct AppState {
     pub last_squad_diff: Option<penny.domain.SquadDiff> = .None
     pub saved_lineups: Vec<penny.domain.SquadLineup> = []
     pub loadouts: Vec<penny.domain.HeroLoadout> = []
+    pub sharing: Map<str, str> = Map.new()
+    pub copy_target: str = ""
+    pub share_code: str = ""
+    pub read_code: bool = false
+    pub item_labels: Map<str, str> = Map.new()
+    pub gear: Vec<penny.domain.StwItem> = []
+    pub choosing: Option<RosterTarget> = .None
     pub quests: Vec<penny.domain.QuestEntry> = []
     pub collection_book: penny.domain.CollectionBookSummary = penny.domain.CollectionBookSummary {
         level: 612
@@ -372,6 +427,11 @@ pub struct AppState {
     pub friends_filter: penny.domain.FriendRelation = .Friend
     pub friends_search: str = ""
     pub add_friend_input: str = ""
+    pub presence_intent: Option<PresenceIntent> = .None
+    pub presence_minutes: u64 = 0
+    pub presence_version: u64 = 0
+    pub presence_waiting: bool = false
+    pub presence_sent: str = ""
     pub presence: penny.domain.CustomPresence = penny.domain.CustomPresence {
         active: false
         status: .Online
@@ -380,10 +440,20 @@ pub struct AppState {
     }
     pub locker_items: Vec<penny.domain.LockerItem> = []
     pub locker_search: str = ""
-    pub terminal_codes: Vec<penny.domain.TerminalCode> = []
-    pub terminal_code_input: str = ""
-    pub terminal_results: Vec<penny.domain.TerminalCodeResult> = []
+    pub locker_filter: str = ""
     pub relics: Vec<penny.domain.RelicEntry> = []
+    pub library_tab: str = "Games"
+    pub saves: Option<Vec<penny.epic.SaveGame>> = .None
+    pub saves_pending: bool = false
+    pub saves_folder: str = ""
+    pub saves_expanded: str = ""
+    pub saving_app: str = ""
+    pub save_progress: str = ""
+    pub grants: Option<Vec<penny.epic.FortniteGrant>> = .None
+    pub grants_loading: bool = false
+    pub founder_pack: u64 = 0
+    pub campaign_access: bool = false
+    pub tutorial_complete: bool = false
     pub library: Vec<penny.domain.LibraryTitle> = []
     pub free_games: Vec<penny.domain.FreeGameOffer> = []
     pub br_stats: penny.domain.BrStats = penny.domain.BrStats {
@@ -394,6 +464,10 @@ pub struct AppState {
         win_rate_permille: 119
     }
     pub ranked: Vec<penny.domain.RankedDivision> = []
+    pub security: Option<penny.epic.AccountSecurity> = .None
+    pub security_pending: bool = false
+    pub events_pending: bool = false
+    pub events_loaded: bool = false
     pub tournaments: Vec<penny.domain.TournamentEvent> = []
     pub vbucks: penny.domain.VbucksSummary = penny.domain.VbucksSummary {
         account_id: "commander-1"
@@ -583,7 +657,7 @@ pub fn AppState.initial() -> AppState {
             ]
         },
         penny.domain.StwItem {
-            id: "bp-1", template_id: "Weapon:wid_gravedigger_legacy", name: "Grave Digger (Legacy)"
+            id: "bp-1", template_id: "Weapon:wid_assault_auto_halloween_sr_ore_t05", name: "Grave Digger (Legacy)"
             kind: .Weapon, rarity: .Legendary, tier: 5, level: 50, power_level: 130, in_storage: false, element: .Some(.Fire)
             perks: [
                 penny.domain.PerkSlot { index: 0, name: "Fire Element", rarity: .Legendary, is_legacy: true },
@@ -633,11 +707,11 @@ pub fn AppState.initial() -> AppState {
     s.quests = [
         penny.domain.QuestEntry {
             id: "dq-1", template_id: "Quest:daily_destroy_gnomes", title: "Daily Destroy (Garden Gnomes)"
-            category: "Daily", progress: 1, target: 3, vbucks_reward: 80, is_daily: true, pinned: true
+            category: "Daily", progress: 1, target: 3, vbucks_reward: 100, is_daily: true, pinned: true
         },
         penny.domain.QuestEntry {
             id: "dq-2", template_id: "Quest:daily_mission_specialist_twine", title: "Mission Specialist (Twine Peaks)"
-            category: "Daily", progress: 2, target: 3, vbucks_reward: 130, is_daily: true, pinned: true
+            category: "Daily", progress: 2, target: 3, vbucks_reward: 150, is_daily: true, pinned: true
         },
         penny.domain.QuestEntry {
             id: "wk-1", template_id: "Quest:weekly_160_supercharger", title: "Weekly 160 Alert (10 Missions)"
@@ -696,24 +770,36 @@ pub fn AppState.initial() -> AppState {
         penny.domain.FriendEntry { account_id: "f3", display_name: "Clip_Armory", relation: .Incoming, online: true, status_text: "Sent friend request", mutual_count: 3 },
     ]
 
+    s.security = .Some(penny.epic.AccountSecurity { verified: .Some(true), two_factor: .Some(true), platforms: ["PlayStation", "Xbox"] })
+    s.grants = .Some([
+        penny.epic.FortniteGrant { item: "mode", title: "Save the World", kind: "Access", date: "2020-03-11", active: true },
+        penny.epic.FortniteGrant { item: "pack", title: "Founder’s Pack", kind: "Bundle", date: "2020-03-10", active: true },
+    ])
+    s.campaign_access = true
+    s.tutorial_complete = true
     s.locker_items = [
-        penny.domain.LockerItem { id: "cid-1", name: "Penny", category: "Outfit", rarity: .Epic, favourite: true },
-        penny.domain.LockerItem { id: "cid-2", name: "Lars", category: "Outfit", rarity: .Legendary, favourite: true },
-        penny.domain.LockerItem { id: "cid-3", name: "Kyle", category: "Outfit", rarity: .Rare, favourite: false },
-        penny.domain.LockerItem { id: "pick-1", name: "Axehammer", category: "Pickaxe", rarity: .Legendary, favourite: true },
-        penny.domain.LockerItem { id: "wrap-1", name: "Storm Salutation", category: "Wrap", rarity: .Mythic, favourite: true },
+        penny.domain.LockerItem { id: "cid-1", template_id: "AthenaCharacter:CID_719_Athena_Commando_F_Blonde", equipped: true, name: "Penny", category: "Outfit", rarity: .Epic, favourite: true },
+        penny.domain.LockerItem { id: "cid-2", template_id: "AthenaCharacter:CID_A_186_Athena_Commando_M_Lars", name: "Lars", category: "Outfit", rarity: .Legendary, favourite: true },
+        penny.domain.LockerItem { id: "cid-3", template_id: "AthenaCharacter:CID_044_Athena_Commando_F_SciPop", name: "Brite Bomber", category: "Outfit", rarity: .Rare, favourite: false },
+        penny.domain.LockerItem { id: "pick-1", template_id: "AthenaPickaxe:Pickaxe_ID_STW006_Tier_7", name: "Axehammer", category: "Pickaxe", rarity: .Legendary, favourite: true },
+        penny.domain.LockerItem { id: "emote-1", template_id: "AthenaDance:EID_PraiseStorm", name: "Storm Salutation", category: "Emote", rarity: .Epic, favourite: true },
+        penny.domain.LockerItem { id: "banner-1", template_id: "HomebaseBannerColor:DefaultColor11", name: "GreenH140", category: "Banner colour", rarity: .Common },
     ]
 
-    s.terminal_codes = [
-        penny.domain.TerminalCode { code: "HOMEBASE-SUPPLY", title: "Homebase Supply Drop", reward_summary: "Campaign banner & supply crate" },
-        penny.domain.TerminalCode { code: "STORM-SHIELD-01", title: "Storm Shield Calibration", reward_summary: "Profile diagnostic token" },
+    s.gift_history = [
+        penny.epic.Gift { player_id: "f1", player: "Ray_Homebase", date: "2026-11-24", item: .Some(s.locker_items[0].clone()) },
+        penny.epic.Gift { sent: true, player_id: "f2", player: "Lars_VanDriver", date: "2026-10-21" },
+        penny.epic.Gift { player_id: "f2", player: "Lars_VanDriver", date: "2026-10-16", item: .Some(s.locker_items[3].clone()) },
     ]
-
     s.relics = [
         penny.domain.RelicEntry { id: "rel-1", name: "Air Sprite", rarity: .Epic, season: "Ch6 S1", owned_accounts: ["Main Commander"] },
         penny.domain.RelicEntry { id: "rel-2", name: "Water Sprite", rarity: .Rare, season: "Ch6 S1", owned_accounts: ["Main Commander", "Endurance Alt"], recoverable: true },
     ]
 
+    s.saves = .Some([
+        penny.epic.SaveGame { app: "fn", files: 2, paths: ["manifests/save.manifest", "ChunksV4/00/abc.chunk"], bytes: 236100, latest: "2026-11-20" },
+        penny.epic.SaveGame { app: "rl", files: 1, paths: ["slot1.sav"], bytes: 8700, latest: "2026-11-08" },
+    ])
     s.library = [
         penny.domain.LibraryTitle { catalog_id: "fn", title: "Fortnite", namespace_id: "fn", installed: true, playtime_minutes: 42_600, achievements_unlocked: 38, achievements_total: 46, has_cloud_saves: true },
         penny.domain.LibraryTitle { catalog_id: "rl", title: "Rocket League", namespace_id: "Sugar", installed: false, playtime_minutes: 1_920, achievements_unlocked: 14, achievements_total: 36, has_cloud_saves: true },
@@ -729,7 +815,7 @@ pub fn AppState.initial() -> AppState {
     ]
 
     s.tournaments = [
-        penny.domain.TournamentEvent { event_id: "t1", title: "Victory Cash Cup", server_region: "EU", schedule: "Saturday 18:00 UTC", points: 112, rank_percent: 8 },
+        penny.domain.TournamentEvent { event_id: "t1", title: "Victory Cash Cup", server_region: "EU", schedule: "Saturday 18:00 UTC", points: 112, played: true, rank_percent: 8 },
     ]
 
     s.eulas = [
@@ -844,21 +930,27 @@ pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Navigate(route) => {
             s.route = route
             s.moved_page = true
+            s.choosing = .None
+            end_copy(mut s)
             s.palette_open = false
             s.recycle_armed = false
             s.remove_account_armed = false
             s.armed = ""
             s.page_trouble = ""
+            s.vault_search = ""
             s.vault_page = 0
             load_shown_page(mut s, false)
         }
         .SelectArea(area) => {
             s.moved_page = true
+            s.choosing = .None
+            end_copy(mut s)
             s.route = penny.domain.area_landing(area, !s.accounts.is_empty())
             s.recycle_armed = false
             s.remove_account_armed = false
             s.armed = ""
             s.page_trouble = ""
+            s.vault_search = ""
             s.vault_page = 0
             load_shown_page(mut s, false)
         }
@@ -874,7 +966,20 @@ pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .ClosePalette => s.palette_open = false
         .PaletteQuery(q) => s.palette_query = move q
+        .SaveFolder(path) => if s.saving_app.is_empty() { s.saves_folder = move path }
+        .ViewSaves(app) => s.saves_expanded = if app == s.saves_expanded { "" } else { app.clone() }
+        .BackupSaves(app) => backup_saves(mut s, app)
+        .LibraryTab(tab) => {
+            s.library_tab = move tab
+            s.vault_page = 0
+            s.vault_search = ""
+            if s.library_tab == "Cloud saves" && s.saves.is_none() { request_saves(mut s) }
+            if s.library_tab == "Fortnite" && s.grants.is_none() { request_grants(mut s) }
+        }
         .RefreshCurrent => {
+            s.art.missing = Set.new()
+            if s.route is .Library && s.library_tab == "Cloud saves" { request_saves(mut s); return }
+            if s.route is .Library && s.library_tab == "Fortnite" { request_grants(mut s); return }
             let own_data = page_loads(s.route).is_some() || s.route is .Addons
             load_shown_page(mut s, true)
             if own_data { return }
@@ -888,7 +993,9 @@ pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Quit => cmds.quit()
 
         .SelectAccount(id) => {
-            if s.scope.primary_id == .Some(id.clone()) { return }
+            if s.scope.primary_id == .Some(id.clone()) || !s.accounts.any({ a => a.id == id }) { return }
+            // Switching the active player alone does not opt the old player into future batch actions.
+            if s.scope.member_ids.len() == 1 { s.scope.member_ids = [] }
             s.scope.select_primary(id)
             s.recycle_armed = false
             s.remove_account_armed = false
@@ -898,7 +1005,14 @@ pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             load_shown_page(mut s, true)
         }
         .ToggleScopedAccount(id) => {
+            if !s.accounts.any({ a => a.id == id }) { return }
+            let previous = s.scope.primary_id.clone()
             s.scope.toggle_member(id)
+            if previous != s.scope.primary_id {
+                clear_account_data(mut s)
+                request_sync(mut s)
+                load_shown_page(mut s, false)
+            }
             notify(mut s, .Accent, "Scope updated (${s.scope.scoped_count()} selected)")
         }
         .SelectAuthMethod(m) => {
@@ -960,18 +1074,37 @@ pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
 
-        .SetAlertFilter(f) => s.alert_filter = f
-        .SetAlertZoneFilter(z) => s.alert_zone_filter = z
-        .SetAlertSearch(q) => s.alert_search = move q
-        .ToggleHideCompleted => s.hide_completed_alerts = !s.hide_completed_alerts
-        .ToggleGroupOnly => s.group_only_alerts = !s.group_only_alerts
+        .ClearAlerts => {
+            s.alert_filter = .All
+            s.alert_zone_filter = .None
+            s.alert_search = ""
+            s.hide_completed_alerts = false
+            s.group_only_alerts = false
+            s.vault_page = 0
+        }
+        .SetAlertFilter(f) => { s.alert_filter = f; s.vault_page = 0 }
+        .SetAlertZoneFilter(z) => { s.alert_zone_filter = z; s.vault_page = 0 }
+        .SetAlertSearch(q) => { s.alert_search = move q; s.vault_page = 0 }
+        .ToggleHideCompleted => { s.hide_completed_alerts = !s.hide_completed_alerts; s.vault_page = 0 }
+        .ToggleGroupOnly => { s.group_only_alerts = !s.group_only_alerts; s.vault_page = 0 }
         .ToggleMissionDone(guid) => {
             for a in mut s.alerts {
                 if a.alert_guid == guid { a.completed = !a.completed }
             }
         }
+        .WebSettings(copy_link) => {
+            if !s.web_busy && !s.sample && s.primary_account() is .Some(account) {
+                s.web_busy = true
+                s.outbox.push(.WebSettings { account, copy_link })
+            }
+        }
+        .CloseGame => {
+            if s.armed == "close_game" && !s.sample { s.outbox.push(.CloseGame) }
+            s.armed = ""
+        }
         .LaunchGame => {
             if s.launching { return }
+            stop_presence(mut s)
             if s.primary_account() is .Some(account) {
                 s.launching = true
                 s.outbox.push(.Launch { account, launch: s.settings.launch.clone() })
@@ -987,6 +1120,7 @@ pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .VaultNextPage => s.vault_page += 1
         .SelectItem(id) => {
             s.selected_item_id = move id
+            s.armed = ""
             s.recycle_armed = false
         }
         .ArmRecycleItem => s.recycle_armed = true
@@ -1053,7 +1187,8 @@ pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.squad_assignments = move proposed
             s.last_squad_diff = .Some(diff)
             let fort = penny.domain.evaluate_squad_fort(s.squad_assignments)
-            notify(mut s, .Success, "Planned ${s.squad_assignments.len()} survivors (+${fort.total()} F.O.R.T.). Set them in the game yourself.")
+            s.armed = ""
+            notify(mut s, .Accent, "Previewing ${s.squad_assignments.len()} survivors · +${fort.total()} F.O.R.T.")
         }
         .SaveCurrentLineup => {
             let idx = s.saved_lineups.len() + 1
@@ -1064,18 +1199,46 @@ pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 assignments: s.squad_assignments.clone()
                 total_fort: fort
             })
+            if s.scope.primary_id is .Some(id) {
+                s.settings.lineups.insert(id.clone(), s.saved_lineups.clone())
+                s.settings_dirty = true
+            }
             notify(mut s, .Success, "Saved Squad Lineup #$idx")
         }
         .LoadSavedLineup(lid) => {
             let loaded_name = ""
             for lp in s.saved_lineups {
                 if lp.id == lid {
+                    s.armed = ""
+                    s.last_squad_diff = .Some(penny.domain.diff_squad_assignments(assigned_now(s.survivors), lp.assignments))
                     s.squad_assignments = lp.assignments.clone()
                     loaded_name = lp.name.clone()
                 }
             }
             if !loaded_name.is_empty() { notify(mut s, .Accent, "Loaded $loaded_name") }
         }
+        .ChooseRoster(target) => {
+            s.roster_page = s.vault_page
+            s.choosing = .Some(move target)
+            s.vault_search = ""
+            s.vault_page = 0
+            s.armed = ""
+        }
+        .CancelRoster => close_picker(mut s)
+        .PickMember(id) => pick_member(mut s, id)
+        .ClearLoadout(id) => {
+            if !s.sample && s.route is .Loadouts && s.armed == "clear_$id" && s.loadouts.any({ l => l.id == id }) {
+                act(mut s, .EditLoadout { loadout: id.clone(), slot: .Clear, selected: "", expected: "", defender: "" })
+            }
+            s.armed = ""
+        }
+        .ShareLoadout { id, clipboard } => share_loadout(mut s, id, clipboard)
+        .PasteLoadout => if s.route is .Loadouts { s.read_code = true }
+        .CancelCopy => end_copy(mut s)
+        .CopyTarget(id) => {
+            if s.route is .Loadouts && s.loadouts.any({ l => l.id == id }) { s.copy_target = move id; s.armed = "" }
+        }
+        .ApplyCopy => apply_copy(mut s)
         .SelectLoadout(idx) => {
             for l in mut s.loadouts { l.active = l.index == idx }
             notify(mut s, .Success, "Switched active Hero Loadout #$idx")
@@ -1085,11 +1248,11 @@ pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             for q in mut s.quests {
                 if q.id == qid {
                     q.title = "Daily Eliminations (Husks)"
-                    q.vbucks_reward = 90
+                    q.vbucks_reward = 100
                     rerolled = true
                 }
             }
-            if rerolled { notify(mut s, .Success, "Rerolled daily quest (+90 V-Bucks)") }
+            if rerolled { notify(mut s, .Success, "Rerolled daily quest") }
         }
         .SetSixthPerkSearch(q) => { s.sixth_perk_search = move q; s.sixth_perk_page = 0 }
         .SixthPerkPrevPage => { if s.sixth_perk_page > 0 { s.sixth_perk_page -= 1 } }
@@ -1158,11 +1321,7 @@ pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             notify(mut s, .Accent, if s.daily_reroll.enabled { "Auto daily reroll enabled" } else { "Auto daily reroll paused" })
         }
         .BumpMinVbucks => {
-            s.daily_reroll.min_vbucks = match s.daily_reroll.min_vbucks {
-                80 => 90
-                90 => 130
-                _ => 80
-            }
+            s.daily_reroll.min_vbucks = if s.daily_reroll.min_vbucks < 150 { 150 } else { 100 }
         }
         .ToggleQuestPins => s.quest_pins.enabled = !s.quest_pins.enabled
         .SetCustomPinInput(v) => s.custom_pin_input = move v
@@ -1178,11 +1337,19 @@ pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.mission_watcher.enabled = !s.mission_watcher.enabled
             s.mission_watcher.status = if s.mission_watcher.enabled { .Watching } else { .Stopped }
         }
-        .SetAccountHubTab(tab) => s.account_hub_tab = tab
+        .SetAccountHubTab(tab) => {
+            s.account_hub_tab = tab
+            if tab is .Stats && !s.events_loaded { request_events(mut s) }
+            if tab is .Security && s.security.is_none() { request_security(mut s) }
+        }
         .NextRewindSlide => s.rewind_slide_index = (s.rewind_slide_index + 1) % 4
         .PrevRewindSlide => s.rewind_slide_index = if s.rewind_slide_index == 0 { 3 } else { s.rewind_slide_index - 1 }
-        .SetFriendsFilter(rel) => s.friends_filter = rel
-        .SetFriendsSearch(q) => s.friends_search = move q
+        .ChangeFriend(id, change) => {
+            if !s.sample && s.armed == "$id/$change" { act(mut s, .Friend { id, change }) }
+            s.armed = ""
+        }
+        .SetFriendsFilter(rel) => { s.friends_filter = rel; s.vault_page = 0; s.armed = "" }
+        .SetFriendsSearch(q) => { s.friends_search = move q; s.vault_page = 0; s.armed = "" }
         .SetAddFriendInput(q) => s.add_friend_input = move q
         .SendFriendRequest => {
             let target = s.add_friend_input.trim()
@@ -1198,27 +1365,37 @@ pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 notify(mut s, .Success, "Sent friend request to $target")
             }
         }
+        .UpdatePresence => {}
         .ToggleCustomPresence => {
             s.presence.active = !s.presence.active
             notify(mut s, .Accent, if s.presence.active { "Custom Epic presence active" } else { "Custom Epic presence stopped" })
         }
+        .PresenceMinutes(n) => if n <= 1440 { s.presence_minutes = n }
         .SetPresenceStatus(st) => s.presence.status = st
         .SetPresenceMessage(m) => s.presence.message = move m
         .SetPresencePlaylist(pl) => s.presence.playlist = move pl
-        .SetLockerSearch(q) => { s.locker_search = move q; s.vault_page = 0 }
-        .SetTerminalCodeInput(c) => s.terminal_code_input = move c
-        .SubmitTerminalCode(code) => {
-            let clean = code.trim()
-            if !clean.is_empty() {
-                s.terminal_results.push(penny.domain.TerminalCodeResult {
-                    code: clean.clone()
-                    succeeded: true
-                    detail: "Queued ExecuteTerminalCommand($clean)"
-                })
-                s.terminal_code_input = ""
-                notify(mut s, .Success, "Submitted terminal code $clean")
-            }
+        .FilterSprites(filter) => { s.sprite_filter = move filter; s.vault_page = 0; s.sprite_selected = "" }
+        .InspectSprite(id) => s.sprite_selected = if s.sprite_selected == id { "" } else { move id }
+        .ChooseBag(bag) => {
+            s.bag = bag
+            s.selected_item_id = ""
+            s.vault_page = 0
+            s.bag_search = ""
         }
+        .ApplySquads => {
+            if s.armed == "squads" && !s.sample && s.route is .Squads {
+                act(mut s, .Squads { assignments: s.squad_assignments.clone() })
+            }
+            s.armed = ""
+        }
+        .ResetSquads => {
+            s.squad_assignments = assigned_now(s.survivors)
+            s.last_squad_diff = .None
+            s.armed = ""
+        }
+        .FilterBag(q) => { s.bag_search = move q; s.vault_page = 0 }
+        .SetLockerFilter(q) => { s.locker_filter = move q; s.vault_page = 0 }
+        .SetLockerSearch(q) => { s.locker_search = move q; s.vault_page = 0 }
         .SetRedeemCodeInput(c) => s.redeem_code_input = move c
         .SubmitRedeemCode => {
             let clean = s.redeem_code_input.trim()
@@ -1304,6 +1481,19 @@ pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                     t.status = if t.enabled { "Applied (TOC hash refreshed)" } else { "Reverted" }
                 }
             }
+        }
+        .SetAddonSource(path) => s.addon_source = move path
+        .ImportAddon => {
+            if s.sample || !(s.route is .Addons) { return }
+            let source = s.addon_source.trim()
+            if !std.path.is_abs(source) {
+                notify(mut s, .Warning, "Enter the full path to a native add-on folder.")
+            } else { scan_addons(mut s, source) }
+        }
+        .AddonSafeMode => {
+            s.settings.addon_safe_mode = !s.settings.addon_safe_mode
+            s.settings_dirty = true
+            if !s.sample { run_addons(mut s) }
         }
         .ToggleAddon(id) => {
             let note = ""

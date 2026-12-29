@@ -9,6 +9,14 @@ pub enum Job {
     LinkWithDevice { account_id: str, device_id: str, secret: str }
     /// Opens the Electron app's accounts, except those in `known`. `settings` asks for its settings too.
     BringOver { known: Vec<str>, settings: Option<penny.domain.AppSettings> }
+    FetchSecurity { account: penny.domain.Account }
+    FetchEvents { account: penny.domain.Account }
+    FetchSaves { account: penny.domain.Account }
+    ExportSaves { account: penny.domain.Account, app: str, folder: str }
+    FetchGrants { account: penny.domain.Account }
+    Summary { account: penny.domain.Account }
+    WebSettings { account: penny.domain.Account, copy_link: bool }
+    CloseGame
     Sync { account: penny.domain.Account }
     Act { account: penny.domain.Account, action: AccountAction }
     /// Runs the automations that are due.
@@ -19,7 +27,8 @@ pub enum Job {
     RestoreGameSettings { path: str }
     ReadTweaks { folder: str }
     ToggleTweak { folder: str, kind: penny.domain.FileTweakKind }
-    RunAddon { addon: penny.domain.AddonInfo, facts: AddonFacts }
+    ScanAddons { source: str, data_dir: str, assets: str }
+    RunAddon { generation: u64, addon: penny.domain.AddonInfo, facts: AddonFacts }
     OpenPage { url: str }
     /// Starts Fortnite signed in as `account`.
     Launch { account: penny.domain.Account, launch: penny.domain.LaunchSettings }
@@ -48,6 +57,15 @@ pub enum Reply {
     /// What came over from the Electron app. `locked` counts the accounts that did not open.
     BroughtOver { accounts: Vec<penny.domain.Account>, locked: u64, settings: Option<penny.domain.AppSettings> }
     SignInFailed { reason: str }
+    SecurityReady { id: str, settings: Option<penny.epic.AccountSecurity> }
+    EventsReady { id: str, events: Option<Vec<penny.domain.TournamentEvent>> }
+    SavesReady { id: str, games: Option<Vec<penny.epic.SaveGame>> }
+    SaveProgress { id: str, app: str, done: u64, total: u64 }
+    SavesExported { id: str, app: str, ok: bool, note: str }
+    GrantsReady { id: str, entries: Option<Vec<penny.epic.FortniteGrant>> }
+    SummaryReady { data: AccountData, expired: bool }
+    WebReady { id: str, url: str, copy_link: bool }
+    GameClosed { ok: bool }
     Loaded { data: AccountData }
     /// Every part has arrived or failed.
     Synced { account_id: str }
@@ -59,14 +77,15 @@ pub enum Reply {
     PageLoaded { page: PageData }
     GameSettingsRead { settings: Option<penny.domain.GameUserSettings>, note: str, ok: bool }
     TweaksRead { tweaks: Vec<penny.domain.FileTweakEntry>, note: str, ok: bool }
-    AddonRan { id: str, page: AddonPage }
+    AddonsReady { addons: Vec<penny.domain.AddonInfo>, source: str, trouble: str }
+    AddonRan { generation: u64, id: str, page: AddonPage }
     /// Fortnite is not where Penny looked.
     GameNotFound
     Done
 }
 
 /// False for the parts sent while their job is still running.
-pub fn Reply.ends_job(r: Reply) -> bool { !(r is .Loaded { .. }) }
+pub fn Reply.ends_job(r: Reply) -> bool { !(r is .Loaded { .. } | .SaveProgress { .. }) }
 
 /// Runs jobs until the queue closes.
 pub fn run_worker(
@@ -118,6 +137,74 @@ pub fn run_job(move job: Job, mut tokens: penny.epic.TokenCache, names: penny.ep
             keep(try penny.epic.link_with_device_auth(penny.domain.DeviceCredentials { account_id, device_id, secret }), mut tokens)
         }
         .BringOver { known, settings } => bring_over(known, move settings)
+        .FetchSecurity { account } => {
+            let settings: Option<penny.epic.AccountSecurity> = .None
+            if (try access_token(account, mut tokens)) is .Ok(token) && (try penny.epic.launcher_token(token)) is .Ok(launcher) {
+                settings = try penny.epic.security_settings(launcher)
+            }
+            .SecurityReady { id: account.id.clone(), settings }
+        }
+        .FetchEvents { account } => {
+            let events: Option<Vec<penny.domain.TournamentEvent>> = .None
+            if (try access_token(account, mut tokens)) is .Ok(token) {
+                events = try penny.epic.recent_tournaments(token, account.id, epic_now())
+            }
+            .EventsReady { id: account.id.clone(), events }
+        }
+        .FetchSaves { account } => {
+            let games: Option<Vec<penny.epic.SaveGame>> = .None
+            if (try access_token(account, mut tokens)) is .Ok(token) && (try penny.epic.launcher_token(token)) is .Ok(launcher) {
+                games = try penny.epic.cloud_saves(launcher, account.id)
+            }
+            .SavesReady { id: account.id.clone(), games }
+        }
+        .ExportSaves { account, app, folder } => {
+            let id = account.id.clone()
+            let ok = false
+            let note = "Could not sign in to Epic to download cloud saves."
+            if (try access_token(account, mut tokens)) is .Ok(token) && (try penny.epic.launcher_token(token)) is .Ok(launcher) {
+                let stamp = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y%m%d-%H%M%S")
+                let directory = std.path.join(folder, "$app-$stamp")
+                if !std.path.is_abs(folder) || !penny.epic.safe_save_name(app) || (try std.sys.Fs.make_dir_all(folder)).is_err() {
+                    note = "Choose a writable folder using its full path."
+                } else {
+                    match try penny.epic.export_saves(launcher, id, penny.epic.SaveDestination { app: app.clone(), directory: directory.clone() }, { done, total =>
+                        let _ = replies.try_send(.SaveProgress { id: id.clone(), app: app.clone(), done, total })
+                    }) {
+                        .Ok(count) => { ok = true; note = "Saved $count files to $directory" }
+                        .Err(e) => note = e.note.clone()
+                    }
+                }
+            }
+            .SavesExported { id, app, ok, note }
+        }
+        .FetchGrants { account } => {
+            let entries: Option<Vec<penny.epic.FortniteGrant>> = .None
+            if (try access_token(account, mut tokens)) is .Ok(token) && (try penny.epic.launcher_token(token)) is .Ok(launcher) {
+                entries = try penny.epic.fortnite_grants(launcher, account.id)
+            }
+            .GrantsReady { id: account.id.clone(), entries }
+        }
+        .Summary { account } => {
+            let data = AccountData { account_id: account.id.clone() }
+            let expired = false
+            match try access_token(account, mut tokens) {
+                .Ok(t) => {
+                    data.campaign = try load_campaign(account, t, names)
+                    data.common_core = try load_common_core(account.id, t)
+                }
+                .Err(e) => expired = e.sign_in_again
+            }
+            .SummaryReady { data, expired }
+        }
+        .WebSettings { account, copy_link } => {
+            let url = ""
+            if (try access_token(account, mut tokens)) is .Ok(t) && (try penny.epic.create_exchange_code(t)) is .Ok(grant) && !grant.code.is_empty() {
+                url = "https://www.epicgames.com/id/exchange?exchangeCode=${penny.epic.form_value(grant.code)}"
+            }
+            .WebReady { id: account.id.clone(), url, copy_link }
+        }
+        .CloseGame => .GameClosed { ok: penny.platform.close_game() }
         .Sync { account } => sync_account(account, mut tokens, names, replies)
         .Act { account, action } => .Acted { result: run_action(account, move action, mut tokens, names) }
         .Automate { accounts, want, data_dir, assets_root } => .Automated { report: run_automations(accounts, want, data_dir, assets_root, mut tokens, names) }
@@ -129,7 +216,11 @@ pub fn run_job(move job: Job, mut tokens: penny.epic.TokenCache, names: penny.ep
         .RestoreGameSettings { path } => restore_game_settings(path)
         .ReadTweaks { folder } => .TweaksRead { tweaks: read_tweaks(folder), note: "", ok: true }
         .ToggleTweak { folder, kind } => toggle_tweak(folder, kind)
-        .RunAddon { addon, facts } => .AddonRan { id: addon.id.clone(), page: run_addon(addon.folder, addon.permissions, facts) }
+        .ScanAddons { source, data_dir, assets } => {
+            let trouble = if source.is_empty() { "" } else { install_addon(source, data_dir) }
+            .AddonsReady { addons: find_addons(assets, data_dir, []), source, trouble }
+        }
+        .RunAddon { generation, addon, facts } => .AddonRan { generation, id: addon.id.clone(), page: run_addon(addon, facts) }
         .Launch { account, launch } => launch_game(account, launch, mut tokens)
         .OpenPage { url } => {
             let _ = penny.platform.open_page(url)
@@ -253,6 +344,9 @@ priv fn access_token(account: penny.domain.Account, mut tokens: penny.epic.Token
         })?
     } catch {
         e => fail SyncProblem { reason: e.describe(), sign_in_again: e.code().ends_with("invalid_account_credentials") }
+    }
+    if token.account_id != account.id || token.access_token.is_empty() {
+        fail SyncProblem { reason: "Epic returned a different account. Sign in again.", sign_in_again: true }
     }
     tokens.put(account.id.clone(), token.access_token.clone(), now_ms() + token.expires_in * 1000)
     token.access_token
@@ -415,7 +509,7 @@ priv fn load_shop(token: str) -> Vec<penny.domain.ShopOffer> needs { http.Client
 
 priv fn load_friends(token: str, id: str) -> Vec<penny.domain.FriendEntry> needs { http.Client } fails { penny.epic.Error } {
     let raw = penny.epic.fetch_friends_summary(token, id)?
-    penny.epic.parse_friends_summary(raw)?
+    penny.epic.named_friends(token, raw)?
 }
 
 priv fn load_br_stats(token: str, id: str) -> penny.domain.BrStats needs { http.Client } fails { penny.epic.Error } {
@@ -430,9 +524,9 @@ priv fn load_ranked(token: str, id: str) -> Vec<penny.domain.RankedDivision> nee
 
 /// Hands queued jobs to the worker.
 pub fn hand_over(mut s: AppState, jobs: std.sync.Channel<Job>) {
-    while !s.outbox.is_empty() {
-        let next = try s.outbox.remove(0)
-        if move next is .Ok(job) && jobs.try_send(move job).is_ok() { s.jobs_open += 1 }
+    let queued = std.mem.replace(mut s.outbox, [])
+    for job in move queued {
+        if jobs.try_send(move job).is_ok() { s.jobs_open += 1 }
     }
 }
 

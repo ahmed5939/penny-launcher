@@ -6,14 +6,10 @@ pub fn draw_home(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
     if s.primary_account().is_none() { return }
 
     let head_st = v.style(ui.Style { color: .Some(p.text), font: penny.kit.display_font(30.0) })
-    let link_st = v.style(ui.Style { color: .Some(p.text), hover_color: .Some(p.primary), inherit_hover: true, font: ui.Font.sized(penny.kit.SIZE_UI, penny.kit.FACE_SEMIBOLD) })
     v.row("alerts_head", ui.Box { align: .Center }) { mut v =>
         v.text("t", "Today's alerts", head_st)
         v.space()
-        v.row("all", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center }) { mut v =>
-            v.on_click(.Navigate(.Missions))
-            v.text("l", "All missions", link_st)
-        }
+        penny.kit.button(mut v, "all", "All missions", .Primary, .Md, p, .Navigate(.Missions))
     }
     if s.alerts.is_empty() {
         penny.kit.panel(mut v, "no_alerts", p) { mut v =>
@@ -59,7 +55,7 @@ priv fn draw_hero(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
         let power = s.commander.power_level.to_u64()
         v.text("who", if power > 1 { "$name  ·  Power $power" } else { name }, who_st)
         v.spacer("g2", .Fill, .Fixed { pt: 20.0 })
-        v.row("act", ui.Box { align: .Center, gap: 40.0 }) { mut v =>
+        v.row("act", ui.Box { align: .Center, gap: 22.0 }) { mut v =>
             if s.primary_account().is_none() {
                 penny.kit.play_button(mut v, "sign_in", "Sign in", true, p, .Navigate(.AddAccount))
                 if s.old_accounts_waiting > 0 {
@@ -68,6 +64,7 @@ priv fn draw_hero(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
                 return
             }
             penny.kit.play_button(mut v, "play", if s.launching { "Starting…" } else { "Play" }, true, p, .LaunchGame)
+            penny.kit.confirm_button(mut v, "close", "Close game", "Confirm close", s.armed == "close_game", p, .Arm("close_game"), .CloseGame)
             draw_fact(mut v, "dq", if s.loaded.stw { "$done/$dailies" } else { "–" }, "Daily quests", num_st, lbl_st)
             draw_fact(mut v, "ex", if s.loaded.stw { "$back" } else { "–" }, "Expeditions back", num_st, lbl_st)
             draw_fact(mut v, "vb", if s.loaded.missions { "$vbucks" } else { "–" }, "V-Bucks today", num_st, lbl_st)
@@ -203,10 +200,7 @@ priv fn draw_dailies(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
                     penny.kit.progress_bar(mut v, "bar", ratio, p.primary, p)
                 }
                 v.row("rew", ui.Box { w: .Fixed { pt: 64.0 }, align: .Center, gap: 6.0 }) { mut v =>
-                    if q.vbucks_reward > 0 {
-                        v.image("vb", ui.Size { w: 24.0, h: 24.0 }, s.art.image(ART_VBUCKS).id)
-                        v.text("a", "${q.vbucks_reward}", num_st)
-                    }
+                    draw_currency(s, mut v, q, num_st)
                 }
             }
         }

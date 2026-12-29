@@ -67,7 +67,6 @@ priv fn run_cli(args: Vec<str>, here: str) -> u8 needs { std.sys.Env, std.sys.Fs
             std.sys.Stdio.write_out("  Item names:              ${s.catalog_item_name_count}\n")?
             std.sys.Stdio.write_out("  Legacy perks:            ${s.legacy_perks.len()}\n")?
             std.sys.Stdio.write_out("  Current perks:           ${s.current_perks.len()}\n")?
-            std.sys.Stdio.write_out("  Terminal codes:          ${s.terminal_codes.len()}\n")?
             std.sys.Stdio.write_out("  Relics:                  ${s.relics.len()}\n")?
             std.sys.Stdio.write_out("  Codex entries:           ${s.codex.len()}\n")?
             std.sys.Stdio.write_out("  Sixth perks:             ${s.sixth_perks.len()}\n")?
@@ -122,7 +121,7 @@ priv fn run_cli(args: Vec<str>, here: str) -> u8 needs { std.sys.Env, std.sys.Fs
             0
         }
         "--help" | "-h" | "help" => {
-            std.sys.Stdio.write_out("Penny v${penny.domain.APP_VERSION} — Native Blood Fortnite Save the World Launcher\n\nUsage:\n  penny                         Open the native GPU desktop window\n  penny --version               Print version\n  penny routes                  List all 53 native screens\n  penny power [FORT]            Estimate Homebase Power from per-stat squad F.O.R.T.\n  penny catalogs                Print loaded asset catalog counts\n  penny bring-over              Copy the accounts saved by the old Electron app\n  penny check                   Read every page of the saved account, changing nothing\n  penny check-ini <file>        Inspect a Fortnite GameUserSettings.ini file\n  penny status [file]           Show Epic Games Statuspage & Lightswitch health\n")?
+            std.sys.Stdio.write_out("Penny v${penny.domain.APP_VERSION} — Native Blood Fortnite Save the World Launcher\n\nUsage:\n  penny                         Open the native GPU desktop window\n  penny --version               Print version\n  penny routes                  List all 53 native screens\n  penny power [FORT]            Estimate Homebase Power from per-stat squad F.O.R.T.\n  penny catalogs                Print loaded asset catalog counts\n  penny bring-over              Copy the accounts saved by the old Electron app\n  penny check                   Check live data and image decoding without account changes\n  penny check-ini <file>        Inspect a Fortnite GameUserSettings.ini file\n  penny status [file]           Show Epic Games Statuspage & Lightswitch health\n")?
             0
         }
         _ => {
@@ -145,6 +144,7 @@ priv fn describe_shell(s: AppState, mut sh: ui.app.Shell<WinId, Msg>) {
     // Pictures land within a few milliseconds of being asked for.
     if !s.art.waiting.is_empty() { sh.every("art", std.time.millis(8), .CheckArt) }
     // The worker answers on a queue; a short tick wakes the window while an answer is due.
+    if s.presence.active || s.presence_waiting { sh.every("presence", std.time.millis(350), .CheckInbox) }
     if s.jobs_open > 0 { sh.every("inbox", std.time.millis(80), .CheckInbox) }
     if s.sign_in is .WaitingForBrowser { login } {
         sh.every("quick-login", std.time.millis(login.interval_secs.to_i64() * 1000), .CheckQuickLogin)
@@ -209,23 +209,29 @@ pub fn main() -> u8 {
         bootstrap_state(here)
     }
     let names = provide { std.sys.Host } { load_item_catalog(state.assets_root) }
+    state.item_labels = names.entries.clone()
     let key_dir = state.data_dir.clone()
     let exit_code: u8 = provide { http.Client.Host, penny.secrets.Store.System(KEY_SLOT, key_dir) } {
         let jobs = std.sync.Channel.unbounded<Job>()
         let replies = std.sync.Channel.unbounded<Reply>()
+        let presence_jobs = std.sync.Channel.unbounded<PresenceIntent>()
+        let presence_updates = std.sync.Channel.unbounded<PresenceResult>()
         let art_jobs = std.sync.Channel.unbounded<ArtJob>()
         let art_ready = std.sync.Channel.unbounded<ReadyArt>()
         let code: u8 = scope {
+            let presence = fork { provide { std.sys.Env.Snapshot } { run_presence(presence_jobs, presence_updates) } }
             let art_a = fork { run_art_worker(art_jobs, art_ready) }
             let art_b = fork { run_art_worker(art_jobs, art_ready) }
             let art_c = fork { run_art_worker(art_jobs, art_ready) }
             // Two, so Play and signing in never wait behind a sync.
             let worker = fork { provide { std.sys.Env.Snapshot } { run_worker(jobs, replies, names) } }
             let second = fork { provide { std.sys.Env.Snapshot } { run_worker(jobs, replies, names) } }
-            let shown = provide { ui.WindowHost } { run_window(mut state, jobs, replies, art_jobs, art_ready) }
+            let shown = provide { ui.WindowHost } { run_window(mut state, jobs, replies, art_jobs, art_ready, presence_jobs, presence_updates) }
             // Closing the window ends the queue and interrupts a request still in flight.
             std.sync.Channel.close(jobs)
             std.sync.Channel.close(art_jobs)
+            std.sync.Channel.close(presence_jobs)
+            presence.cancel()
             worker.cancel()
             second.cancel()
             art_a.cancel()
@@ -235,6 +241,8 @@ pub fn main() -> u8 {
         }
         std.sync.Channel.release(move jobs)
         std.sync.Channel.release(move replies)
+        std.sync.Channel.release(move presence_jobs)
+        std.sync.Channel.release(move presence_updates)
         std.sync.Channel.release(move art_jobs)
         std.sync.Channel.release(move art_ready)
         code
@@ -261,6 +269,8 @@ priv fn run_window(
     replies: std.sync.Channel<Reply>,
     art_jobs: std.sync.Channel<ArtJob>,
     art_ready: std.sync.Channel<ReadyArt>,
+    presence_jobs: std.sync.Channel<PresenceIntent>,
+    presence_updates: std.sync.Channel<PresenceResult>,
 ) -> u8 needs { ui.WindowHost, std.sys.Fs } {
     let runner = ui.app.Runner.open<WinId, Msg>()
     defer runner.close()
@@ -277,7 +287,38 @@ priv fn run_window(
             redraw = true
         }
         if save_if_changed(mut state) { redraw = true }
-        if runner.with_window(.Main, { mut win => if load_art(mut state, mut win, art_jobs, art_ready) { redraw = true } }) && redraw {
+        if state.presence_intent is .Some(intent) {
+            let _ = presence_jobs.try_send(intent.clone())
+            state.presence_intent = .None
+        }
+        while presence_updates.try_recv() is .Ok(result) {
+            show_presence(mut state, result)
+            state.revision += 1
+            redraw = true
+        }
+        if runner.with_window(.Main, { mut win =>
+            if state.read_code {
+                state.read_code = false
+                receive_code(mut state, win.clipboard_read() ?? "")
+                state.revision += 1
+                redraw = true
+            }
+            if !state.share_code.is_empty() {
+                let copied = win.clipboard_write(state.share_code)
+                state.share_code = ""
+                if copied { notify(mut state, .Success, "Loadout code copied") }
+                else { notify(mut state, .Warning, "Could not copy this loadout. Check clipboard access.") }
+                redraw = true
+            }
+            if !state.copy_once.is_empty() {
+                let copied = win.clipboard_write(state.copy_once)
+                state.copy_once = ""
+                if copied { notify(mut state, .Success, "One-time sign-in link copied") }
+                else { notify(mut state, .Warning, "Could not access your clipboard. Open in browser instead.") }
+                redraw = true
+            }
+            if load_art(mut state, mut win, art_jobs, art_ready) { redraw = true }
+        }) && redraw {
             runner.invalidate(.Main)
             runner.wake_now()
         }

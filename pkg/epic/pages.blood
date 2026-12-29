@@ -4,18 +4,40 @@ namespace penny.epic
 
 // ── Locker ─────────────────────────────────────────────────────────────────
 
-@derive(std.Json)
-priv struct CosmeticList { data: Vec<Cosmetic> = [] }
-@derive(std.Json)
-priv struct Cosmetic { id: str = "", name: str = "", rarity: CosmeticRarity = CosmeticRarity {} }
-@derive(std.Json)
-priv struct CosmeticRarity { @std.Json(rename: "backendValue") backend: str = "" }
+pub fn cosmetic_url(url: str) -> bool {
+    (url.starts_with("https://fortnite-api.com/images/") || url.starts_with("https://cdn.fortnite-api.com/tracks/")) && !url.contains("?") && !url.contains("#") && url.len() <= 1024
+}
 
-/// Names and rarities of Battle Royale cosmetics by lower-case id, as `Name|Rarity`.
+/// Keep only public titles, rarity names and icon URLs. No profile data goes into this index.
 pub fn read_cosmetic_names(raw_json: str) -> Map<str, str> fails { Error } {
-    let list = decode_json<CosmeticList>(raw_json)?
+    let root = mcp_parse_json(raw_json)?
+    let .Some(list) = root.get_view("data") else { fail Error.Decode { detail: "Missing cosmetics" } }
     let out: Map<str, str> = Map.new()
-    for c in list.data { if !c.id.is_empty() { out.insert(penny.domain.to_ascii_lower(c.id), "${std.text.replace(c.name, "|", " ")}|${c.rarity.backend}") } }
+    if !list.is_array() { return out }
+    for i in 0..list.len() {
+        let .Some(c) = list.at_view(i) else { continue }
+        let id = penny.domain.to_ascii_lower(mcp_str(c, "id"))
+        if id.is_empty() { continue }
+        let name = mcp_str(c, "name")
+        if name.is_empty() { name = mcp_str(c, "title") }
+        if name.is_empty() { name = mcp_str(c, "color") }
+        let rarity = if c.get_view("rarity") is .Some(r) { mcp_str(r, "backendValue") } else { "" }
+        let url = mcp_str(c, "albumArt")
+        if c.get_view("images") is .Some(images) {
+            for field in ["smallIcon", "icon", "small", "large", "featured", "background"] {
+                let src = mcp_str(images, field)
+                if cosmetic_url(src) { url = src; break }
+            }
+        }
+        if !cosmetic_url(url) { url = "" }
+        let value = "${std.text.replace(name, "|", " ")}|$rarity|$url"
+        out.insert(id.clone(), value.clone())
+        let aliases = std.text.split(id, ":")
+        for alias in [aliases[aliases.len()-1].clone(), mcp_str(c, "devName"), mcp_str(c, "vehicleId")] {
+            let key = penny.domain.to_ascii_lower(alias)
+            if !key.is_empty() && !out.contains(key) { out.insert(key, value.clone()) }
+        }
+    }
     out
 }
 
@@ -26,14 +48,25 @@ priv fn cosmetic_kind(prefix: str) -> str {
         "AthenaPickaxe" => "Pickaxe"
         "AthenaGlider" => "Glider"
         "AthenaDance" => "Emote"
+        "AthenaSpray" => "Spray"
+        "AthenaEmoji" => "Emoji"
+        "AthenaToy" => "Toy"
+        "AthenaPet" | "AthenaPetCarrier" => "Pet"
+        "HomebaseBannerIcon" => "Banner"
+        "HomebaseBannerColor" => "Banner colour"
+        "SparksSong" => "Jam track"
         "AthenaItemWrap" => "Wrap"
         "AthenaMusicPack" => "Music"
         "AthenaLoadingScreen" => "Loading screen"
         "AthenaSkyDiveContrail" => "Contrail"
         "CosmeticShoes" => "Kicks"
-        "SparksGuitar" | "SparksBass" | "SparksDrums" | "SparksKeyboard" | "SparksMicrophone" => "Instrument"
+        "SparksMic" | "SparksDrum" | "SparksGuitar" | "SparksBass" | "SparksDrums" | "SparksKeyboard" | "SparksMicrophone" => "Instrument"
         "SparksAura" => "Aura"
         "VehicleCosmetics_Body" => "Car"
+        "VehicleCosmetics_Skin" => "Decal"
+        "VehicleCosmetics_Wheel" => "Wheels"
+        "VehicleCosmetics_Booster" => "Boost"
+        "VehicleCosmetics_DriftTrail" => "Trail"
         "CosmeticMimosa" | "CosmeticCompanion" => "Sidekick"
         _ => ""
     }
@@ -50,7 +83,7 @@ pub fn parse_locker(raw_json: str, names: Map<str, str>) -> Vec<penny.domain.Loc
             let raw = values.get(i)
             let template = mcp_str(raw, "templateId")
             let parts = std.text.split(template, ":")
-            if parts.len() != 2 { continue }
+            if parts.len() < 2 { continue }
             let kind = cosmetic_kind(parts[0])
             if kind.is_empty() { continue }
             let known = std.text.split(names.get_cloned(penny.domain.to_ascii_lower(parts[1])) ?? "", "|")
@@ -62,9 +95,13 @@ pub fn parse_locker(raw_json: str, names: Map<str, str>) -> Vec<penny.domain.Loc
             }
             out.push(penny.domain.LockerItem {
                 id: keys.get(i).clone()
-                name: if known.len() == 2 && !known[0].is_empty() { known[0].clone() } else { mcp_prettify(template) }
+                template_id: template.clone()
+                icon: if known.len() > 2 && cosmetic_url(known[2]) { known[2].clone() } else { "" }
+                sender: if raw.get_view("attributes") is .Some(a) { mcp_str(a, "giftFromAccountId") } else { "" }
+                created: if raw.get_view("attributes") is .Some(a) { mcp_str(a, "creation_time") } else { "" }
+                name: if known.len() >= 2 && !known[0].is_empty() { known[0].clone() } else { mcp_prettify(template) }
                 category: kind
-                rarity: if known.len() == 2 { rarity_from_backend(known[1]) } else { .Common }
+                rarity: if known.len() >= 2 { rarity_from_backend(known[1]) } else { .Common }
                 favourite
                 archived
             })
@@ -120,13 +157,27 @@ pub fn launcher_token(token: str) -> str needs { http.Client } fails { Error } {
 }
 
 const PLAYTIME_QUERY: str = "query PlaytimeTotal($$accountId: String!) { PlaytimeTracking { total(accountId: $$accountId) { artifactId totalTime } } }"
-const BUILDS_QUERY: str = "query AppBuilds($$platform: Platform!, $$label: Label!, $$locale: String!) { Launcher { appBuilds(platform: $$platform, label: $$label) { appName namespace catalogItem(locale: $$locale) { title } } } }"
+const BUILDS_QUERY: str = "query AppBuilds($$platform: Platform!, $$label: Label!, $$locale: String!) { Launcher { appBuilds(platform: $$platform, label: $$label) { appName namespace catalogItem(locale: $$locale) { title keyImages { type url } } } } }"
 
 /// Everything this account can install, with the time played.
 pub fn fetch_library(launcher: str, account_id: str) -> Vec<penny.domain.LibraryTitle> needs { http.Client } fails { Error } {
-    let builds = ask_store(launcher, BUILDS_QUERY, r#"{"platform":"Windows","label":"Live","locale":"en-US"}"#)?
-    let times = ask_store(launcher, PLAYTIME_QUERY, "{\"accountId\":\"$account_id\"}")?
-    parse_library(builds, times)?
+    let records = try library_records(launcher)
+    let builds = if records.is_err() { ask_store(launcher, BUILDS_QUERY, r#"{"platform":"Windows","label":"Live","locale":"en-US"}"#)? } else { mcp_parse_json("{}")? }
+    let times = match try ask_store(launcher, PLAYTIME_QUERY, "{\"accountId\":\"$account_id\"}") {
+        .Ok(v) => move v
+        .Err(_) => mcp_parse_json("{}")?
+    }
+    let games = match move records {
+        .Ok(owned) => group_records(owned, times)
+        .Err(_) => parse_library(builds, times)?
+    }
+    if (try ask_store(launcher, ACHIEVEMENTS_QUERY, "{\"epicAccountId\":\"$account_id\",\"locale\":\"en-US\"}")) is .Ok(answer) {
+        add_achievements(mut games, answer)
+    }
+    if (try get_bearer("$SAVES_URL/$account_id/", launcher)) is .Ok(raw) && (try mcp_parse_json(raw)) is .Ok(listing) {
+        add_saves(mut games, listing, account_id)
+    }
+    games
 }
 
 pub fn parse_library(builds: std.json.Value, times: std.json.Value) -> Vec<penny.domain.LibraryTitle> fails { Error } {
@@ -140,16 +191,17 @@ pub fn parse_library(builds: std.json.Value, times: std.json.Value) -> Vec<penny
         for i in 0..apps.len() {
             let .Some(a) = apps.at_view(i) else { continue }
             let app = mcp_str(a, "appName")
-            let title = if a.get_view("catalogItem") is .Some(c) { mcp_str(c, "title").trim() } else { "" }
+            let .Some(product) = a.get_view("catalogItem") else { continue }
+            let title = mcp_str(product, "title").trim()
             if app.is_empty() || title.is_empty() { continue }
-            out.push(penny.domain.LibraryTitle { catalog_id: app.clone(), title, namespace_id: mcp_str(a, "namespace"), playtime_minutes: minutes.get_cloned(app) ?? 0 })
+            out.push(penny.domain.LibraryTitle { catalog_id: app.clone(), title, cover_url: store_art(product), namespace_id: mcp_str(a, "namespace"), playtime_minutes: minutes.get_cloned(app) ?? 0 })
         }
     }
     out.sort_by_key { t => "${std.u64.MAX - t.playtime_minutes}|${t.title}" }
     out
 }
 
-const FREE_QUERY: str = "query FreeGames($$country: String!, $$locale: String) { Catalog { searchStore(category: \"freegames\", count: 40, country: $$country, locale: $$locale) { elements { title namespace promotions(category: \"freegames\") { promotionalOffers { promotionalOffers { startDate endDate discountSetting { discountPercentage } } } upcomingPromotionalOffers { promotionalOffers { startDate endDate discountSetting { discountPercentage } } } } } } } }"
+const FREE_QUERY: str = "query FreeGames($$country: String!, $$locale: String) { Catalog { searchStore(category: \"freegames\", count: 40, country: $$country, locale: $$locale) { elements { title namespace keyImages { type url } promotions(category: \"freegames\") { promotionalOffers { promotionalOffers { startDate endDate discountSetting { discountPercentage } } } upcomingPromotionalOffers { promotionalOffers { startDate endDate discountSetting { discountPercentage } } } } } } } }"
 
 pub fn fetch_free_games(now: str) -> Vec<penny.domain.FreeGameOffer> needs { http.Client } fails { Error } {
     parse_free_games(ask_store("", FREE_QUERY, r#"{"country":"US","locale":"en-US"}"#)?, now)?
@@ -167,9 +219,9 @@ pub fn parse_free_games(root: std.json.Value, now: str) -> Vec<penny.domain.Free
         let .Some(promos) = g.get_view("promotions") else { continue }
         if title.is_empty() { continue }
         if giveaway(promos, "promotionalOffers") is .Some((from, to)) && from <= now && now < to {
-            live.push(penny.domain.FreeGameOffer { title, subtitle: "Epic Games Store", ends_at: "Until ${to[..std.num.min<u64>(10, to.len())]}" })
+            live.push(penny.domain.FreeGameOffer { title, cover_url: store_art(g), namespace_id: mcp_str(g, "namespace"), subtitle: "Epic Games Store", ends_at: "Until ${to[..std.num.min<u64>(10, to.len())]}" })
         } else if giveaway(promos, "upcomingPromotionalOffers") is .Some((from, _)) {
-            soon.push(penny.domain.FreeGameOffer { title, subtitle: "Epic Games Store", ends_at: "From ${from[..std.num.min<u64>(10, from.len())]}", active_now: false })
+            soon.push(penny.domain.FreeGameOffer { title, cover_url: store_art(g), namespace_id: mcp_str(g, "namespace"), subtitle: "Epic Games Store", ends_at: "From ${from[..std.num.min<u64>(10, from.len())]}", active_now: false })
         }
     }
     for g in soon { live.push(g.clone()) }

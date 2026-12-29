@@ -1,0 +1,73 @@
+namespace penny
+
+priv fn request_saves(mut s: AppState) {
+    if s.sample || s.saves_pending || !(s.route is .Library) { return }
+    let .Some(account) = s.primary_account() else { return }
+    s.saves_pending = true
+    s.outbox.push(.FetchSaves { account })
+}
+
+priv fn backup_saves(mut s: AppState, app: str) {
+    if s.sample || !(s.route is .Library) || s.library_tab != "Cloud saves" || !s.saving_app.is_empty() { return }
+    let .Some(account) = s.primary_account() else { return }
+    let .Some(games) = s.saves else { return }
+    if !games.any({ game => game.app == app }) { return }
+    let folder = save_folder(s)
+    if !std.path.is_abs(folder) || !penny.epic.safe_save_name(app) {
+        notify(mut s, .Warning, "Check the full path and game folder name.")
+        return
+    }
+    s.saving_app = app.clone()
+    s.save_progress = "Requesting the latest files…"
+    s.outbox.push(.ExportSaves { account, app: app.clone(), folder })
+}
+
+priv fn save_folder(s: AppState) -> str {
+    if !s.saves_folder.trim().is_empty() { return s.saves_folder.trim() }
+    if s.data_dir.is_empty() { return "" }
+    std.path.join(s.data_dir, "cloud-saves")
+}
+
+priv fn draw_saves(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.panel(mut v, "destination", p) { mut v =>
+        penny.kit.panel_header(mut v, "header", "Back up cloud saves", "A new folder for each download", p)
+        let path = save_folder(s)
+        input_field(mut v, "path", if path.is_empty() { "Full path to the backup folder" } else { path }, s.saves_folder, p) { move txt => .SaveFolder(move txt) }
+        if !s.save_progress.is_empty() { penny.kit.key_value(mut v, "progress", "Backup", s.save_progress, p) }
+    }
+    if s.saves_pending { penny.kit.pill(mut v, "pending", "Reading synced files…", p.teal, p) }
+    let .Some(games) = s.saves else {
+        if !s.saves_pending { penny.kit.button(mut v, "retry", "Load cloud saves", .Secondary, .Sm, p, .RefreshCurrent) }
+        return
+    }
+    if games.is_empty() {
+        penny.kit.empty_state(mut v, "empty", "No cloud saves", "Epic has no synced game files for this account.", p)
+        return
+    }
+    let (start, end, pages) = penny.domain.paginate_bounds(games.len(), s.vault_page, LIBRARY_PAGE)
+    if pages > 1 { penny.kit.pager(mut v, "pages", penny.kit.PagerProps { page: s.vault_page, total_pages: pages, total_items: games.len() }, p, .VaultPrevPage, .VaultNextPage) }
+    for i in start..end {
+        let game = games[i]
+        let title = game.app.clone()
+        let cover = ""
+        for g in s.library {
+            if game.app == g.catalog_id || g.app_names.contains(game.app) { title = g.title.clone(); cover = g.cover_url.clone(); break }
+        }
+        let expanded = s.saves_expanded == game.app
+        let size = if game.bytes > 0 { " · ${penny.domain.format_commas((game.bytes+1023)/1024)} KiB" } else { "" }
+        let stamp = if game.latest.is_empty() { "" } else { " · Synced ${short_date(game.latest)}" }
+        let count = if game.files == 1 { "1 file" } else { "${game.files} files" }
+        penny.kit.panel(mut v, "game_$i", p) { mut v =>
+            penny.kit.art_row(mut v, "details", s.art.image(cover), title, "$count$size$stamp", p) { mut v =>
+                penny.kit.button(mut v, "files", if expanded { "Hide files" } else { "Show files" }, .Secondary, .Sm, p, .ViewSaves(game.app.clone()))
+                if s.saving_app.is_empty() { penny.kit.button(mut v, "backup", "Download", .Primary, .Sm, p, .BackupSaves(game.app.clone())) }
+            }
+            if expanded {
+                for j in 0..std.num.min<u64>(game.paths.len(), 30) {
+                    penny.kit.key_value(mut v, "path_$j", "File ${j+1}", game.paths[j], p)
+                }
+                if game.paths.len() > 30 { penny.kit.pill(mut v, "more", "And ${game.paths.len()-30} more files in the download", p.teal, p) }
+            }
+        }
+    }
+}

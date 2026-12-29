@@ -51,9 +51,9 @@ pub fn draw_item_tile(s: AppState, mut v: ui.View<Msg>, key: str, it: penny.doma
     let props = penny.kit.TileProps {
         title: it.name.clone()
         sub
-        figure: "${it.power_level}"
+        figure: if it.power_level > 0 { "${it.power_level}" } else { "" }
         tint: penny.kit.rarity_color(it.rarity)
         selected: it.id == s.selected_item_id
     }
-    penny.kit.art_tile(mut v, key, s.art.image(item_art_path(it.template_id, it.name)), props, w, 200.0, .Some(.SelectItem(it.id.clone())))
+    penny.kit.art_tile(mut v, key, s.art.image(display_art(s, it.template_id, it.name)), props, w, 200.0, .Some(.SelectItem(it.id.clone())))
 }

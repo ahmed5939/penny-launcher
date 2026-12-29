@@ -1,0 +1,157 @@
+namespace penny.epic
+
+pub struct SaveGame {
+    pub app: str
+    pub files: u64 = 0
+    pub bytes: u64 = 0
+    pub latest: str = ""
+    pub paths: Vec<str> = []
+}
+
+priv struct SaveFile {
+    app: str
+    path: str
+    link: str
+    bytes: Option<u64>
+    date: str
+}
+
+// A save key can include a service prefix followed by the account, or be relative to it.
+priv fn save_parts(key: str, owner: str) -> Option<(str, str)> {
+    let parts = std.text.split(key, "/")
+    let at: u64 = if key.starts_with("/") { 1 } else { 0 }
+    for i in 0..parts.len() {
+        if penny.domain.to_ascii_lower(parts[i]) == owner { at = i+1; break }
+    }
+    if at + 1 >= parts.len() { return .None }
+    let tail: Vec<str> = []
+    for i in (at+1)..parts.len() { tail.push(parts[i].clone()) }
+    .Some((parts[at].clone(), std.text.join(tail, "/")))
+}
+
+pub fn safe_save_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 220 || name == "." || name == ".." || name.ends_with(" ") || name.ends_with(".") { return false }
+    for c in name.chars() {
+        if c < ' ' || c == '\u{7f}' || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' { return false }
+    }
+    let base = penny.domain.to_ascii_lower(std.text.split(name, ".")[0].trim())
+    if base == "aux" || base == "con" || base == "nul" || base == "prn" { return false }
+    if base.len() == 4 && (base.starts_with("com") || base.starts_with("lpt")) && base.byte(3) >= '0' && base.byte(3) <= '9' { return false }
+    true
+}
+
+priv fn parse_save_files(listing: std.json.Value, id: str) -> Vec<SaveFile> fails { Error } {
+    let .Some(.Object { keys, values }) = listing.get_view("files") else { fail Error.Decode { detail: "No save listing returned" } }
+    let owner = penny.domain.to_ascii_lower(id)
+    let out: Vec<SaveFile> = []
+    for i in 0..keys.len() {
+        let .Some((app, path)) = save_parts(keys.get(i), owner) else { continue }
+        let meta = values.get(i)
+        let bytes: Option<u64> = .None
+        for field in ["size", "length", "fileSize"] {
+            if meta.get_view(field) is .Some(v) && v.as_u64() is .Some(size) { bytes = .Some(size); break }
+        }
+        let date = ""
+        for field in ["lastModified", "lastModifiedDate", "uploaded"] {
+            date = mcp_str(meta, field)
+            if !date.is_empty() { break }
+        }
+        out.push(SaveFile { app, path, bytes, date, link: mcp_str(meta, "readLink") })
+    }
+    out
+}
+
+priv fn save_games(rows: Vec<SaveFile>) -> Vec<SaveGame> {
+    let result: Vec<SaveGame> = []
+    let positions: Map<str, u64> = Map.new()
+    for row in rows {
+        let i = positions.get_cloned(row.app) ?? result.len()
+        if i == result.len() {
+            positions.insert(row.app.clone(), i)
+            result.push(SaveGame { app: row.app.clone() })
+        }
+        result[i].files += 1
+        result[i].paths.push(row.path.clone())
+        if row.date > result[i].latest { result[i].latest = row.date.clone() }
+        if row.bytes is .Some(size) && size <= 4_294_967_296 { result[i].bytes += size }
+    }
+    result.sort_by { a, b => if a.latest > b.latest { .Less } else if a.latest < b.latest { .Greater } else { .Equal } }
+    result
+}
+
+pub fn cloud_saves(launcher: str, id: str) -> Vec<SaveGame> needs { http.Client } fails { Error } {
+    let root = mcp_parse_json(get_bearer("$SAVES_URL/$id/", launcher)?)?
+    save_games(parse_save_files(root, id)?)
+}
+
+priv fn safe_save_link(link: str) -> bool {
+    if !link.starts_with("https://") || link.contains("\\") || link.contains("#") || link.len() > 16384 { return false }
+    let .Ok(parts) = try std.text.split_once(link[8..], "/") else { return false }
+    let host = penny.domain.to_ascii_lower(parts.before)
+    for c in host.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-') { return false }
+    }
+    host.ends_with(".amazonaws.com") || host.ends_with(".epicgames.com") || host.ends_with(".cloudfront.net") || host.ends_with(".blob.core.windows.net")
+}
+
+pub struct SaveError { pub note: str }
+
+priv fn save_downloads(launcher: str, id: str, app: str) -> Vec<SaveFile> needs { http.Client } fails { SaveError } {
+    let found = false
+    for suffix in ["${form_value(app)}/", ""] {
+        let .Ok(raw) = try get_bearer("$SAVES_URL/$id/$suffix", launcher) else { continue }
+        let .Ok(root) = try mcp_parse_json(raw) else { continue }
+        let .Ok(files) = try parse_save_files(root, id) else { continue }
+        files.retain { f => f.app == app }
+        if files.is_empty() { continue }
+        found = true
+        if !files.any({ f => !safe_save_link(f.link) }) { return files }
+    }
+    fail SaveError { note: if found { "Epic did not supply usable download links for all files." } else { "Could not find this game's cloud saves. Refresh the list." } }
+}
+
+pub struct SaveDestination {
+    pub app: str
+    pub directory: str
+}
+
+pub fn export_saves(launcher: str, id: str, target: SaveDestination, progress: (u64, u64) -> ()) -> u64
+    needs { http.Client, std.sys.Fs } fails { SaveError }
+{
+    let app = target.app.clone()
+    let directory = target.directory.clone()
+    if !safe_save_name(app) || !std.path.is_abs(directory) { fail SaveError { note: "Choose an absolute folder path for the backup." } }
+    let files = save_downloads(launcher, id, app)?
+    let seen: Set<str> = Set.new()
+    for file in files {
+        let parts = std.text.split(file.path, "/")
+        let key = penny.domain.to_ascii_lower(file.path)
+        if parts.len() > 64 || parts.any({ part => !safe_save_name(part) }) || seen.contains(key) {
+            fail SaveError { note: "Epic returned an invalid or duplicate save path. No files were written." }
+        }
+        if file.bytes is .Some(n) && n > 134_217_728 { fail SaveError { note: "A save file exceeds the 128 MiB download limit." } }
+        seen.insert(key)
+    }
+    if (try std.sys.Fs.create_dir_mode(directory, 0o700)).is_err() { fail SaveError { note: "Could not create a new backup folder. Check the destination." } }
+    let done: u64 = 0
+    let complete = false
+    defer {
+        if !complete { let _ = try std.sys.Fs.remove_tree(directory) }
+    }
+    progress(0, files.len())
+    for file in files {
+        // A signed read link needs no Epic bearer header. Never send it to the UI or logs.
+        let req = http.ClientRequest.get(file.link).with_max_response_bytes(134_217_728).with_timeout(http.ClientTimeout { total_ms: 120000 })
+        let .Ok(response) = try http.Client.execute(req) else { fail SaveError { note: "Save download interrupted. Try again." } }
+        if response.status != 200 || (file.bytes is .Some(expected) && response.bytes().len() != expected) { fail SaveError { note: "Epic did not return the complete save file." } }
+        let path = std.path.join(directory, file.path)
+        let .Ok(parent) = try std.path.parent(path) else { fail SaveError { note: "Invalid save path." } }
+        if (try std.sys.Fs.make_dir_all(parent)).is_err() || (try std.sys.Fs.write_atomic(path, response.bytes())).is_err() {
+            fail SaveError { note: "Could not save the backup. Check free space and folder permissions." }
+        }
+        done += 1
+        progress(done, files.len())
+    }
+    complete = true
+    done
+}

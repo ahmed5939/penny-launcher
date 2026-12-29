@@ -1,0 +1,67 @@
+namespace penny.epic
+
+pub struct PresenceGrant {
+    pub access: str
+    pub renew_after: i64
+}
+
+/// A presence grant is short lived and stays on the connection worker.
+pub fn presence_grant(id: str, token: str) -> PresenceGrant needs { http.Client } fails { Error } {
+    let client = android_client()
+    let code = create_exchange_code(token)?
+    let raw = post_form_basic("$OAUTH_BASE/token", client.basic_auth, "grant_type=exchange_code&exchange_code=${form_value(code.code)}")?
+    let game = mcp_parse_json(raw)?
+    let refresh = mcp_str(game, "refresh_token")
+    if mcp_str(game, "account_id") != id || refresh.is_empty() { fail Error.Decode { detail: "Wrong account for presence" } }
+    let body = "grant_type=refresh_token&refresh_token=${form_value(refresh)}&scope=basic_profile%20friends_list%20presence%20openid&deployment_id=$DEPLOYMENT"
+    let req = try {
+        http.ClientRequest.post("$EOS_BASE/epic/oauth/v2/token")
+            .with_header("Authorization", "Basic ${client.basic_auth}")?
+            .with_header("Content-Type", "application/x-www-form-urlencoded")?
+            .with_text_body(body)
+    } catch { _ => fail Error.InvalidHeader { detail: "Invalid presence request" } }
+    let result = mcp_parse_json(send_request(req)?)?
+    let access = mcp_str(result, "access_token")
+    if mcp_str(result, "account_id") != id || access.is_empty() { fail Error.Decode { detail: "Unconfirmed presence account" } }
+    let lifetime = std.num.min<u64>(mcp_u64(result, "expires_in", 3600), 86400)
+    if lifetime < 30 { fail Error.Decode { detail: "Presence authorization expired" } }
+    PresenceGrant { access, renew_after: (lifetime - std.num.min<u64>(120, lifetime / 5)).to_i64() }
+}
+
+pub fn presence_connection(frame: str) -> Option<str> {
+    if frame.len() > 65536 { return .None }
+    let normalized = std.text.replace(frame, "\r\n", "\n").trim()
+    if !normalized.starts_with("MESSAGE\n") { return .None }
+    let .Ok(split) = try std.text.split_once(normalized, "\n\n") else { return .None }
+    let body = std.text.split(split.after, "\0")[0].clone()
+    let .Ok(event) = try mcp_parse_json(body) else { return .None }
+    if mcp_str(event, "type") != "core.connect.v1.connected" { return .None }
+    let id = mcp_str(event, "connectionId")
+    if id.is_empty() || id.len() > 256 || id == "." || id == ".." { return .None }
+    for b in std.bytes.of_str(id) { if b < 32 || b == 127 { return .None } }
+    .Some(id)
+}
+
+pub fn valid_presence(text: str) -> bool {
+    if text.trim().is_empty() || text.len() > 128 { return false }
+    for ch in text.chars() {
+        if ch < ' ' || ch >= '\u{7f}' && ch <= '\u{9f}' || ch >= '\u{202a}' && ch <= '\u{202e}' || ch >= '\u{2066}' && ch <= '\u{2069}' { return false }
+    }
+    true
+}
+
+pub struct PresenceUpdate {
+    pub id: str
+    pub token: str
+    pub connection: str
+    pub text: str
+    pub away: bool
+}
+
+pub fn publish_presence(update: PresenceUpdate) needs { http.Client } fails { Error } {
+    let text = update.text.clone()
+    if !valid_presence(text) { fail Error.Decode { detail: "Invalid presence" } }
+    let status = if update.away { "away" } else { "online" }
+    let payload = "{\"status\":\"$status\",\"activity\":{\"value\":${std.json.encode(text)}},\"props\":{\"EOS_Platform\":\"WIN\",\"EOS_IntegratedPlatform\":\"EGS\",\"EOS_OnlinePlatformType\":\"100\",\"EOS_ProductVersion\":\"++Fortnite+Release-42.20-CL-58011042\",\"EOS_ProductName\":\"Fortnite\",\"EOS_Session\":\"{\\\"version\\\":3}\",\"EOS_Lobby\":\"{\\\"version\\\":3}\"},\"conn\":{\"props\":{}}}"
+    let _ = patch_custom_presence(PresencePatchRequest { access_token: update.token.clone(), deployment_id: DEPLOYMENT, account_id: update.id.clone(), connection_id: form_value(update.connection), payload_json: payload })?
+}

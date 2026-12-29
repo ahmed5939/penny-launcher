@@ -59,6 +59,21 @@ pub fn parse_egl_manifest(raw_json: str) -> Option<EpicManifest> {
     })
 }
 
+/// Look up installed titles by app name, never by the presence of an entitlement.
+pub fn installed_games(folder: str) -> Set<str> needs { std.sys.Fs } {
+    let found: Set<str> = Set.new()
+    let .Ok(entries) = try std.sys.Fs.list(folder) else { return found }
+    for entry in entries {
+        if !(entry.kind is .File) || !penny.domain.to_ascii_lower(entry.name).ends_with(".item") { continue }
+        let text = std.sys.Fs.read_text(std.path.join(folder, entry.name)) ?? ""
+        let .Ok(manifest) = try std.json.decode<RawEglManifest>(text) else { continue }
+        if !manifest.app_name.is_empty() && !manifest.install_location.is_empty() && (std.sys.Fs.exists(manifest.install_location) ?? false) {
+            found.insert(manifest.app_name.clone())
+        }
+    }
+    found
+}
+
 /// Scans an Epic Games Launcher `Manifests` directory for a Fortnite `.item` manifest.
 pub fn scan_fortnite_install(manifests_dir: str) -> Option<EpicManifest> needs { std.sys.Fs } {
     if manifests_dir.trim().is_empty() {

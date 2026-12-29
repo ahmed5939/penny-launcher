@@ -1,0 +1,182 @@
+namespace penny
+
+/// The same eight positions used by the game. No rearranging empty slots.
+priv fn draw_squad_board(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    let room = content_width(s, mut v) - PAGE_PAD * 2.0
+    let columns: u64 = if room >= 1000.0 { 2 } else { 1 }
+    let w = (room - TILE_GAP * (columns - 1).to_f32()) / columns.to_f32()
+    let size = (w - 28.0 - 4.0 * 7.0) / 8.0
+    let head = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(16.0, penny.kit.FACE_BOLD) })
+    let sub = v.style(ui.Style { color: .Some(penny.kit.soft_text(p)), font: ui.Font.sized(12.0, penny.kit.FACE_MEDIUM) })
+    let card = v.style(ui.Style { bg: .Some(penny.kit.glass(p, 0.90)), radius: 12.0, pad: ui.Insets.all(14.0) })
+    let index: Map<str, u64> = Map.new()
+    for i in 0..s.survivors.len() { index.insert(s.survivors[i].item_id.clone(), i) }
+    let squads = penny.domain.SquadId.all()
+    tile_grid(mut v, "squads", 8, columns) { mut v, i =>
+        let sq = squads[i]
+        let slots: Map<u8, penny.domain.SquadAssignment> = Map.new()
+        let total: i64 = 0
+        for a in s.squad_assignments {
+            if a.squad == sq {
+                slots.insert(a.slot, a.clone())
+                total += a.effective_rating
+            }
+        }
+        let lead = if slots.get_view(0u8) is .Some(a) && index.get_cloned(a.item_id) is .Some(at) { s.survivors[at].personality.clone() } else { "" }
+        v.col("squad_$i", ui.Box { w: .Fixed { pt: w }, gap: 10.0, style: card }) { mut v =>
+            v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                v.image("badge", ui.Size { w: 32.0, h: 32.0 }, s.art.image(squad_badge_path(sq)).id)
+                v.col("text", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                    v.text("name", sq.label(), head)
+                    v.text("lead", if lead.is_empty() { "No lead assigned" } else { "$lead · ${slots.len()}/8 assigned" }, sub)
+                }
+                penny.kit.pill(mut v, "value", "${sq.fort_stat().label()} +$total", penny.kit.fort_color(sq.fort_stat()), p)
+            }
+            v.row("slots", ui.Box { gap: 4.0 }) { mut v =>
+                for pos in 0..8u64 {
+                    let a = slots.get_cloned(pos.to_u8())
+                    if a is .Some(member) && index.get_cloned(member.item_id) is .Some(at) {
+                        let sv = s.survivors[at].clone()
+                        let matched = if pos == 0 { member.job_matched } else { !lead.is_empty() && sv.personality == lead }
+                        let tint = penny.kit.rarity_color(sv.rarity)
+                        let bg = v.style(ui.Style {
+                            bg: .Some(ui.Color.over_srgb(p.card, tint, 0.42)), radius: 6.0
+                            border: .Some(if matched { p.success } else { tint }), border_w: 1.0, clip_children: true
+                        })
+                        v.col("slot_$pos", ui.Box { w: .Fixed { pt: size }, align: .Center, gap: 3.0, style: bg }) { mut v =>
+                            v.on_click(.ChooseRoster(.Squad { squad: sq, pos: pos.to_u8() }))
+                            v.image("portrait", ui.Size { w: size - 2.0, h: size - 2.0 }, s.art.image(face_art(s, sv)).id)
+                            v.text("value", "+${member.effective_rating}", sub)
+                        }
+                    } else {
+                        let bg = v.style(ui.Style { bg: .Some(penny.kit.row_fill(p)), radius: 6.0 })
+                        v.row("empty_$pos", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size + 18.0 }, align: .Center, justify: .Center, style: bg }) { mut v =>
+                            v.on_click(.ChooseRoster(.Squad { squad: sq, pos: pos.to_u8() }))
+                            v.text("place", if pos == 0 { "Lead" } else { "$pos" }, sub)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+const LOADOUT_PAGE: u64 = 6
+
+priv fn loadout_order(s: AppState) -> Vec<u64> {
+    let order: Vec<u64> = []
+    for i in 0..s.loadouts.len() { if s.loadouts[i].active { order.push(i) } }
+    for i in 0..s.loadouts.len() { if !s.loadouts[i].active { order.push(i) } }
+    order
+}
+
+priv fn draw_loadout_board(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    let (cols, width) = tile_columns(s, mut v, 284.0, 0.0)
+    let inner = width - 28.0
+    let small = (inner - 16.0) / 5.0
+    let header = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(15.0, penny.kit.FACE_BOLD) })
+    let sub = v.style(ui.Style { color: .Some(penny.kit.soft_text(p)), font: ui.Font.sized(12.0, penny.kit.FACE_MEDIUM) })
+    let order = loadout_order(s)
+    let (start, end, pages) = penny.domain.paginate_bounds(order.len(), s.vault_page, LOADOUT_PAGE)
+    let lookup = roster_items(s, order, start, end)
+    if pages > 1 { penny.kit.pager(mut v, "pages", penny.kit.PagerProps { page: s.vault_page, total_pages: pages, total_items: order.len() }, p, .VaultPrevPage, .VaultNextPage) }
+    tile_grid(mut v, "boards", end - start, cols) { mut v, i =>
+        let l = s.loadouts[order[start + i]].clone()
+        let panel = v.style(ui.Style {
+            bg: .Some(penny.kit.glass(p, 0.90)), border: .Some(if l.active { p.primary } else { p.border })
+            radius: 12.0, border_w: 1.0, pad: ui.Insets.all(14.0), clip_children: true
+        })
+        v.col("board_$i", ui.Box { w: .Fixed { pt: width }, gap: 9.0, style: panel }) { mut v =>
+            v.row("title", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                penny.kit.pill(mut v, "num", "#${l.index}", p.primary, p)
+                v.col("name_wrap", ui.Box { w: .Fill }) { mut v => v.text("name", l.name, header) }
+                if l.active { penny.kit.pill(mut v, "active", "Equipped", p.success, p) }
+                else { penny.kit.button(mut v, "use", "Equip", .Secondary, .Sm, p, .SelectLoadout(l.index)) }
+            }
+            let pl = if lookup.get_view(l.members.get_cloned("CommanderSlot") ?? "") is .Some(it) && it.power_level > 0 { "${it.power_level}" } else { "" }
+            let commander = penny.kit.TileProps {
+                title: if l.commander.is_empty() { "Empty commander" } else { l.commander.clone() }
+                sub: if l.commander.is_empty() { "" } else { l.commander_rarity.label() }
+                figure: pl
+                tint: penny.kit.rarity_color(l.commander_rarity)
+            }
+            let pic = if l.commander.is_empty() { penny.kit.Pic.none() } else { s.art.image(hero_art(s, l.commander)) }
+            penny.kit.art_tile(mut v, "commander", pic, commander, inner, 184.0, .Some(.ChooseRoster(.Loadout { id: l.id.clone(), slot: .Hero(0) })))
+            v.text("team", "Support team", sub)
+            v.row("members", ui.Box { gap: 4.0 }) { mut v =>
+                for j in 0..5u64 {
+                    let bg = v.style(ui.Style { bg: .Some(penny.kit.row_fill(p)), radius: 6.0, clip_children: true })
+                    v.row("slot_$j", ui.Box { align: .Center, justify: .Center, w: .Fixed { pt: small }, h: .Fixed { pt: small }, style: bg }) { mut v =>
+                        v.on_click(.ChooseRoster(.Loadout { id: l.id.clone(), slot: .Hero((j+1).to_u8()) }))
+                        if l.support.get_view(j) is .Some(name) && !name.is_empty() {
+                            v.image("icon", ui.Size { w: small, h: small }, s.art.image(hero_art(s, name)).id)
+                        } else { v.text("empty", "–", sub) }
+                    }
+                }
+            }
+            let row_st = v.style(ui.Style { bg: .Some(penny.kit.row_fill(p)), radius: 6.0, pad: ui.Insets.xy(7.0, 5.0) })
+            v.row("perk", ui.Box { align: .Center, gap: 7.0, style: row_st }) { mut v =>
+                v.on_click(.ChooseRoster(.Loadout { id: l.id.clone(), slot: .Perk }))
+                let id = l.members.get_cloned("TeamPerk") ?? ""
+                if lookup.get_view(id) is .Some(it) {
+                    v.image("art", ui.Size { w: 32.0, h: 32.0 }, s.art.image(display_art(s, it.template_id, it.name)).id)
+                }
+                v.col("info", ui.Box { gap: 1.0, w: .Fill }) { mut v =>
+                    v.text("label", "Team perk", sub)
+                    v.text("name", if l.team_perk.is_empty() { "+ Choose perk" } else { l.team_perk.clone() }, header)
+                }
+            }
+            v.row("gear", ui.Box { gap: 4.0 }) { mut v =>
+                for n in 0..2u64 {
+                    let key = l.members.get_cloned("Gadget$n") ?? ""
+                    v.row("g_$n", ui.Box { w: .Fill, align: .Center, gap: 4.0, style: row_st }) { mut v =>
+                        v.on_click(.ChooseRoster(.Loadout { id: l.id.clone(), slot: .Gadget(n.to_u8()) }))
+                        if !key.is_empty() { v.image("art", ui.Size { w: 25.0, h: 25.0 }, s.art.image(display_art(s, key, "")).id) }
+                        v.text("name", l.gadgets.get_cloned(n) ?? "+ Gadget ${n+1}", sub)
+                    }
+                }
+            }
+            v.row("def", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+                for n in 1..4u64 {
+                    let d = l.members.get_cloned("DefenderSlot$n") ?? ""
+                    let weapon = l.members.get_cloned("Weapon$n") ?? ""
+                    v.col("d_$n", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                        v.row("slot", ui.Box { h: .Fixed { pt: 44.0 }, justify: .Center, align: .Center, style: row_st }) { mut v =>
+                            v.on_click(.ChooseRoster(.Loadout { id: l.id.clone(), slot: .Defender(n.to_u8()) }))
+                            if lookup.get_view(d) is .Some(it) {
+                                v.image("art", ui.Size { w: 36.0, h: 36.0 }, s.art.image(display_art(s, it.template_id, it.name)).id)
+                            } else { v.text("empty", "+ Defender", sub) }
+                        }
+                        if !d.is_empty() {
+                            v.row("weapon", ui.Box { h: .Fixed { pt: 36.0 }, justify: .Center, align: .Center, style: row_st }) { mut v =>
+                                v.on_click(.ChooseRoster(.Loadout { id: l.id.clone(), slot: .Weapon(n.to_u8()) }))
+                                if lookup.get_view(weapon) is .Some(it) {
+                                    v.image("art", ui.Size { w: 28.0, h: 28.0 }, s.art.image(display_art(s, it.template_id, it.name)).id)
+                                } else { v.text("choose", "+ Weapon", sub) }
+                            }
+                        }
+                    }
+                }
+            }
+            if !l.members.is_empty() {
+                v.row("tools", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    penny.kit.button(mut v, "copy", "Copy to…", .Secondary, .Sm, p, .ShareLoadout { id: l.id.clone(), clipboard: false })
+                    penny.kit.button(mut v, "code", "Share code", .Secondary, .Sm, p, .ShareLoadout { id: l.id.clone(), clipboard: true })
+                    penny.kit.confirm_button(mut v, "clear", "Clear", "Clear all?", s.armed == "clear_${l.id}", p, .Arm("clear_${l.id}"), .ClearLoadout(l.id.clone()))
+                }
+            }
+        }
+    }
+}
+
+priv fn roster_items(s: AppState, order: Vec<u64>, start: u64, end: u64) -> Map<str, penny.domain.StwItem> {
+    let lookup: Map<str, penny.domain.StwItem> = Map.new()
+    let needed: Set<str> = Set.new()
+    for i in start..end { for id in s.loadouts[order[i]].members.values_view() { needed.insert(id.clone()) } }
+    for it in s.items { if needed.contains(it.id) { lookup.insert(it.id.clone(), it.clone()) } }
+    for it in s.gear {
+        lookup.insert(it.id.clone(), it.clone())
+        if it.id != it.template_id { lookup.insert(it.template_id.clone(), it.clone()) }
+    }
+    lookup
+}

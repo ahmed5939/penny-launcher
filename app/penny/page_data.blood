@@ -3,10 +3,14 @@ namespace penny
 /// What a page asked for on its own. A part that is none did not arrive.
 pub struct PageData {
     pub route: penny.domain.Route
+    pub metric: str = ""
     pub account_id: str = ""
     /// Shown on the page when something is missing.
     pub trouble: str = ""
     pub stowed: Option<Vec<penny.domain.StwItem>> = .None
+    pub sprites: Option<penny.epic.Collection> = .None
+    pub wallet: Option<penny.epic.ParsedCommonCore> = .None
+    pub gifts: Option<Vec<penny.epic.Gift>> = .None
     pub locker: Option<Vec<penny.domain.LockerItem>> = .None
     pub library: Option<Vec<penny.domain.LibraryTitle>> = .None
     pub free_games: Option<Vec<penny.domain.FreeGameOffer>> = .None
@@ -19,16 +23,16 @@ pub struct PageData {
 /// Pages that load by themselves, and whether they need someone signed in.
 pub fn page_loads(route: penny.domain.Route) -> Option<bool> {
     match route {
-        .Locker | .Library | .BackpackStorage | .Eula => .Some(true)
+        .Locker | .Gifts | .Relics | .Library | .BackpackStorage | .Eula => .Some(true)
         .Leaderboards | .Islands | .ServerStatus => .Some(false)
         _ => .None
     }
 }
 
 priv fn load_page(route: penny.domain.Route, account: Option<penny.domain.Account>, metric: str, mut tokens: penny.epic.TokenCache, names: penny.epic.ItemCatalog) -> PageData
-    needs { http.Client, penny.secrets.Store, std.sys.Random, std.sys.Clock }
+    needs { http.Client, penny.secrets.Store, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Env }
 {
-    let out = PageData { route }
+    let out = PageData { route, metric: metric.clone() }
     let token = ""
     if account is .Some(a) {
         out.account_id = a.id.clone()
@@ -44,26 +48,62 @@ priv fn load_page(route: penny.domain.Route, account: Option<penny.domain.Accoun
         if e is .Unauthorized { .. } { tokens.invalidate(out.account_id) }
         out.trouble = if route is .Leaderboards { "PennyDB is not answering right now. Try again later." } else { e.describe() }
     }
+    if out.library is .Some(games) {
+        let root = std.sys.Env.var("PROGRAMDATA") ?? "C:\\ProgramData"
+        let installed = penny.platform.installed_games(std.path.join(root, "Epic/EpicGamesLauncher/Data/Manifests"))
+        let titles = games.clone()
+        for g in mut titles {
+            let app_names = g.app_names.clone()
+            g.installed = installed.contains(g.catalog_id) || app_names.any({ app => installed.contains(app) })
+        }
+        out.library = .Some(move titles)
+    }
     out
 }
 
-priv fn fill_page(mut out: PageData, token: str, metric: str, names: penny.epic.ItemCatalog) needs { http.Client, std.sys.Clock } fails { penny.epic.Error } {
+priv fn fill_page(mut out: PageData, token: str, metric: str, names: penny.epic.ItemCatalog) needs { http.Client, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env } fails { penny.epic.Error } {
     let id = out.account_id.clone()
     match out.route {
         .BackpackStorage => {
-            let all = penny.epic.parse_storage_profile(penny.epic.mcp_call(id, token, .QueryProfile, .Theater0, "{}")?, false, names)?
-            for it in penny.epic.parse_storage_profile(penny.epic.mcp_call(id, token, .QueryProfile, .Outpost0, "{}")?, true, names)? { all.push(it.clone()) }
-            all.sort_by_key { it => it.name.clone() }
+            let all: Vec<penny.domain.StwItem> = []
+            let missing: Vec<str> = []
+            for kind in [penny.epic.McpProfile.Theater0, .Outpost0, .Theater2] {
+                let result = try {
+                    let body = penny.epic.mcp_call(id, token, .QueryProfile, kind, "{}")?
+                    penny.epic.parse_world_inventory(body, id, kind, names)?
+                }
+                match move result {
+                    .Ok(items) => for item in move items { all.push(move item) }
+                    .Err(e) => {
+                        if e is .Unauthorized { .. } { fail e }
+                        missing.push(kind.id())
+                    }
+                }
+            }
+            if !missing.is_empty() { out.trouble = "Could not load ${std.text.join(missing, ", ")}. Refresh to retry." }
+            all.sort_by_key { it => "${if it.kind is .Weapon { "0" } else if it.kind is .Trap { "1" } else { "2" }}${it.name}" }
             out.stowed = .Some(all)
         }
-        .Locker => {
+        .Relics => out.sprites = .Some(penny.epic.fetch_sprites(id, token)?)
+        .Locker | .Gifts => {
             let raw = penny.epic.mcp_call(id, token, .QueryProfile, .Athena, "{}")?
-            // Without the names the list still works, with ids made readable.
-            let known: Map<str, str> = match try penny.epic.fetch_cosmetics_catalog() {
-                .Ok(list) => penny.epic.read_cosmetic_names(list) ?? Map.new()
-                .Err(_) => Map.new()
+            let known = locker_catalog()
+            let items = penny.epic.parse_locker(raw, known)?
+            if out.route is .Locker && (try penny.epic.mcp_call(id, token, .QueryProfile, .CommonCore, "{}")) is .Ok(core) && (try penny.epic.parse_locker(core, known)) is .Ok(banners) {
+                for b in banners { if b.category.starts_with("Banner") { items.push(b.clone()) } }
             }
-            out.locker = .Some(penny.epic.parse_locker(raw, known)?)
+            if out.route is .Locker && (try penny.epic.equipped(token, id)) is .Ok(active) {
+                for it in mut items { it.equipped = active.contains(penny.domain.to_ascii_lower(it.template_id)) || active.contains(it.id) }
+                items.sort_by_key { it => if it.equipped { 0u64 } else { 1u64 } }
+            }
+            if out.route is .Gifts {
+                let core = penny.epic.mcp_call(id, token, .QueryProfile, .CommonCore, "{}")?
+                out.wallet = .Some(penny.epic.parse_common_core_profile(id, core)?)
+                let gifts = penny.epic.gift_history(core, items)?
+                penny.epic.name_gifts(token, mut gifts)
+                out.gifts = .Some(move gifts)
+            }
+            if out.route is .Locker { out.locker = .Some(items) }
         }
         .Library => {
             // The shelf of free games is public, so it shows even when the library does not.
@@ -80,4 +120,43 @@ priv fn fill_page(mut out: PageData, token: str, metric: str, names: penny.epic.
         }
         _ => {}
     }
+}
+
+@derive(std.Json)
+priv struct CosmeticCache {
+    updated: u64
+    entries: Map<str, str>
+}
+
+/// Each source has an independent one-day cache. A partial outage keeps the last good entries.
+priv fn locker_catalog() -> Map<str, str> needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Env } {
+    let root = penny.platform.data_dir() ?? ""
+    load_cosmetics(root, unix_secs())
+}
+
+priv fn load_cosmetics(root: str, now: u64) -> Map<str, str> needs { http.Client, std.sys.Fs } {
+    let out: Map<str, str> = Map.new()
+    for doc in ["br", "cars", "instruments", "tracks", "banners", "colors"] {
+        let path = std.path.join(root, "locker-$doc.json")
+        let text = if root.is_empty() { "" } else { std.sys.Fs.read_text(path) ?? "" }
+        let cache = std.json.decode<CosmeticCache>(text) ?? CosmeticCache { updated: 0, entries: Map.new() }
+        if cache.entries.is_empty() || now < cache.updated || now - cache.updated >= DAY_SECS {
+            let url = match doc {
+                "colors" => "https://fortnite-api.com/v1/banners/colors"
+                "banners" => "https://fortnite-api.com/v1/banners"
+                _ => "https://fortnite-api.com/v2/cosmetics/$doc"
+            }
+            if (try penny.epic.get_public(url)) is .Ok(raw) && (try penny.epic.read_cosmetic_names(raw)) is .Ok(entries) && !entries.is_empty() {
+                cache = CosmeticCache { updated: now, entries: entries.clone() }
+                if !root.is_empty() {
+                    let json = std.json.encode(cache)
+                    if (try std.sys.Fs.write_atomic(path, std.bytes.of_str(json))).is_err() { cache.updated = 0 }
+                }
+            }
+        }
+        for (k, value) in std.Map.into_entries(move cache.entries) {
+            if !out.contains(k) { out.insert(k.clone(), value.clone()) }
+        }
+    }
+    out
 }

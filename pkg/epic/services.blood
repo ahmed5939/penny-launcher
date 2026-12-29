@@ -87,7 +87,8 @@ pub fn fetch_ranked_tracks(access_token: str, account_id: str) -> str needs { ht
 }
 
 pub fn fetch_tournaments(access_token: str, account_id: str, server_region: str) -> str needs { http.Client } fails { Error } {
-    get_bearer("$EVENTS_BASE/events/Fortnite/download/$account_id?region=$server_region", access_token)?
+    let query = if server_region.is_empty() { "" } else { "?region=${form_value(server_region)}" }
+    get_bearer("$EVENTS_BASE/events/Fortnite/data/$account_id$query", access_token)?
 }
 
 pub fn fetch_matchmaking_session(access_token: str, account_id: str) -> str needs { http.Client } fails { Error } {

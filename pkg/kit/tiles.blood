@@ -35,6 +35,8 @@ pub struct TileProps {
     pub selected: bool = false
     /// Something the player does not have: the picture is kept as a shadow.
     pub faded: bool = false
+    pub transparent: bool = false
+    pub swatch: Option<ui.Color> = .None
 }
 
 /// An item standing in its rarity colour. Without a picture, its initial stands in.
@@ -53,8 +55,8 @@ pub fn art_tile<Msg>(
     let lifted = v.hover_within(v.scope_id().child(key)) && msg.is_some()
     let glow = ui.Color.over_srgb(ink, props.tint, if props.faded { 0.26 } else if lifted { 0.80 } else { 0.64 })
     let st = v.style(ui.Style {
-        bg: .Some(deep)
-        gradient: .Some(ui.Gradient { from: glow, to: deep, vertical: true })
+        bg: if props.transparent { .None } else { .Some(deep) }
+        gradient: if props.transparent { .None } else { .Some(ui.Gradient { from: glow, to: deep, vertical: true }) }
         border: if props.selected { .Some(white) } else { .None }
         border_w: if props.selected { 2.0 } else { 0.0 }
         radius: 10.0
@@ -70,7 +72,10 @@ pub fn art_tile<Msg>(
     v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: st }) { mut v =>
         if move msg is .Some(m) { v.on_click(move m) }
         v.row("art", ui.Box { w: .Fill, h: .Fixed { pt: room + 8.0 }, align: .Center, justify: .Center }) { mut v =>
-            if pic.id.is_none() {
+            if props.swatch is .Some(colour) {
+                let surface = v.style(ui.Style { bg: .Some(colour), radius: 12.0 })
+                v.rect("swatch", ui.Box { w: .Fixed { pt: w - 28.0 }, h: .Fixed { pt: room - 18.0 }, style: surface })
+            } else if pic.id.is_none() {
                 v.text("mono", initial(props.title), mono_st)
             } else {
                 v.image_styled("pic", fit_inside(pic, w - 28.0, room - 18.0), pic.id, pic_st)

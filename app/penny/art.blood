@@ -84,7 +84,7 @@ pub fn backdrop_path(route: penny.domain.Route, theme: penny.domain.ThemeId) -> 
         .Schematics => "key-horde-bash"
         .BackpackStorage | .Vbucks | .Gifts | .RedeemCodes => "vault"
         .CollectionBook => "vault"
-        .TerminalCodes => "lab"
+        .Resources => "lab"
         .RareItemFinder => "canny-beams"
         .SixthPerks | .Codex => "key-horde-fight"
         .AutoLlamas | .OpenLlamas | .Shop => "llama"
@@ -171,6 +171,7 @@ pub fn reward_art_path(m: penny.domain.MissionAlert) -> str {
 pub const ART_PENNY: str = "brand/penny.png"
 pub const ART_PENNY_HEAD: str = "brand/penny-head.png"
 pub const ART_DAILY: str = "images/resources/specialcurrency_daily.png"
+pub const ART_XRAY: str = "images/resources/currency_xrayllama.png"
 pub const ART_VBUCKS: str = "images/resources/currency_mtxswap.png"
 
 /// Everything the current screen shows, most important first.
@@ -192,14 +193,28 @@ priv fn wanted_art(s: AppState) -> Vec<ArtRequest> {
             want.push(ArtRequest { path: reward_art_path(m), fit: .Icon { px: 144 } })
         }
     }
+    if s.route is .Missions {
+        let rows = mission_results(s)
+        let (start, end, _) = penny.domain.paginate_bounds(rows.len(), s.vault_page, MISSION_PAGE)
+        for i in start..end {
+            for r in rows[i].rewards { want.push(ArtRequest { path: mission_reward_art(s, r), fit: .Icon { px: 96 } }) }
+        }
+    }
     if s.route is .Settings {
         for th in penny.domain.ThemeId.all() {
             want.push(ArtRequest { path: "${home_art_path(th)}#swatch", fit: .Icon { px: 480 } })
         }
     }
+    if s.route is .Home | .Quests | .DailyQuests { want.push(ArtRequest { path: ART_XRAY, fit: .Icon { px: 104 } }) }
+    if s.choosing.is_some() && s.route is .Squads | .Loadouts {
+        let hits = choices(s)
+        let (start, end, _) = penny.domain.paginate_bounds(hits.len(), s.vault_page, CHOICE_PAGE)
+        for i in start..end { want.push(ArtRequest { path: hits[i].art.clone(), fit: .Icon { px: 240 } }) }
+        return want
+    }
     want_item_art(s, mut want)
     if s.route is .Squads {
-        for sv in s.survivors { want.push(ArtRequest { path: survivor_art_path(sv.template_id), fit: .Original }) }
+        for sv in s.survivors { if s.squad_assignments.any({ a => a.item_id == sv.item_id }) { want.push(ArtRequest { path: face_art(s, sv), fit: .Icon { px: 196 } }) } }
         for sq in penny.domain.SquadId.all() {
             want.push(ArtRequest { path: squad_lead_path(sq), fit: .Original })
             want.push(ArtRequest { path: squad_badge_path(sq), fit: .Icon { px: 72 } })
@@ -211,27 +226,91 @@ priv fn wanted_art(s: AppState) -> Vec<ArtRequest> {
 /// Pictures for the item screens: only what the visible page shows.
 priv fn want_item_art(s: AppState, mut want: Vec<ArtRequest>) {
     match s.route {
-        .Heroes | .Schematics | .BackpackStorage | .Defenders => {
-            for it in if s.route is .BackpackStorage && !s.sample { s.stowed.clone() } else { s.items.clone() } { want.push(ArtRequest { path: item_art_path(it.template_id, it.name), fit: .Icon { px: 260 } }) }
+        .Heroes | .Schematics | .Defenders | .BackpackStorage | .Resources => {
+            let stacks = s.route is .BackpackStorage | .Resources
+            let entries = if stacks { bag_items(s) } else { vault_items(s) }
+            let size = if stacks { STACKS_PER_PAGE } else if s.route is .Defenders { DEFENDER_PAGE } else { 18u64 }
+            let (start, end, _) = penny.domain.paginate_bounds(entries.len(), s.vault_page, size)
+            for i in start..end { want.push(ArtRequest { path: display_art(s, entries[i].template_id, entries[i].name), fit: .Icon { px: 260 } }) }
         }
         .Survivors => {
-            for sv in s.survivors { want.push(ArtRequest { path: survivor_art_path(sv.template_id), fit: .Original }) }
+            let order = survivor_order(s)
+            let (start, end, _) = penny.domain.paginate_bounds(order.len(), s.vault_page, SURVIVOR_PAGE)
+            for i in start..end { want.push(ArtRequest { path: face_art(s, s.survivors[order[i]]), fit: .Icon { px: 196 } }) }
+        }
+        .Loadouts => {
+            if !s.sharing.is_empty() {
+                for tpl in s.sharing.values_view() { want.push(ArtRequest { path: display_art(s, tpl, copy_name(s, tpl)), fit: .Icon { px: 130 } }) }
+                return
+            }
+            let order = loadout_order(s)
+            let (start, end, _) = penny.domain.paginate_bounds(order.len(), s.vault_page, LOADOUT_PAGE)
+            let lookup = roster_items(s, order, start, end)
+            for i in start..end {
+                let l = s.loadouts[order[i]]
+                if !l.commander.is_empty() { want.push(ArtRequest { path: hero_art(s, l.commander), fit: .Icon { px: 260 } }) }
+                for member in l.support { if !member.is_empty() { want.push(ArtRequest { path: hero_art(s, member), fit: .Icon { px: 260 } }) } }
+                for id in l.members.values_view() {
+                    if lookup.get_view(id) is .Some(it) && !(it.kind is .Hero) {
+                        want.push(ArtRequest { path: display_art(s, it.template_id, it.name), fit: .Icon { px: 192 } })
+                    } else if id.starts_with("Gadget:") { want.push(ArtRequest { path: display_art(s, id, ""), fit: .Icon { px: 192 } }) }
+                }
+            }
+        }
+        .Library => {
+            if s.library_tab == "Cloud saves" {
+                if s.saves is .Some(games) {
+                    let (start, end, _) = penny.domain.paginate_bounds(games.len(), s.vault_page, LIBRARY_PAGE)
+                    for i in start..end {
+                        for g in s.library {
+                            if (g.catalog_id == games[i].app || g.app_names.contains(games[i].app)) && penny.epic.is_store_art(g.cover_url) {
+                                want.push(ArtRequest { path: g.cover_url.clone(), fit: .Icon { px: 192 } })
+                                break
+                            }
+                        }
+                    }
+                }
+                return
+            }
+            if s.library_tab == "Fortnite" {
+                if s.grants is .Some(list) {
+                    let hits = grant_matches(s)
+                    let (start, end, _) = penny.domain.paginate_bounds(hits.len(), s.vault_page, LIBRARY_PAGE)
+                    for i in start..end {
+                        want.push(ArtRequest { path: grant_art(s, list[hits[i]]), fit: .Icon { px: 192 } })
+                    }
+                }
+                return
+            }
+            let matches = library_matches(s)
+            let (start, end, _) = penny.domain.paginate_bounds(matches.len(), s.vault_page, LIBRARY_PAGE)
+            for i in start..end {
+                let url = s.library[matches[i]].cover_url.clone()
+                if penny.epic.is_store_art(url) { want.push(ArtRequest { path: url, fit: .Icon { px: 320 } }) }
+            }
+            for g in s.free_games {
+                if penny.epic.is_store_art(g.cover_url) { want.push(ArtRequest { path: g.cover_url.clone(), fit: .Icon { px: 192 } }) }
+            }
+        }
+        .Locker => {
+            let matches = locker_matches(s)
+            let (start, end, _) = penny.domain.paginate_bounds(matches.len(), s.vault_page, LOCKER_PAGE)
+            for i in start..end {
+                let it = s.locker_items[matches[i]]
+                if it.category != "Banner colour" { want.push(ArtRequest { path: cosmetic_art(it), fit: .Icon { px: 192 } }) }
+            }
         }
         .Codex => {
             let hits = codex_matches(s)
             let (start, end, _) = penny.domain.paginate_bounds(hits.len(), s.codex_page, CODEX_PAGE)
             for i in start..end {
-                want.push(ArtRequest { path: item_art_path(hits[i].template_id, hits[i].name), fit: .Icon { px: 260 } })
+                want.push(ArtRequest { path: display_art(s, hits[i].template_id, hits[i].name), fit: .Icon { px: 260 } })
             }
         }
         .Relics => {
-            for rl in s.relics { want.push(ArtRequest { path: relic_art_path(rl.id, "base"), fit: .Icon { px: 260 } }) }
-        }
-        .TerminalCodes => {
-            for c in s.terminal_codes {
-                let path = terminal_art_path(s, c.title)
-                if !path.is_empty() { want.push(ArtRequest { path, fit: .Icon { px: 260 } }) }
-            }
+            let hits = sprite_matches(s)
+            let (start, end, _) = penny.domain.paginate_bounds(hits.len(), s.vault_page, 30)
+            for i in start..end { want.push(ArtRequest { path: sprite_path(s.relics[hits[i]]), fit: .Icon { px: 196 } }) }
         }
         .Quests | .DailyQuests | .QuestPins => {
             want.push(ArtRequest { path: "images/resources/specialcurrency_daily.png", fit: .Icon { px: 104 } })
@@ -241,7 +320,16 @@ priv fn want_item_art(s: AppState, mut want: Vec<ArtRequest>) {
         .OpenLlamas => for l in s.owned_llamas { want.push(ArtRequest { path: reward_label_art(l.name), fit: .Icon { px: 400 } }) }
         .Expeditions => for e in s.expeditions { want.push(ArtRequest { path: reward_label_art(e.reward_type), fit: .Icon { px: 104 } }) }
         .RewardsLedger => for e in s.rewards_ledger { want.push(ArtRequest { path: reward_label_art(e.item_name), fit: .Icon { px: 104 } }) }
-        .AccountHistory => for e in s.history { want.push(ArtRequest { path: reward_label_art(e.reward_summary), fit: .Icon { px: 104 } }) }
+        .Gifts => {
+            let (start, end, _) = penny.domain.paginate_bounds(s.gift_history.len(), s.vault_page, 20)
+            for i in start..end {
+                if s.gift_history[i].item is .Some(it) { want.push(ArtRequest { path: cosmetic_art(it), fit: .Icon { px: 192 } }) }
+            }
+        }
+        .AccountHistory => {
+            let (start, end, _) = penny.domain.paginate_bounds(s.history.len(), s.vault_page, 25)
+            for i in start..end { want.push(ArtRequest { path: history_art(s, s.history[i]), fit: .Icon { px: 104 } }) }
+        }
         .Vbucks => want.push(ArtRequest { path: "images/resources/currency_mtxswap.png", fit: .Icon { px: 144 } })
         .CollectionBook => {
             for (lvl, label) in s.collection_book_rewards {
@@ -288,7 +376,7 @@ pub fn item_art_path(template_id: str, name: str) -> str {
 /// The commander's picture: their own render when one ships, else their class icon.
 pub fn commander_art_path(s: AppState) -> str {
     for it in s.items {
-        if (it.kind is .Hero) && it.name == s.commander.active_hero_name { return item_art_path(it.template_id, it.name) }
+        if (it.kind is .Hero) && it.name == s.commander.active_hero_name { return display_art(s, it.template_id, it.name) }
     }
     if s.commander.active_hero_name.contains("Penny") { ART_PENNY } else { "images/badges/heroes-soldier.png" }
 }
@@ -308,17 +396,6 @@ pub fn survivor_art_path(template_id: str) -> str {
 
 pub fn relic_art_path(family: str, variant: str) -> str {
     "images/sprites/${penny.domain.to_ascii_lower(family)}_$variant.webp"
-}
-
-/// The sprite a terminal code gives, or empty when it gives something else.
-pub fn terminal_art_path(s: AppState, title: str) -> str {
-    let words = penny.domain.to_ascii_lower(title)
-    if !words.contains("sprite") || words.contains("dust") { return "" }
-    let variant = if words.contains("cheat master") { "cheatmaster" } else if words.contains("gold") { "gold" } else { "base" }
-    for rl in s.relics {
-        if words.contains(penny.domain.to_ascii_lower(rl.name)) { return relic_art_path(rl.id, variant) }
-    }
-    ""
 }
 
 /// Season or event key art for a timeline entry.
@@ -459,6 +536,7 @@ priv fn prepare_art(bytes: [u8], fit: ArtFit) -> image.Image fails { image.Error
 
 /// A picture for the background workers to read and prepare.
 pub struct ArtJob {
+    cache: str
     root: str
     request: ArtRequest
 }
@@ -470,13 +548,15 @@ pub struct ReadyArt {
 }
 
 /// Reads and prepares pictures until the queue closes, off the window's thread.
-pub fn run_art_worker(jobs: std.sync.Channel<ArtJob>, ready: std.sync.Channel<ReadyArt>) needs { std.sys.Fs } {
+pub fn run_art_worker(jobs: std.sync.Channel<ArtJob>, ready: std.sync.Channel<ReadyArt>) needs { std.sys.Fs, http.Client } {
     loop {
         match try jobs.recv() {
             .Ok(job) => {
                 let file = std.text.split(job.request.path, "#")[0].clone()
                 let pic: Option<image.Image> = .None
-                if (try std.sys.Fs.read(std.path.join(job.root, file))) is .Ok(bytes) {
+                if file.starts_with("catalog/") || file.starts_with("cosmetic/") || penny.epic.is_store_art(file) || penny.epic.cosmetic_url(file) {
+                    pic = cached_art(job.cache, file, job.request.fit)
+                } else if !file.contains(":") && !file.starts_with("/") && !file.contains("\\") && !file.contains("..") && (try std.sys.Fs.read(std.path.join(job.root, file))) is .Ok(bytes) {
                     if (try prepare_art(bytes, job.request.fit)) is .Ok(done) { pic = .Some(move done) }
                 }
                 let _ = ready.try_send(ReadyArt { path: job.request.path.clone(), pic: move pic })
@@ -490,7 +570,7 @@ pub fn run_art_worker(jobs: std.sync.Channel<ArtJob>, ready: std.sync.Channel<Re
 priv fn request_art(mut s: AppState, jobs: std.sync.Channel<ArtJob>, want: Vec<ArtRequest>) {
     for req in want {
         if s.art.images.contains(req.path) || s.art.missing.contains(req.path) || s.art.waiting.contains(req.path) { continue }
-        if jobs.try_send(ArtJob { root: s.assets_root.clone(), request: req.clone() }).is_ok() { s.art.waiting.insert(req.path.clone()) }
+        if jobs.try_send(ArtJob { cache: if s.sample { s.sample_art_dir.clone() } else { s.data_dir.clone() }, root: s.assets_root.clone(), request: req.clone() }).is_ok() { s.art.waiting.insert(req.path.clone()) }
     }
 }
 
@@ -508,6 +588,7 @@ pub fn load_art(
         let id = if done.pic is .Some(pic) { win.upload_image(pic.pixels, pic.w.to_u64(), pic.h.to_u64()) } else { ui.ImageId.none() }
         if id.is_none() {
             s.art.missing.insert(done.path.clone())
+            changed = true
         } else if done.pic is .Some(pic) {
             s.art.images.insert(done.path.clone(), penny.kit.Pic { id, w: pic.w.to_f32(), h: pic.h.to_f32() })
             changed = true

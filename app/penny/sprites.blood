@@ -1,0 +1,130 @@
+namespace penny
+
+priv fn sprite_path(r: penny.domain.RelicEntry) -> str {
+    if r.icon.is_empty() { relic_art_path(r.id, "base") } else { "images/sprites/${r.icon}" }
+}
+
+/// Join once on refresh. Keep an inventory-only treatment until this account is cleared.
+priv fn join_sprites(mut s: AppState, move live: penny.epic.Collection) {
+    s.relics.retain { r => !r.discovered }
+    let aliases: Map<str, str> = Map.new()
+    let catalog: Set<str> = Set.new()
+    for r in s.relics {
+        let key = penny.epic.sprite_key(r.id)
+        catalog.insert(key.clone())
+        for alias in r.aliases {
+            aliases.insert(penny.epic.sprite_key("${alias}_Variant_${r.variant}"), key.clone())
+        }
+    }
+    let out = penny.epic.Collection { dust: live.dust }
+    for (raw, value) in std.Map.into_entries(move live.sprites) {
+        let key = if catalog.contains(raw) { raw.clone() } else { aliases.get_cloned(raw) ?? raw.clone() }
+        if !catalog.contains(key) && value.count > 0 {
+            let parts = std.text.split(key, "_variant_")
+            let r = penny.domain.RelicEntry {
+                id: key.clone(), name: if value.original_id.is_empty() { parts[0].clone() } else { std.text.split(std.text.replace(value.original_id, "_Variation_", "_Variant_"), "_Variant_")[0].clone() }
+                family: parts[0].clone(), variant: if parts.len() > 1 { parts[1].clone() } else { "base" }
+                rarity: .Rare, season: "", discovered: true
+            }
+            for base in s.relics {
+                if penny.domain.to_ascii_lower(base.family) == r.family && base.variant == "base" {
+                    r.name = base.name.clone()
+                    r.icon = base.icon.clone()
+                    r.ability = base.ability.clone()
+                    r.season = base.season.clone()
+                    r.rarity = base.rarity
+                    break
+                }
+            }
+            s.relics.push(move r)
+        }
+        let entry = out.sprites.get_cloned(key) ?? penny.epic.SpriteState {}
+        entry.count = std.num.max<u64>(entry.count, value.count)
+        entry.xp = std.num.max<u64>(entry.xp, value.xp)
+        entry.mastered = entry.mastered || value.mastered
+        entry.equipped = entry.equipped || value.equipped
+        entry.original_id = value.original_id.clone()
+        out.sprites.insert(key, entry)
+    }
+    s.sprites = move out
+}
+
+priv fn sprite_matches(s: AppState) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let owned: Vec<u64> = []
+    let lost: Vec<u64> = []
+    let missing: Vec<u64> = []
+    let q = penny.domain.to_ascii_lower(s.vault_search.trim())
+    for i in 0..s.relics.len() {
+        let r = s.relics[i]
+        if !q.is_empty() && !penny.domain.to_ascii_lower("${r.name} ${r.variant} ${r.ability} ${r.family}").contains(q) { continue }
+        let state = s.sprites.sprites.get_cloned(penny.epic.sprite_key(r.id)) ?? penny.epic.SpriteState {}
+        let status = if state.count >= 2 { "Owned" } else if state.count == 1 { "Lost" } else { "Missing" }
+        if !s.sprite_filter.is_empty() && s.sprite_filter != status && s.sprite_filter != r.season { continue }
+        if state.equipped { out.push(i) }
+        else if state.count >= 2 { owned.push(i) }
+        else if state.count == 1 { lost.push(i) }
+        else { missing.push(i) }
+    }
+    for i in owned { out.push(i) }
+    for i in lost { out.push(i) }
+    for i in missing { out.push(i) }
+    out
+}
+
+pub fn draw_relics(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Sprites", "Collection, mastery and recovery across seasons", penny.kit.HeaderBadges {}, p, .Some(.RefreshCurrent))
+    penny.kit.account_gate(mut v, "gate", has_linked_account(s), "your sprites", p, .Navigate(.AddAccount)) { mut v =>
+        let owned: u64 = 0
+        let lost: u64 = 0
+        for it in s.sprites.sprites.values_view() {
+            if it.count >= 2 { owned += 1 } else if it.count == 1 { lost += 1 }
+        }
+        let hits = sprite_matches(s)
+        v.row("filters", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            for (id, label) in [("", "All"), ("Owned", "Owned · $owned"), ("Lost", "Recoverable · $lost"), ("Missing", "Missing")] {
+                penny.kit.chip(mut v, "filter_$id", label, s.sprite_filter == id, p.primary, p, .FilterSprites(id.clone()))
+            }
+            v.space()
+            penny.kit.pill(mut v, "dust", "${penny.domain.format_commas(s.sprites.dust)} dust", p.teal, p)
+        }
+        v.row("seasons", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            for (id, label) in [("c7ms", "Treasure Hunters"), ("c7s4", "Chapter 7 S4"), ("c7s3", "Chapter 7 S3")] {
+                penny.kit.chip(mut v, id, label, s.sprite_filter == id, p.primary, p, .FilterSprites(id.clone()))
+            }
+        }
+        penny.kit.search_filter_bar(mut v, "search", penny.kit.SearchFilterProps {
+            query: s.vault_search.clone(), placeholder_label: "Find a sprite, variant or ability", count_text: "${hits.len()} sprites"
+        }, p) { move q => .SetVaultSearch(move q) }
+        if hits.is_empty() { penny.kit.empty_state(mut v, "none", "No matching sprites", "Try another filter or search.", p) }
+        if !s.sprite_selected.is_empty() {
+            for i in hits {
+                let r = s.relics[i]
+                if r.id != s.sprite_selected { continue }
+                penny.kit.panel(mut v, "details", p) { mut v =>
+                    penny.kit.panel_header(mut v, "name", r.name, r.variant, p)
+                    if !r.ability.is_empty() {
+                        let style = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(14.0, penny.kit.FACE_MEDIUM) })
+                        v.text("ability", r.ability, style)
+                    }
+                }
+                break
+            }
+        }
+        let (start, end, pages) = penny.domain.paginate_bounds(hits.len(), s.vault_page, 30)
+        if pages > 1 { penny.kit.pager(mut v, "pager", penny.kit.PagerProps { page: s.vault_page, total_pages: pages, total_items: hits.len() }, p, .VaultPrevPage, .VaultNextPage) }
+        let (cols, w) = tile_columns(s, mut v, 156.0, 0.0)
+        tile_grid(mut v, "sprites", end - start, cols) { mut v, i =>
+            let r = s.relics[hits[start + i]].clone()
+            let info = s.sprites.sprites.get_cloned(penny.epic.sprite_key(r.id)) ?? penny.epic.SpriteState {}
+            let status = if info.equipped { "Equipped" } else if info.mastered { "Mastered" } else if info.count >= 2 { "Owned" } else if info.count == 1 { "Recoverable" } else { "Missing" }
+            let props = penny.kit.TileProps {
+                title: if r.variant == "base" { r.name.clone() } else { "${r.name} · ${r.variant}" }
+                sub: if info.xp > 0 { "$status · ${info.xp} XP" } else { status }
+                tint: penny.kit.rarity_color(r.rarity)
+                selected: info.equipped || r.id == s.sprite_selected
+            }
+            penny.kit.art_tile(mut v, "rl_$i", s.art.image(sprite_path(r)), props, w, 176.0, .Some(.InspectSprite(r.id.clone())))
+        }
+    }
+}

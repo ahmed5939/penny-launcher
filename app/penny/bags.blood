@@ -1,0 +1,91 @@
+namespace penny
+
+@derive(Copy, Eq, Show)
+pub enum Bag { Backpack, Storage, Ventures }
+
+pub fn Bag.accepts(b: Bag, item: penny.domain.StwItem) -> bool {
+    match b {
+        .Backpack => !item.in_storage && !item.ventures
+        .Storage => item.in_storage && !item.ventures
+        .Ventures => item.ventures
+    }
+}
+
+priv fn bag_items(s: AppState) -> Vec<penny.domain.StwItem> {
+    let out: Vec<penny.domain.StwItem> = []
+    let resources = s.route is .Resources
+    let needle = penny.domain.to_ascii_lower(s.bag_search.trim())
+    if resources || (s.sample && s.stowed.is_empty()) {
+        for it in s.items {
+            if resources && !(it.kind is .Resource) { continue }
+            if !resources && (!(it.kind is .Weapon | .Trap | .Resource) || !s.bag.accepts(it)) { continue }
+            if it.quantity > 0 && penny.domain.to_ascii_lower(it.name).contains(needle) { out.push(it.clone()) }
+        }
+        out.sort_by_key { it => it.name.clone() }
+    } else {
+        for it in s.stowed {
+            if s.bag.accepts(it) && penny.domain.to_ascii_lower("${it.name} ${it.template_id}").contains(needle) { out.push(it.clone()) }
+        }
+    }
+    out
+}
+
+pub fn draw_resources(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Resources", "Campaign materials, experience and currencies", penny.kit.HeaderBadges {}, p, .Some(.RefreshCurrent))
+    penny.kit.account_gate(mut v, "gate", has_linked_account(s), "your resources", p, .Navigate(.AddAccount)) { mut v => draw_stacks(s, mut v, p) }
+}
+
+pub fn draw_backpack_storage(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Backpack & storage", "Weapons, traps, ammunition and crafting materials", penny.kit.HeaderBadges {}, p, .Some(.RefreshCurrent))
+    penny.kit.account_gate(mut v, "gate", has_linked_account(s), "your inventory", p, .Navigate(.AddAccount)) { mut v =>
+        v.row("locations", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            penny.kit.chip(mut v, "bp", "Backpack", s.bag is .Backpack, p.primary, p, .ChooseBag(.Backpack))
+            penny.kit.chip(mut v, "st", "Storage", s.bag is .Storage, p.primary, p, .ChooseBag(.Storage))
+            penny.kit.chip(mut v, "ve", "Ventures backpack", s.bag is .Ventures, p.primary, p, .ChooseBag(.Ventures))
+            v.space()
+            penny.kit.button(mut v, "res", "Resources", .Secondary, .Sm, p, .Navigate(.Resources))
+        }
+        draw_stacks(s, mut v, p)
+    }
+}
+
+const STACKS_PER_PAGE: u64 = 30
+
+priv fn draw_stacks(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    let resources = s.route is .Resources
+    let stacks = bag_items(s)
+    let (start, end, pages) = penny.domain.paginate_bounds(stacks.len(), s.vault_page, STACKS_PER_PAGE)
+    penny.kit.search_filter_bar(mut v, "search", penny.kit.SearchFilterProps {
+        query: s.bag_search.clone(), placeholder_label: "Search items", count_text: "${stacks.len()} stacks"
+    }, p) { move txt => .FilterBag(move txt) }
+    if pages > 1 { penny.kit.pager(mut v, "pager", penny.kit.PagerProps { page: s.vault_page, total_pages: pages, total_items: stacks.len() }, p, .VaultPrevPage, .VaultNextPage) }
+    if stacks.is_empty() {
+        penny.kit.empty_state(mut v, "empty", "No items here", if s.bag_search.is_empty() { "Refresh to check this inventory." } else { "Try another search." }, p)
+        return
+    }
+    if !resources {
+        for it in stacks {
+            if it.id != s.selected_item_id { continue }
+            penny.kit.panel(mut v, "detail", p) { mut v =>
+                let info = if it.durability is .Some(d) && d >= 0.0 { "Durability ${d.to_u64()}" } else { "" }
+                penny.kit.art_row(mut v, "info", s.art.image(display_art(s, it.template_id, it.name)), "${it.name} × ${it.quantity}", info, p) { mut v =>
+                    if !it.ventures {
+                        penny.kit.button(mut v, "move", if it.in_storage { "Move to backpack" } else { "Move to storage" }, .Primary, .Sm, p, .TransferSelectedItem)
+                    }
+                }
+                for i in 0..it.perks.len() { penny.kit.perk_slot_row(mut v, "perk_$i", it.perks[i], p) }
+            }
+        }
+    }
+    let (cols, w) = tile_columns(s, mut v, 142.0, 0.0)
+    tile_grid(mut v, "tiles", end - start, cols) { mut v, i =>
+        let it = stacks[start + i].clone()
+        penny.kit.art_tile(mut v, "stack_$i", s.art.image(display_art(s, it.template_id, it.name)), penny.kit.TileProps {
+            title: it.name.clone()
+            sub: "× ${penny.domain.format_commas(it.quantity)}"
+            tint: penny.kit.rarity_color(it.rarity)
+            transparent: resources
+            selected: !resources && it.id == s.selected_item_id
+        }, w, 168.0, if resources { .None } else { .Some(.SelectItem(it.id.clone())) })
+    }
+}

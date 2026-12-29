@@ -7,6 +7,8 @@ pub struct ParsedCampaign {
     pub items: Vec<penny.domain.StwItem>
     pub survivors: Vec<penny.domain.Survivor>
     pub loadouts: Vec<penny.domain.HeroLoadout>
+    pub gear: Vec<penny.domain.StwItem> = []
+    pub history: Vec<penny.domain.HistoryEntry> = []
     pub quests: Vec<penny.domain.QuestEntry>
     pub expeditions: Vec<penny.domain.Expedition>
     pub owned_llamas: Vec<penny.domain.OwnedLlama>
@@ -18,6 +20,9 @@ pub struct ParsedCampaign {
 /// Structured snapshot parsed from Epic's `common_core` MCP profile.
 @derive(Eq, Show)
 pub struct ParsedCommonCore {
+    pub founder_pack: u64 = 0
+    pub campaign_access: bool = false
+    pub tutorial_complete: bool = false
     pub vbucks: penny.domain.VbucksSummary
     pub gifts: penny.domain.GiftsSummary
 }
@@ -33,6 +38,12 @@ priv fn mcp_parse_json(raw_json: str) -> std.json.Value fails { Error } {
     } catch {
         e => fail Error.Decode { detail: "$e" }
     }
+}
+
+priv fn check_owner(profile: std.json.Value, account_id: str, expected: str) fails { Error } {
+    let who = mcp_str(profile, "accountId")
+    let kind = mcp_str(profile, "profileId")
+    if !who.is_empty() && who != account_id || !kind.is_empty() && kind != expected { fail Error.Decode { detail: "Unexpected account or profile" } }
 }
 
 priv fn mcp_str(obj: std.json.Value, key: str) -> str {
@@ -88,10 +99,40 @@ priv fn extract_mcp_profile(root: std.json.Value) -> Option<view std.json.Value>
 }
 
 /// Item names and rarities by lower-case template id, as `Name|Rarity|objective count`.
-pub struct ItemCatalog { pub entries: Map<str, str> = Map.new() }
+pub struct ItemCatalog {
+    pub ratings: Map<str, ItemRating> = Map.new()
+    pub entries: Map<str, str> = Map.new()
+    pub currency: Map<str, u64> = Map.new()
+}
+
+/// A deprecated evolution tier may still be in a profile. Only use a sibling of
+/// the same item and rarity for its name and portrait, never for its power curve.
+pub fn catalog_entry(entries: Map<str, str>, template_id: str) -> Option<str> {
+    let key = penny.domain.to_ascii_lower(template_id)
+    if entries.get_cloned(key) is .Some(value) { return .Some(value) }
+    // Starter recipes use the crafted material or ammunition portrait.
+    if key.starts_with("schematic:ingredient_") {
+        return entries.get_cloned(std.text.replace(key, "schematic:", "ingredient:"))
+    }
+    if key.starts_with("schematic:ammo_") {
+        return entries.get_cloned(std.text.replace(key, "schematic:ammo_", "ammo:ammodata"))
+    }
+    if key.starts_with("schematic:sid_") {
+        let weapon = std.text.replace(key, "schematic:sid_", "weapon:wid_")
+        if entries.get_cloned(weapon) is .Some(value) { return .Some(value) }
+    }
+    if !(key.starts_with("hero:") || key.starts_with("schematic:") || key.starts_with("weapon:")) { return .None }
+    let .Ok(tier) = try std.text.rsplit_once(key, "_t0") else { return .None }
+    if tier.after.len() != 1 || tier.after.byte(0) < '1' || tier.after.byte(0) > '6' { return .None }
+    let family = std.text.replace(tier.before, "_crystal", "_ore")
+    for n in 1..=5u64 {
+        if entries.get_cloned("${family}_t0$n") is .Some(value) { return .Some(value) }
+    }
+    .None
+}
 
 priv fn ItemCatalog.part(c: ItemCatalog, template_id: str, ix: u64) -> str {
-    let .Some(row) = c.entries.get_cloned(penny.domain.to_ascii_lower(template_id)) else { return "" }
+    let .Some(row) = catalog_entry(c.entries, template_id) else { return "" }
     let parts = std.text.split(row, "|")
     if ix < parts.len() { parts[ix].clone() } else { "" }
 }
@@ -178,9 +219,26 @@ priv fn infer_rarity_from_template(template_id: str) -> penny.domain.Rarity {
     .Common
 }
 
-priv fn estimate_item_power(rarity: penny.domain.Rarity, tier: u8, level: u64) -> u64 {
-    let r = penny.domain.survivor_base_rating(false, rarity, tier, level)
-    if r < 1 { 1 } else { r.to_u64() }
+@derive(std.Json)
+pub struct ItemRating {
+    @std.Json(rename: "FirstLevel")
+    pub first: u64
+    @std.Json(rename: "Ratings")
+    pub levels: Vec<f64>
+}
+
+/// The game's item ratings are indexed by family, rarity, evolution tier and level.
+pub fn ItemCatalog.power(c: ItemCatalog, template_id: str, level: u64) -> u64 {
+    let id = penny.domain.to_ascii_lower(template_id)
+    let family = if !id.starts_with("worker:") { "default" } else if id.contains("manager") { "leadsurvivor" } else { "survivor" }
+    let rarity = ""
+    for part in id.split("_") { if penny.domain.Rarity.from_code(part).is_some() { rarity = part.clone(); break } }
+    if rarity.is_empty() || !id.contains("_t0") { return 0 }
+    let tier = infer_tier_from_template(id)
+    let .Some(row) = c.ratings.get_view("$family/${rarity}_t0$tier") else { return 0 }
+    if row.levels.is_empty() { return 0 }
+    let index = if level > row.first { std.num.min<u64>(level - row.first, row.levels.len() - 1) } else { 0u64 }
+    (row.levels[index] + 0.5).to_u64()
 }
 
 priv fn squad_from_epic_id(squad_id: str) -> Option<penny.domain.SquadId> {
@@ -229,7 +287,8 @@ priv fn parse_perks_and_element(attrs: std.json.Value, names: ItemCatalog) -> (V
     let elem: Option<penny.domain.Element> = .None
     let is_legacy_item = mcp_bool(attrs, "refund_legacy_item", false)
 
-    if attrs.get_view("alterations") is .Some(alts) {
+    let key = if attrs.get_view("alterations") is .Some(rolls) && rolls.len() > 0 { "alterations" } else { "alterationDefinitions" }
+    if attrs.get_view(key) is .Some(alts) {
         for i in 0..alts.len() {
             if alts.at_view(i) is .Some(av) {
                 let raw = av.as_str() ?? ""
@@ -326,15 +385,26 @@ priv fn compute_slotted_fort(survivors: [penny.domain.Survivor]) -> penny.domain
     penny.domain.Fort { fortitude: fort_f, offense: fort_o, resistance: fort_r, tech: fort_t }
 }
 
-priv fn daily_quest_value(template_id: str) -> u64 {
-    let low = penny.domain.to_ascii_lower(template_id)
-    if low.contains("500") || low.contains("specialist_5") || low.contains("twine") {
-        130
-    } else if low.contains("mission_specialist") || low.contains("canny") {
-        90
-    } else {
-        80
+@derive(std.Json)
+priv struct QuestReward {
+    @std.Json(rename: "templateId")
+    item: str
+    quantity: u64
+}
+
+/// Use the same per-quest reward table as the Electron client, including SSDs and challenges.
+pub fn quest_currency(text: str) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    let entries = std.json.decode<Map<str, Vec<QuestReward>>>(text) ?? Map.new()
+    for id in entries.keys_view() {
+        let .Some(rows) = entries.get_view(id) else { continue }
+        let value: u64 = 0
+        for r in rows {
+            if penny.domain.to_ascii_lower(r.item) == "accountresource:currency_mtxswap" { value += r.quantity }
+        }
+        if value > 0 { out.insert(penny.domain.to_ascii_lower(id), value) }
     }
+    out
 }
 
 priv fn expedition_vehicle(template_id: str) -> str {
@@ -366,7 +436,11 @@ pub fn parse_campaign_profile(
         fail Error.Decode { detail: "Missing profileChanges[0].profile in campaign response" }
     }
 
+    check_owner(profile, account_id, "campaign")?
     let commander_level: u64 = 0
+    let matches_played: u64 = 0
+    let zones_completed: u64 = 0
+    let gold: u64 = 0
     let collection_book_level: u64 = 0
     let ventures_level: u64 = 0
     let research = penny.domain.ResearchLevels {}
@@ -374,11 +448,21 @@ pub fn parse_campaign_profile(
     let founder_tier = "Standard"
     let founder_rank: u64 = 0
     let pinned_quests: Vec<str> = []
+    let history: Vec<penny.domain.HistoryEntry> = []
     let completed_alert_guids: Vec<str> = []
 
     if profile.get_view("stats") is .Some(stats) {
         if stats.get_view("attributes") is .Some(attrs) {
             commander_level = mcp_u64(attrs, "level", 0)
+            matches_played = mcp_u64(attrs, "matches_played", 0)
+            if attrs.get_view("gameplay_stats") is .Some(stats) {
+                for i in 0..stats.len() {
+                    if stats.at_view(i) is .Some(stat) && mcp_str(stat, "statName") == "zonescompleted" {
+                        zones_completed = mcp_u64(stat, "statValue", 0)
+                        break
+                    }
+                }
+            }
             selected_loadout_id = mcp_str(attrs, "selected_hero_loadout")
             ventures_level = mcp_u64(attrs, "ventures_level", 0)
 
@@ -408,7 +492,12 @@ pub fn parse_campaign_profile(
                     for i in 0..claims.len() {
                         if claims.at_view(i) is .Some(c) {
                             let guid = mcp_str(c, "missionAlertId")
-                            if !guid.is_empty() { completed_alert_guids.push(move guid) }
+                            if !guid.is_empty() && !completed_alert_guids.contains(guid) {
+                                history.push(penny.domain.HistoryEntry {
+                                    alert_id: guid.clone(), title: "Mission alert", detail: "Rewards claimed", timestamp: mcp_str(c, "redemptionDateUtc")
+                                })
+                                completed_alert_guids.push(move guid)
+                            }
                         }
                     }
                 }
@@ -417,6 +506,7 @@ pub fn parse_campaign_profile(
     }
 
     // Pass 1: build lookup maps for heroes and team perks, plus scan items.
+    let gear: Vec<penny.domain.StwItem> = []
     let hero_refs: Map<str, HeroRef> = Map.new()
     let team_perk_refs: Map<str, str> = Map.new()
     let llama_counts: Map<str, u64> = Map.new()
@@ -444,8 +534,13 @@ pub fn parse_campaign_profile(
                             name: names.name(tpl)
                             rarity: infer_rarity_from_template(tpl)
                         })
-                    } else if tpl.starts_with("TeamPerk:") {
-                        team_perk_refs.insert(item_id.clone(), names.name(tpl))
+                    } else if tpl.starts_with("TeamPerk:") || tpl.starts_with("Gadget:") {
+                        let perk = tpl.starts_with("TeamPerk:")
+                        if perk { team_perk_refs.insert(item_id.clone(), names.name(tpl)) }
+                        let id = if perk { item_id.clone() } else { tpl.clone() }
+                        if !gear.any({ it => it.id == id }) {
+                            gear.push(penny.domain.StwItem { id, template_id: tpl.clone(), name: names.name(tpl), kind: .Resource, rarity: .Rare, power_level: 0 })
+                        }
                     } else {
                         // Every founder has the token; the reward quests name the edition.
                         let (tier, rank): (str, u64) = match tpl {
@@ -472,6 +567,8 @@ pub fn parse_campaign_profile(
                     if tpl.is_empty() { continue }
                     let qty = mcp_u64(val, "quantity", 1)
                     let low_tpl = penny.domain.to_ascii_lower(tpl)
+
+                    if low_tpl == "accountresource:eventcurrency_scaling" { gold += qty }
 
                     // XP Boosts.
                     if low_tpl == "consumableaccountitem:smallxpboost" {
@@ -506,14 +603,12 @@ pub fn parse_campaign_profile(
                         let gadgets: Vec<str> = []
 
                         if val.get_view("attributes") is .Some(attrs) {
-                            let raw_idx = mcp_u64(attrs, "loadout_index", 0)
-                            if raw_idx > 0 && raw_idx < 255 { idx = raw_idx.to_u8() }
                             let raw_name = mcp_str(attrs, "loadout_name").trim()
                             if !raw_name.is_empty() { name = raw_name }
 
                             let tp_ref = mcp_str(attrs, "team_perk")
                             if !tp_ref.is_empty() {
-                                team_perk = team_perk_refs.get_cloned(tp_ref) ?? names.name(tp_ref)
+                                team_perk = team_perk_refs.get_cloned(tp_ref) ?? if tp_ref.contains(":") { names.name(tp_ref) } else { "" }
                             }
 
                             if attrs.get_view("crew_members") is .Some(crew) {
@@ -522,8 +617,6 @@ pub fn parse_campaign_profile(
                                     if hero_refs.get_view(cmd_id) is .Some(hr) {
                                         commander_name = hr.name.clone()
                                         commander_rarity = hr.rarity
-                                    } else {
-                                        commander_name = cmd_id.clone()
                                     }
                                 }
                                 let follower_keys: [str; 5] = [
@@ -533,23 +626,24 @@ pub fn parse_campaign_profile(
                                     "followerslot4",
                                     "followerslot5",
                                 ]
-                                for fk in follower_keys {
-                                    let fid = mcp_str(crew, fk)
-                                    if !fid.is_empty() {
-                                        if hero_refs.get_view(fid) is .Some(hr) {
-                                            support.push(hr.name.clone())
-                                        } else {
-                                            support.push(fid.clone())
-                                        }
+                                for slot in 0..5u64 {
+                                    let fid = mcp_str(crew, follower_keys[slot])
+                                    if hero_refs.get_view(fid) is .Some(hr) {
+                                        for _ in support.len()..slot { support.push("") }
+                                        support.push(hr.name.clone())
                                     }
                                 }
                             }
 
                             if attrs.get_view("gadgets") is .Some(g_arr) {
-                                for g_i in 0..g_arr.len() {
+                                for g_i in 0..std.num.min<u64>(g_arr.len(), 2) {
                                     if g_arr.at_view(g_i) is .Some(g_obj) {
                                         let g_tpl = mcp_str(g_obj, "gadget")
                                         if !g_tpl.is_empty() {
+                                            if g_tpl.starts_with("Gadget:") && !gear.any({ it => it.id == g_tpl }) {
+                                                gear.push(penny.domain.StwItem { id: g_tpl.clone(), template_id: g_tpl.clone(), name: names.name(g_tpl), kind: .Resource, rarity: .Rare, power_level: 0 })
+                                            }
+                                            if gadgets.len() < g_i { gadgets.push("") }
                                             gadgets.push(names.name(g_tpl))
                                         }
                                     }
@@ -558,6 +652,7 @@ pub fn parse_campaign_profile(
                         }
 
                         loadouts.push(penny.domain.HeroLoadout {
+                            members: if val.get_view("attributes") is .Some(a) { loadout_contents(a, items_obj) } else { Map.new() }
                             id: item_id.clone()
                             index: idx
                             name
@@ -577,6 +672,13 @@ pub fn parse_campaign_profile(
                             mcp_str(attrs, "quest_state")
                         } else {
                             "Active"
+                        }
+                        if state == "Claimed" || state == "Completed" {
+                            let timestamp = if val.get_view("attributes") is .Some(a) { mcp_str(a, "last_state_change_time") } else { "" }
+                            let title = names.name(tpl)
+                            if title != "(Hidden)" {
+                                history.push(penny.domain.HistoryEntry { template_id: low_tpl.clone(), timestamp, title, detail: state.clone() })
+                            }
                         }
                         if state == "Claimed" { continue }
                         // Epic tracks internal steps as quests too; the game never shows them.
@@ -604,9 +706,9 @@ pub fn parse_campaign_profile(
                         } else {
                             "Campaign"
                         }
-                        let daily_amt = if is_daily { daily_quest_value(tpl) } else { 0u64 }
-                        let vbucks_rew = if is_daily && founder_tier != "Standard" { daily_amt } else { 0u64 }
-                        let xray_rew = if is_daily { daily_amt } else { 0u64 }
+                        let daily_amt = names.currency.get_cloned(low_tpl) ?? 0
+                        let vbucks_rew = if founder_tier != "Standard" { daily_amt } else { 0u64 }
+                        let xray_rew = daily_amt
 
                         quests.push(penny.domain.QuestEntry {
                             id: item_id.clone()
@@ -695,12 +797,14 @@ pub fn parse_campaign_profile(
                             }
                         }
 
-                        let rating = penny.domain.survivor_base_rating(is_lead, rarity, tier, level)
+                        let lookup = names.power(tpl, level)
+                        let rating = if lookup > 0 { lookup.to_i64() } else { penny.domain.survivor_base_rating(is_lead, rarity, tier, level) }
                         let s_name = names.name(tpl)
                         survivors.push(penny.domain.Survivor {
                             item_id: item_id.clone()
                             name: s_name.clone()
                             template_id: tpl.clone()
+                            portrait: if val.get_view("attributes") is .Some(a) { mcp_str(a, "portrait") } else { "" }
                             is_lead
                             rarity
                             tier
@@ -755,7 +859,7 @@ pub fn parse_campaign_profile(
                             rarity
                             tier
                             level
-                            power_level: estimate_item_power(rarity, tier, level)
+                            power_level: names.power(tpl, level)
                             quantity: qty
                             favourite
                             element: elem
@@ -812,6 +916,9 @@ pub fn parse_campaign_profile(
         account_id: account_id.clone()
         display_name: display_name.clone()
         commander_level
+        matches_played
+        zones_completed
+        gold
         power_level
         collection_book_level
         ventures_level
@@ -826,7 +933,9 @@ pub fn parse_campaign_profile(
         commander
         items: move items
         survivors: move survivors
+        gear: move gear
         loadouts: move loadouts
+        history: move history
         quests: move quests
         expeditions: move expeditions
         owned_llamas: move owned_llamas
@@ -855,6 +964,10 @@ pub fn parse_common_core_profile(account_id: str, raw_json: str) -> ParsedCommon
     }
 
     let total: u64 = 0
+    check_owner(profile, account_id, "common_core")?
+    let founder_pack: u64 = 0
+    let campaign_access = false
+    let tutorial_complete = false
     let w_shared: u64 = 0
     let w_pc: u64 = 0
     let w_psn: u64 = 0
@@ -869,7 +982,14 @@ pub fn parse_common_core_profile(account_id: str, raw_json: str) -> ParsedCommon
                 for i in 0..n {
                     let val = values.get(i)
                     let tpl = mcp_str(val, "templateId")
-                    if !tpl.starts_with("Currency:") { continue }
+                    let key = penny.domain.to_ascii_lower(tpl)
+                    if key == "token:campaignaccess" { campaign_access = true }
+                    if key == "token:campaigntutorialcomplete" { tutorial_complete = true }
+                    if key.starts_with("token:founderspack_") {
+                        let tier = std.num.parse_u64(key["token:founderspack_".len()..]) ?? 0
+                        if tier >= 1 && tier <= 5 { founder_pack = std.num.max<u64>(founder_pack, tier) }
+                    }
+                    if !key.starts_with("currency:mtx") { continue }
                     let qty = mcp_u64(val, "quantity", 0)
                     total += qty
                     if qty == 0 { continue }
@@ -918,8 +1038,8 @@ pub fn parse_common_core_profile(account_id: str, raw_json: str) -> ParsedCommon
         if stats.get_view("attributes") is .Some(attrs) {
             gifting_enabled = mcp_bool(attrs, "allowed_to_send_gifts", true)
             if attrs.get_view("gift_history") is .Some(gh) {
-                sent_total = mcp_u64(gh, "num_sent", 0)
-                received_total = mcp_u64(gh, "num_received", 0)
+                sent_total = mcp_u64(gh, "num_sent", if gh.get_view("sentTo") is .Some(v) { v.len() } else { 0 })
+                received_total = mcp_u64(gh, "num_received", if gh.get_view("receivedFrom") is .Some(v) { v.len() } else { 0 })
                 let rem = mcp_u64(gh, "num_gifts_remaining", 5)
                 remaining_today = penny.domain.clamp_u64(rem, 0, 5).to_u8()
             }
@@ -927,6 +1047,9 @@ pub fn parse_common_core_profile(account_id: str, raw_json: str) -> ParsedCommon
     }
 
     ParsedCommonCore {
+        founder_pack
+        campaign_access
+        tutorial_complete
         vbucks: penny.domain.VbucksSummary {
             account_id: account_id.clone()
             total
@@ -944,11 +1067,26 @@ pub fn parse_common_core_profile(account_id: str, raw_json: str) -> ParsedCommon
 
 /// Parses Epic's `outpost0` (Storm Shield storage) or `theater0` (backpack) MCP profile.
 pub fn parse_storage_profile(raw_json: str, in_storage: bool, names: ItemCatalog) -> Vec<penny.domain.StwItem> fails { Error } {
-    let root = mcp_parse_json(raw_json)?
-    let .Some(profile) = extract_mcp_profile(root) else {
-        fail Error.Decode { detail: "Missing profileChanges[0].profile in storage response" }
-    }
+    parse_world_inventory(raw_json, "", if in_storage { .Outpost0 } else { .Theater0 }, names)?
+}
 
+/// Keep the three inventories separate, even when Epic returns several profile changes.
+pub fn parse_world_inventory(raw_json: str, account: str, kind: McpProfile, names: ItemCatalog) -> Vec<penny.domain.StwItem> fails { Error } {
+    let root = mcp_parse_json(raw_json)?
+    if root.get_view("profileChanges") is .Some(changes) {
+        for i in 0..changes.len() {
+            let .Some(change) = changes.at_view(i) else { continue }
+            let .Some(profile) = change.get_view("profile") else { continue }
+            if !account.is_empty() && (mcp_str(profile, "profileId") != kind.id() || mcp_str(profile, "accountId") != account) { continue }
+            if profile.get_view("items") is .Some(.Object { .. }) {
+                return world_stacks(profile, kind is .Outpost0, kind is .Theater2, names)
+            }
+        }
+    }
+    fail Error.Decode { detail: "Missing or mismatched inventory" }
+}
+
+priv fn world_stacks(profile: std.json.Value, in_storage: bool, ventures: bool, names: ItemCatalog) -> Vec<penny.domain.StwItem> {
     let out: Vec<penny.domain.StwItem> = []
     if profile.get_view("items") is .Some(items_obj) {
         match items_obj {
@@ -959,10 +1097,13 @@ pub fn parse_storage_profile(raw_json: str, in_storage: bool, names: ItemCatalog
                     let val = values.get(i)
                     let tpl = mcp_str(val, "templateId")
                     if tpl.is_empty() { continue }
+                    let low = penny.domain.to_ascii_lower(tpl)
+                    if !in_storage && (low == "weapon:edittool" || low.starts_with("weapon:buildingitemdata_")) { continue }
                     let kind = item_kind_from_template(tpl) ?? penny.domain.ItemKind.Resource
                     let rarity = infer_rarity_from_template(tpl)
                     let tier = infer_tier_from_template(tpl)
                     let qty = mcp_u64(val, "quantity", 1)
+                    if qty == 0 { continue }
                     let level: u64 = 1
                     let favourite = false
                     let perks: Vec<penny.domain.PerkSlot> = []
@@ -984,12 +1125,14 @@ pub fn parse_storage_profile(raw_json: str, in_storage: bool, names: ItemCatalog
                         rarity
                         tier
                         level
-                        power_level: estimate_item_power(rarity, tier, level)
+                        power_level: names.power(tpl, level)
                         quantity: qty
                         favourite
                         element: elem
                         perks: move perks
                         in_storage
+                        ventures
+                        durability: if val.get_view("attributes") is .Some(a) && a.get_view("durability").is_some() { .Some(mcp_f64(a, "durability", 0.0)) } else { .None }
                     })
                 }
             }

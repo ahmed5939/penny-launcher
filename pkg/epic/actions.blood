@@ -70,7 +70,7 @@ pub fn recycle_item(id: str, token: str, item_id: str) needs { http.Client } fai
 /// Raises an item to `level` within its tier.
 pub fn level_item(id: str, token: str, item_id: str, level: u64) needs { http.Client } fails { NotDone } {
     let _ = change(id, token, .UpgradeItemBulk, .Campaign, std.json.encode(UpgradeTo { id: item_id.clone(), level }))?
-    let .Some(it) = confirm(id, token)?.find(item_id) else { return }
+    let .Some(it) = confirm(id, token)?.find(item_id) else { fail refuse("Could not find the upgraded item. Refresh your inventory.") }
     if it.level < level { fail refuse("Epic did not raise its level.") }
 }
 
@@ -97,7 +97,18 @@ priv struct Moves { @std.Json(rename: "transferOperations") moves: Vec<Move> }
 
 /// Moves a whole stack between the backpack and Storm Shield storage.
 pub fn transfer_item(id: str, token: str, item_id: str, quantity: u64, to_storage: bool) needs { http.Client } fails { NotDone } {
+    let source = if to_storage { McpProfile.Theater0 } else { McpProfile.Outpost0 }
+    let raw = try { mcp_call(id, token, .QueryProfile, source, "{}")? } catch { e => fail read_failed(e) }
+    let before = try { parse_world_inventory(raw, id, source, ItemCatalog {})? } catch { _ => fail refuse("Cannot check this inventory. Refresh before moving items.") }
+    if quantity == 0 || !before.any({ it => it.id == item_id && it.quantity == quantity }) {
+        fail refuse("This stack has changed. Refresh before moving it.")
+    }
     let _ = change(id, token, .StorageTransfer, .Theater0, std.json.encode(Moves { moves: [Move { id: item_id.clone(), quantity, to_storage }] }))?
+    let remaining = try {
+        let result = mcp_call(id, token, .QueryProfile, source, "{}")?
+        parse_world_inventory(result, id, source, ItemCatalog {})?
+    } catch { _ => fail refuse("Could not confirm the transfer. Refresh both inventories before trying again.") }
+    if remaining.any({ it => it.id == item_id }) { fail refuse("Epic still reports this stack in its original inventory.") }
 }
 
 @derive(std.Json)
@@ -105,6 +116,7 @@ priv struct Loadout { @std.Json(rename: "selectedLoadout") id: str }
 
 pub fn use_loadout(id: str, token: str, loadout_id: str) needs { http.Client } fails { NotDone } {
     let _ = change(id, token, .SetActiveHeroLoadout, .Campaign, std.json.encode(Loadout { id: loadout_id.clone() }))?
+    if confirm(id, token)?.active_loadout != loadout_id { fail refuse("Epic has not confirmed this loadout. Refresh your heroes.") }
 }
 
 // ── Quests ─────────────────────────────────────────────────────────────────
@@ -292,7 +304,10 @@ pub fn claim_free_llamas(id: str, token: str, ceiling: penny.domain.RecycleCeili
     for (offer, limit) in offers {
         let .Some(taken) = taken_today(core, offer) else { continue }
         for _ in taken..std.num.max<u64>(limit, taken) {
-            let _ = try mcp_call(id, token, .PopulatePrerolledOffers, .Campaign, "{}")
+            if (try mcp_call(id, token, .PopulatePrerolledOffers, .Campaign, "{}")) is .Err(e) {
+                if e is .Unauthorized { .. } { haul.trouble = e.describe(); return haul }
+                // Some storefronts have no preroll. The purchase request still requires a price of zero.
+            }
             let before = fresh_inventory(id, token)?
             match try change(id, token, .PurchaseCatalogEntry, .CommonCore, std.json.encode(Purchase { offer: offer.clone() })) {
                 .Ok(answer) => {
@@ -335,7 +350,9 @@ pub fn claim_mission_rewards(id: str, token: str) -> Haul needs { http.Client } 
     if inv.pending_alert_rewards > 0 { note_claim(try change(id, token, .ClaimMissionAlertRewards, .Campaign, "{}"), mut haul) }
     if inv.pending_difficulty_rewards > 0 { note_claim(try change(id, token, .ClaimDifficultyIncreaseRewards, .Campaign, "{}"), mut haul) }
     // Redeems battle pass XP; there is often none, which is not a failure.
-    let _ = try change(id, token, .RedeemStwAccoladeTokens, .Athena, "{}")
+    if (try mcp_call(id, token, .RedeemStwAccoladeTokens, .Athena, "{}")) is .Err(e) {
+        if !(e is .BadStatus { status: 400, .. }) && haul.trouble.is_empty() { haul.trouble = e.describe() }
+    }
     haul
 }
 
@@ -356,18 +373,8 @@ pub fn is_in_match(answer: str) -> bool {
 
 // ── Codes, friends and agreements ──────────────────────────────────────────
 
-@derive(std.Json)
-priv struct Terminal { command: str }
-
-/// Sends a lobby terminal code once and says what came of it.
-pub fn send_terminal_code(id: str, token: str, code: str) -> str needs { http.Client } fails { NotDone } {
-    let answer = change(id, token, .ExecuteTerminalCommand, .Athena, std.json.encode(Terminal { command: code.clone() }))?
-    let .Some(result) = find_notification(answer, "terminalCommandResult") else { return "Epic took the code but did not say what it did" }
-    if !mcp_bool(result, "rewardGranted", false) { return "No reward. The code may be wrong or already used" }
-    "Reward granted"
-}
-
 pub fn redeem_code(id: str, token: str, code: str) needs { http.Client } fails { NotDone } {
+    if code.is_empty() { fail refuse("Enter a code first.") }
     for b in std.bytes.of_str(code) {
         let ok = (b >= 0x30u8 && b <= 0x39u8) || (b >= 0x41u8 && b <= 0x5au8) || (b >= 0x61u8 && b <= 0x7au8) || b == 0x2du8
         if !ok { fail refuse("A code has only letters, numbers and dashes.") }
@@ -413,6 +420,11 @@ pub fn send_friend_request(id: str, token: str, typed: str) -> Player needs { ht
     let who = find_player(token, typed)?
     if who.id == id { fail refuse("That is your own account.") }
     if (try add_friend(token, id, who.id)) is .Err(e) { fail blame(e) }
+    let after = try { parse_friends_summary(fetch_friends_summary(token, id)?)? }
+        catch { _ => fail refuse("Epic accepted the request. Refresh Friends to check the result.") }
+    if !after.any({ f => f.account_id == who.id && f.relation is .Friend | .Outgoing }) {
+        fail refuse("The friend request has not appeared yet. Refresh Friends before trying again.")
+    }
     who
 }
 
@@ -436,4 +448,63 @@ pub fn pending_agreement(token: str) -> Option<(str, str)> needs { http.Client }
             .Some((want.action, page))
         }
     }
+}
+
+@derive(std.Json)
+priv struct SquadMoves {
+    @std.Json(rename: "characterIds") members: Vec<str> = []
+    @std.Json(rename: "squadIds") squads: Vec<str> = []
+    @std.Json(rename: "slotIndices") slots: Vec<u8> = []
+}
+
+priv fn squad_moves(before: Inventory, plan: Vec<penny.domain.SquadAssignment>) -> SquadMoves fails { NotDone } {
+    let moves = SquadMoves {}
+    let people: Set<str> = Set.new()
+    let positions: Set<str> = Set.new()
+    for slot in plan {
+        let squad = slot.squad.epic_id()
+        if slot.slot >= 8 || people.contains(slot.item_id) || positions.contains("$squad/${slot.slot}") { fail refuse("Duplicate or invalid squad position.") }
+        people.insert(slot.item_id.clone())
+        positions.insert("$squad/${slot.slot}")
+        let .Some(worker) = before.find(slot.item_id) else { fail refuse("This lineup includes a survivor you no longer own.") }
+        let template = penny.domain.to_ascii_lower(worker.template_id)
+        if !template.starts_with("worker:") || (slot.slot == 0) != template.contains("manager") { fail refuse("Check the leads and supports in this lineup.") }
+        if penny.domain.to_ascii_lower(worker.squad_id) == penny.domain.to_ascii_lower(squad) && worker.squad_slot == slot.slot.to_i64() { continue }
+        moves.members.push(slot.item_id.clone())
+        moves.squads.push(squad)
+        moves.slots.push(slot.slot)
+    }
+    moves
+}
+
+pub fn apply_squads(id: str, token: str, plan: Vec<penny.domain.SquadAssignment>) needs { http.Client } fails { NotDone } {
+    let changes = squad_moves(fresh_inventory(id, token)?, plan)?
+    if changes.members.is_empty() { return }
+    let _ = change(id, token, .AssignWorkerToSquadBatch, .Campaign, std.json.encode(changes))?
+    let remaining = squad_moves(confirm(id, token)?, plan)?
+    if !remaining.members.is_empty() { fail refuse("Some survivors are still in different slots. Refresh your squads.") }
+}
+
+@derive(Copy, Eq, Show)
+pub enum FriendChange { Accept, Remove, Block, Unblock }
+
+pub fn change_friend(id: str, token: str, other: str, op: FriendChange) needs { http.Client } fails { NotDone } {
+    if !is_account_id(other) || other == id { fail refuse("Choose another Epic player.") }
+    let url = "$FRIENDS_BASE/$id/blocklist/$other"
+    try {
+        match op {
+            .Accept => { let _ = add_friend(token, id, other)? }
+            .Remove => remove_friend(token, id, other)?
+            .Block => { let _ = post_json_bearer(url, token, "{}")? }
+            .Unblock => { let _ = delete_bearer(url, token)? }
+        }
+    } catch { e => fail blame(e) }
+    let after = try { parse_friends_summary(fetch_friends_summary(token, id)?)? }
+        catch { _ => fail refuse("Epic accepted the change. Refresh Friends to check the result.") }
+    let found = after.any { f => f.account_id == other && match op {
+        .Accept => f.relation is .Friend
+        .Remove => !(f.relation is .Blocked)
+        .Block | .Unblock => f.relation is .Blocked
+    } }
+    if found != (op is .Accept | .Block) { fail refuse("Epic has not confirmed the change. Refresh Friends.") }
 }

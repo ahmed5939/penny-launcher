@@ -1,0 +1,189 @@
+namespace penny
+
+priv struct PresenceIntent {
+    version: u64
+    account: Option<penny.domain.Account> = .None
+    text: str = ""
+    away: bool = false
+    minutes: u64 = 0
+}
+
+priv struct PresenceResult {
+    version: u64
+    active: bool
+    waiting: bool = false
+    note: str
+}
+
+priv fn presence_text(p: penny.domain.CustomPresence) -> str {
+    let text = p.message.trim()
+    let activity = p.playlist.trim()
+    if activity.is_empty() || activity == text { text } else if text.is_empty() { activity } else { "$text · $activity" }
+}
+
+priv fn stop_presence(mut s: AppState) {
+    if !s.presence.active && !s.presence_waiting { return }
+    s.presence_version += 1
+    s.presence_intent = .Some(PresenceIntent { version: s.presence_version })
+    s.presence_waiting = false
+    s.presence.active = false
+    s.presence_sent = ""
+}
+
+priv fn start_presence(mut s: AppState) {
+    if s.presence_waiting || !(s.route is .Presence) { return }
+    let .Some(account) = s.primary_account() else { return }
+    let text = presence_text(s.presence)
+    if !penny.epic.valid_presence(text) {
+        notify(mut s, .Warning, "Use a single line of 1 to 128 bytes for the status and activity together.")
+        return
+    }
+    s.presence_version += 1
+    s.presence_waiting = true
+    s.presence_intent = .Some(PresenceIntent { version: s.presence_version, account: .Some(account), text, minutes: s.presence_minutes, away: s.presence.status is .Away })
+}
+
+priv fn show_presence(mut s: AppState, result: PresenceResult) {
+    if result.version != s.presence_version { return }
+    s.presence_waiting = result.waiting
+    s.presence.active = result.active
+    s.presence_sent = if result.active { result.note.clone() } else { "" }
+    if !result.active && !result.note.is_empty() { notify(mut s, if result.waiting { .Accent } else { .Warning }, result.note.clone()) }
+}
+
+priv enum PresenceExit {
+    Next(PresenceIntent)
+    End(str)
+    Renew
+    Retry
+}
+
+priv fn expired_presence(stop_at: i64) -> bool needs { std.sys.Clock } {
+    stop_at > 0 && std.sys.Clock.wall().ns >= stop_at
+}
+
+priv fn reconnect_delay(attempt: u64) -> u64 {
+    let seconds: [u64; 5] = [1, 2, 4, 8, 16]
+    seconds[std.num.min<u64>(attempt, 4)]
+}
+
+/// At most one account can publish. A newer request interrupts even a reconnect delay.
+priv fn run_presence(commands: std.sync.Channel<PresenceIntent>, updates: std.sync.Channel<PresenceResult>)
+    needs { http.Client, http.HostLookup, penny.secrets.Store, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Process }
+{
+    let pending: Option<PresenceIntent> = .None
+    loop {
+        let intent = match move std.mem.replace(mut pending, .None) {
+            .Some(next) => move next
+            .None => match try commands.recv() { .Ok(next) => next.clone(), .Err(_) => return }
+        }
+        let .Some(account) = intent.account else { continue }
+        let version = intent.version
+        let tokens = penny.epic.TokenCache.new()
+        let stop_at: i64 = if intent.minutes == 0 { 0 } else { std.sys.Clock.wall().ns + intent.minutes.to_i64() * 60_000_000_000 }
+        let attempt: u64 = 0
+        loop {
+            if commands.try_recv() is .Ok(newer) { pending = .Some(newer.clone()); break }
+            let began = std.sys.Clock.now()
+            let outcome = presence_once(commands, updates, intent, account, mut tokens, stop_at)
+            match move outcome {
+                .Next(next) => { pending = .Some(next.clone()); break }
+                .End(note) => { let _ = updates.try_send(PresenceResult { version, active: false, note }); break }
+                .Renew => {
+                    attempt = 0
+                    let _ = updates.try_send(PresenceResult { version, active: false, waiting: true, note: "" })
+                }
+                .Retry => {
+                    if std.sys.Clock.now() > began + 60_000_000_000 { attempt = 0 }
+                    if attempt >= 5 {
+                        let _ = updates.try_send(PresenceResult { version, active: false, note: "Could not reconnect to Epic presence. Try again later." })
+                        break
+                    }
+                    let _ = updates.try_send(PresenceResult { version, active: false, waiting: true, note: if attempt == 0 { "Reconnecting to Epic presence…" } else { "" } })
+                    for _ in 0..(reconnect_delay(attempt)*10) {
+                        if commands.try_recv() is .Ok(newer) { pending = .Some(newer.clone()); break }
+                        if expired_presence(stop_at) { break }
+                        std.time.sleep(std.time.millis(100))
+                    }
+                    if pending.is_some() { break }
+                    attempt += 1
+                }
+            }
+        }
+    }
+}
+
+priv fn presence_once(commands: std.sync.Channel<PresenceIntent>, updates: std.sync.Channel<PresenceResult>, intent: PresenceIntent, account: penny.domain.Account, mut tokens: penny.epic.TokenCache, stop_at: i64) -> PresenceExit
+    needs { http.Client, http.HostLookup, penny.secrets.Store, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Env, std.sys.Process }
+{
+    if expired_presence(stop_at) { return .End("Presence timer ended.") }
+    if penny.platform.game_running() { return .End("Presence stopped because Fortnite is running.") }
+    if commands.try_recv() is .Ok(newer) { return .Next(newer.clone()) }
+    let token = match try access_token(account, mut tokens) {
+        .Ok(t) => t.clone()
+        .Err(e) => if e.sign_in_again { return .End("Sign in again to set your presence.") } else { return .Retry }
+    }
+    if commands.try_recv() is .Ok(newer) { return .Next(newer.clone()) }
+    let grant = match try penny.epic.presence_grant(account.id, token) {
+        .Ok(g) => g.clone()
+        .Err(.Unauthorized { .. }) => { tokens.invalidate(account.id); return .Retry }
+        .Err(.Network { .. }) => return .Retry
+        .Err(_) => return .End("Epic did not authorize presence for this account.")
+    }
+    if commands.try_recv() is .Ok(newer) { return .Next(newer.clone()) }
+    let headers: [(str, str); 3] = [("Authorization", "Bearer ${grant.access}"), ("Epic-Connect-Protocol", "stomp"), ("Epic-Connect-Device-Id", " ")]
+    let .Ok(conn) = try http.WsConn.connect(penny.epic.CONNECT_WS_URL, headers, .Some("v12.stomp"), http.WsDialConfig { client: http.WsClientConfig { max_message_bytes: 1048576 } }) else { return .Retry }
+    let renew = std.sys.Clock.wall().ns + grant.renew_after * 1_000_000_000
+    let result = try publish_until_stopped(mut conn, commands, updates, intent, account.id, grant.access, stop_at, renew)
+    http.WsConn.abort(move conn)
+    match move result { .Ok(exit) => move exit, .Err(_) => .Retry }
+}
+
+@derive(Copy)
+priv struct Disconnected {}
+
+priv fn publish_until_stopped(mut conn: http.WsConn, commands: std.sync.Channel<PresenceIntent>, updates: std.sync.Channel<PresenceResult>, intent: PresenceIntent, id: str, eas: str, stop_at: i64, renew: i64) -> PresenceExit
+    needs { http.Client, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Process } fails { Disconnected }
+{
+    let began = std.sys.Clock.now()
+    if (try conn.send_text("CONNECT\naccept-version:1.0,1.1,1.2\nheart-beat:30000,0\n\n\0", began + 5_000_000_000)).is_err() { fail Disconnected {} }
+    let active = false
+    let ping = began
+    let pong = began
+    let checked = began
+    loop {
+        if commands.try_recv() is .Ok(newer) { return .Next(newer.clone()) }
+        let now = std.sys.Clock.now()
+        if expired_presence(stop_at) { return .End("Presence timer ended.") }
+        if expired_presence(renew) { return .Renew }
+        if now > checked + 10_000_000_000 {
+            if penny.platform.game_running() { return .End("Presence stopped because Fortnite is running.") }
+            checked = now
+        }
+        if !active && now > began + 15_000_000_000 || now > pong + 65_000_000_000 { fail Disconnected {} }
+        if now >= ping + 25_000_000_000 {
+            if (try conn.send_text("\n", now + 5_000_000_000)).is_err() || (try conn.send_ping([], now + 5_000_000_000)).is_err() { fail Disconnected {} }
+            ping = now
+        }
+        match try conn.next_event(now + 500_000_000) {
+            .Err(.Transport(.Timeout {})) => continue
+            .Err(_) | .Ok(.None) | .Ok(.Some(.Closed(_))) => fail Disconnected {}
+            .Ok(.Some(.Pong(_))) => pong = now
+            .Ok(.Some(.Message(.Text(frame)))) => {
+                if frame.starts_with("ERROR") { fail Disconnected {} }
+                if active { continue }
+                if frame.starts_with("CONNECTED") {
+                    if (try conn.send_text(penny.epic.stomp_subscribe_frame("0", "launcher"), now + 5_000_000_000)).is_err() { fail Disconnected {} }
+                } else if penny.epic.presence_connection(frame) is .Some(connection) {
+                    if penny.platform.game_running() { return .End("Presence stopped because Fortnite is running.") }
+                    if commands.try_recv() is .Ok(newer) { return .Next(newer.clone()) }
+                    if expired_presence(stop_at) { return .End("Presence timer ended.") }
+                    if (try penny.epic.publish_presence(penny.epic.PresenceUpdate { id: id.clone(), token: eas.clone(), connection, text: intent.text.clone(), away: intent.away })).is_err() { fail Disconnected {} }
+                    active = true
+                    let _ = updates.try_send(PresenceResult { version: intent.version, active: true, note: intent.text.clone() })
+                }
+            }
+            _ => {}
+        }
+    }
+}

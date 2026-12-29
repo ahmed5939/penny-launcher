@@ -51,6 +51,8 @@ pub struct StwItem {
     pub element: Option<Element> = .None
     pub perks: Vec<PerkSlot> = []
     pub in_storage: bool = false
+    pub ventures: bool = false
+    pub durability: Option<f64> = .None
 }
 
 /// Valid tier cap for a given tier (1..=5: 10, 20, 30, 40, 50; supercharged up to 60).
@@ -89,6 +91,9 @@ pub struct CommanderProfile {
     pub account_id: str
     pub display_name: str
     pub commander_level: u64 = 0
+    pub matches_played: u64 = 0
+    pub zones_completed: u64 = 0
+    pub gold: u64 = 0
     pub power_level: f64 = 1.0
     pub collection_book_level: u64 = 0
     pub ventures_level: u64 = 0
@@ -102,6 +107,7 @@ pub struct CommanderProfile {
 /// Hero loadout configuration (Commander + Team Perk + 5 Support + 2 Gadgets).
 @derive(Eq, Show, std.Json)
 pub struct HeroLoadout {
+    pub members: Map<str, str> = Map.new()
     pub id: str = ""
     pub index: u8
     pub name: str
@@ -289,7 +295,7 @@ pub struct QuestEntry {
 @derive(Copy, Eq, Show, std.Json)
 pub struct DailyRerollPolicy {
     pub enabled: bool = false
-    pub min_vbucks: u64 = 90
+    pub min_vbucks: u64 = 150
     pub keep_easy_eliminations: bool = true
     pub run_client_quest_login: bool = true
 }
@@ -302,7 +308,7 @@ pub fn choose_daily_reroll(quests: [QuestEntry], policy: DailyRerollPolicy) -> O
     for q in quests {
         if !q.is_daily { continue }
         let value = if q.vbucks_reward > 0 { q.vbucks_reward } else { q.xray_tickets_reward }
-        if value < policy.min_vbucks && value < lowest_value {
+        if value > 0 && value < policy.min_vbucks && value < lowest_value {
             lowest_value = value
             best_id = .Some(q.id.clone())
         }

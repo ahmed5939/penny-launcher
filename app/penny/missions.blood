@@ -1,0 +1,119 @@
+namespace penny
+
+const MISSION_PAGE: u64 = 20
+
+priv fn mission_results(s: AppState) -> Vec<penny.domain.MissionAlert> {
+    let q = penny.domain.AlertQuery {
+        kind: s.alert_filter, zone: s.alert_zone_filter, search: s.alert_search.clone()
+        hide_completed: s.hide_completed_alerts, group_only: s.group_only_alerts
+    }
+    let out: Vec<penny.domain.MissionAlert> = []
+    for m in s.alerts { if penny.domain.matches_alert_query(m, q) { out.push(m.clone()) } }
+    out.sort_by { a, b =>
+        if a.zone != b.zone { if a.zone > b.zone { .Less } else { .Greater } }
+        else if a.power_level > b.power_level { .Less }
+        else if a.power_level < b.power_level { .Greater }
+        else { .Equal }
+    }
+    out
+}
+
+priv fn mission_reward_art(s: AppState, r: penny.domain.MissionReward) -> str {
+    let id = penny.domain.to_ascii_lower(r.item_id)
+    if id.contains("mtx") { return ART_VBUCKS }
+    if id.starts_with("reagent_") { return "images/resources/$id.png" }
+    if id.starts_with("accountresource:") {
+        let art = item_art_path(id, r.name)
+        if !s.art.missing.contains(art) { return art }
+    }
+    if id.starts_with("worker:") { return survivor_art_path(id) }
+    display_art(s, id, r.name)
+}
+
+priv fn draw_mission_rows(s: AppState, mut v: ui.View<Msg>, rows: Vec<penny.domain.MissionAlert>, p: penny.kit.Palette) {
+    let (start, end, pages) = penny.domain.paginate_bounds(rows.len(), s.vault_page, MISSION_PAGE)
+    let title = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(15.0, penny.kit.FACE_SEMIBOLD) })
+    let meta = v.style(ui.Style { color: .Some(penny.kit.soft_text(p)), font: ui.Font.sized(12.0, penny.kit.FACE_MEDIUM) })
+    let small = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(12.0, penny.kit.FACE_SEMIBOLD) })
+    let wide = content_width(s, mut v) > 940.0
+    if pages > 1 { penny.kit.pager(mut v, "pager", penny.kit.PagerProps { page: s.vault_page, total_pages: pages, total_items: rows.len() }, p, .VaultPrevPage, .VaultNextPage) }
+    v.col("results", ui.Box { gap: 5.0 }) { mut v =>
+        for i in start..end {
+            let m = rows[i].clone()
+            let tint = penny.kit.zone_color(m.zone)
+            if i == start || m.zone != rows[i - 1].zone {
+                v.row("zone_$i", ui.Box { h: .Fixed { pt: 34.0 }, align: .Center, gap: 10.0 }) { mut v =>
+                    penny.kit.pill(mut v, "zone", m.zone.label(), tint, p)
+                    v.space()
+                    penny.kit.pill(mut v, "once", "Alert", p.teal, p)
+                    penny.kit.pill(mut v, "base", "Mission", p.muted, p)
+                }
+            }
+            let st = v.style(ui.Style { bg: .Some(penny.kit.glass(p, 0.88)), pad: ui.Insets.xy(12.0, 8.0), radius: 9.0 })
+            v.row("mission_$i", ui.Box { align: .Center, gap: 10.0, style: st }) { mut v =>
+                v.image("icon", ui.Size { w: 36.0, h: 36.0 }, s.art.image(mission_icon_path(m)).id)
+                penny.kit.pill(mut v, "pl", "${m.power_level}", tint, p)
+                v.col("info", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                    v.text("title", if m.is_group { "${m.mission_type} · 4×" } else { m.mission_type.clone() }, title)
+                    let labels: Vec<str> = []
+                    for r in m.rewards { if r.is_alert { labels.push(r.name.clone()) } }
+                    if !labels.is_empty() { v.text("rewards", std.text.join(labels, " · "), meta) }
+                    if wide && !m.modifiers.is_empty() { v.text("mods", std.text.join(m.modifiers, " · "), meta) }
+                }
+                for group in [true, false] {
+                    v.row("items_$group", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                        for j in 0..m.rewards.len() {
+                            let r = m.rewards[j].clone()
+                            if r.is_alert != group { continue }
+                            let bg = v.style(ui.Style { bg: .Some(ui.Color.with_alpha(penny.kit.rarity_color(r.rarity), if group { 0.22 } else { 0.09 })), border: .Some(ui.Color.with_alpha(if group { p.teal } else { p.muted }, 0.55)), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(5.0, 3.0) })
+                            v.col("reward_$j", ui.Box { w: .Hug, align: .Center, style: bg }) { mut v =>
+                                v.image("img", ui.Size { w: 30.0, h: 30.0 }, s.art.image(mission_reward_art(s, r)).id)
+                                v.text("qty", penny.domain.format_commas(r.quantity), small)
+                            }
+                        }
+                    }
+                }
+                penny.kit.chip(mut v, "done", if m.completed { "Done" } else { "Mark" }, m.completed, p.success, p, .ToggleMissionDone(m.alert_guid.clone()))
+            }
+        }
+    }
+}
+
+/// Keep a separate, explicitly scoped comparison available if the public API is down.
+priv fn local_ranking(s: AppState) -> Vec<(u64, str)> {
+    let rows: Vec<(u64, str)> = []
+    for a in s.accounts {
+        if s.summaries_pending.contains(a.id) || s.summaries_missing.contains(a.id) { continue }
+        if s.leaderboard_metric == "power_level" {
+            if a.power_level > 0 { rows.push((a.power_level, a.visible_name())) }
+            continue
+        }
+        let .Some(profile) = s.local_metrics.get_view(a.id) else { continue }
+        let amount = match s.leaderboard_metric {
+            "account_stw_level" => profile.commander_level
+            "stw_collectionbook_level" => profile.collection_book_level
+            "stw_matches_played" => profile.matches_played
+            "gold" => profile.gold
+            _ => continue
+        }
+        rows.push((amount, a.visible_name()))
+    }
+    rows.sort_by_key { row => std.u64.MAX - row.0 }
+    rows
+}
+
+priv fn draw_local_ranking(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    let label = match s.leaderboard_metric {
+        "account_stw_level" => "Commander level"
+        "stw_collectionbook_level" => "Collection Book"
+        "stw_matches_played" => "Missions played"
+        "gold" => "Gold"
+        _ => "Power level"
+    }
+    penny.kit.panel_header(mut v, "local", "Linked accounts", label, p)
+    let rows = local_ranking(s)
+    for i in 0..rows.len() {
+        penny.kit.key_value(mut v, "account_$i", "#${i+1}   ${rows[i].1}", penny.domain.format_commas(rows[i].0), p)
+    }
+    if rows.is_empty() { penny.kit.empty_state(mut v, "empty", "No rankings available", "Refresh to check PennyDB again.", p) }
+}

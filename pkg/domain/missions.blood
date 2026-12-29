@@ -36,7 +36,7 @@ pub fn MissionAlert.has_mythic(m: MissionAlert) -> bool {
 
 pub fn MissionAlert.has_legendary_survivor(m: MissionAlert) -> bool {
     for r in m.rewards {
-        if (r.rarity is .Legendary) && r.item_id.contains("worker") { return true }
+        if (r.rarity is .Legendary) && to_ascii_lower(r.item_id).contains("worker") { return true }
     }
     false
 }
@@ -99,7 +99,8 @@ pub fn matches_alert_query(m: MissionAlert, q: AlertQuery) -> bool {
     if !kind_ok { return false }
     let needle = to_ascii_lower(q.search.trim())
     if needle.is_empty() { return true }
-    if to_ascii_lower(m.mission_type).contains(needle) { return true }
+    if to_ascii_lower(m.mission_type).contains(needle) || "${m.power_level}" == needle { return true }
+    for mod in m.modifiers { if to_ascii_lower(mod).contains(needle) { return true } }
     if to_ascii_lower(m.zone.label()).contains(needle) { return true }
     for r in m.rewards {
         if to_ascii_lower(r.name).contains(needle) { return true }

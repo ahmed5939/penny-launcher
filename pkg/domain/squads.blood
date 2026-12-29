@@ -83,6 +83,7 @@ pub struct Survivor {
     pub item_id: str
     pub name: str
     pub template_id: str
+    pub portrait: str = ""
     pub is_lead: bool
     pub rarity: Rarity
     pub tier: u8

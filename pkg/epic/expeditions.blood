@@ -310,4 +310,3 @@ pub fn next_trip(inv: Inventory, rules: ExpeditionRules, plan: TripPlan) -> Opti
     for trip in open { if pick_team(inv, rules, trip, plan.floor_percent) is .Some(team) { return .Some((trip.clone(), team)) } }
     .None
 }
-

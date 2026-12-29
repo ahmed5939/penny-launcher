@@ -21,3 +21,205 @@ test "free games are split into now and soon" {
     let got = parse_free_games(mcp_parse_json(raw)?, "2026-12-29T18:00:00.000Z")?
     assert got.len() == 2 && got[0].title == "Now" && got[0].active_now && got[1].title == "Soon" && !got[1].active_now
 }
+
+test "friends resolve Epic and console names without falling back to IDs" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/account/api/public/account", 200, r#"[{"id":"a","displayName":"Ray"},{"id":"b","externalAuths":{"xbl":{"externalDisplayName":"Dennis"}}}]"#)
+        let rows = named_friends("t", r#"{"friends":[{"accountId":"a"},{"accountId":"b"},{"accountId":"unknown"}],"incoming":[{"accountId":"d","displayName":"Penny"}]}"#)?
+        assert rows.len() == 4 && rows[0].display_name == "Dennis" && rows[1].display_name == "Penny"
+        assert rows[2].display_name == "Ray" && rows[3].display_name == "Unknown player"
+        assert http.ClientStubCtrl.requests().len() == 1
+    }
+}
+
+test "gift dates and equipped items use locker references" {
+    let raw = r#"{"profileChanges":[{"profile":{"items":{"x":{"templateId":"AthenaCharacter:CID_001","attributes":{"giftFromAccountId":"a"}}}}}]}"#
+    let locker = parse_locker(raw, Map.new())?
+    let gifts = gift_history(r#"{"profileChanges":[{"profile":{"stats":{"attributes":{"gift_history":{"receivedFrom":{"a":"2026-05-01","b":"2026-08-01"}}}}}}]}"#, locker)?
+    assert gifts.len() == 2 && gifts[0].player_id == "b" && gifts[0].item.is_none() && gifts[1].item.is_some()
+    assert gifts[1].date == "2026-05-01"
+    let equipped = equipped_ids(r#"{"activeLoadoutGroup":{"loadouts":{"character":{"loadoutSlots":[{"equippedItemId":"AthenaCharacter:CID_001"}]}}}}"#)?
+    assert equipped.contains("athenacharacter:cid_001")
+}
+
+test "sprite metadata merges XP and ownership and ignores unrelated accounts" {
+    let out = Collection {}
+    read_sprites(r#"{"accountId":"me","inventory":[{"counts":{"Air":1,"Currency_ExtractionPoints":17},"metadata":"{\"EquippedVariant\":\"Air\"}","entitlementMetadata":{"Air":"{\"xp\":45,\"ml\":true}"}}]}"#, "me", mut out)?
+    let air = out.sprites.get_cloned("air") ?? SpriteState {}
+    assert air.count == 1 && air.equipped && air.xp == 45 && air.mastered && out.dust == 17
+    assert (try read_sprites(r#"{"accountId":"other","inventory":[]}"#, "me", mut out)).is_err()
+}
+
+test "inventory profile and owner must match, including ventures weapons" {
+    let raw = r#"{"profileChanges":[{"profile":{"profileId":"theater2","accountId":"me","items":{"w":{"templateId":"Weapon:wid_foo_sr_t05","quantity":1,"attributes":{"durability":21.5,"alterationDefinitions":["Alteration:aid_elemental_fire_sr"]}},"edit":{"templateId":"Weapon:edittool"}}}}]}"#
+    let stacks = parse_world_inventory(raw, "me", .Theater2, ItemCatalog {})?
+    assert stacks.len() == 1 && stacks[0].ventures && !stacks[0].in_storage && stacks[0].perks.len() == 1 && stacks[0].element == .Some(.Fire)
+    assert stacks[0].durability == .Some(21.5)
+    assert (try parse_world_inventory(raw, "me", .Outpost0, ItemCatalog {})).is_err()
+    assert (try parse_world_inventory(raw, "other", .Theater2, ItemCatalog {})).is_err()
+}
+
+test "library covers use approved CDN hosts and save paths never become links" {
+    let raw = r#"{"data":{"Launcher":{"appBuilds":[{"appName":"Game","namespace":"fn","catalogItem":{"title":"Test","keyImages":[{"type":"DieselGameBoxTall","url":"https://cdn1.epicgames.com.example.com/private"},{"type":"Thumbnail","url":"https://cdn2.unrealengine.com/cover.jpg"}]}}]}}}"#
+    let titles = parse_library(mcp_parse_json(raw)?, mcp_parse_json("{}")?)?
+    add_saves(mut titles, mcp_parse_json(r#"{"files":{"prefix/me/Game/slot":{"readLink":"https://example.com/secret"}}}"#)?, "me")
+    add_achievements(mut titles, mcp_parse_json(r#"{"data":{"PlayerProfile":{"playerProfile":{"achievementsSummaries":{"data":[{"sandboxId":"fn","totalUnlocked":3,"productAchievements":{"totalAchievements":7}}]}}}}}"#)?)
+    assert titles[0].cover_url == "https://cdn2.unrealengine.com/cover.jpg" && titles[0].has_cloud_saves
+    assert titles[0].achievements_total == 7 && titles[0].achievements_unlocked == 3
+    assert !std.json.encode(titles).contains("secret")
+}
+
+test "an empty middle slot never moves the heroes behind it" {
+    let raw = r#"{"profileChanges":[{"profile":{"items":{"h":{"templateId":"Hero:hid_jonesy_sr_t05"},"l":{"templateId":"CampaignHeroLoadout:default","attributes":{"crew_members":{"followerslot3":"h"}}}}}}]}"#
+    let data = parse_campaign_profile("me", "Me", raw, ItemCatalog {})?
+    assert data.loadouts.len() == 1 && data.loadouts[0].support.len() == 3
+    assert data.loadouts[0].support[0].is_empty() && !data.loadouts[0].support[2].is_empty()
+}
+
+test "cars, instruments, banners and track covers resolve public images only" {
+    let names = read_cosmetic_names(r#"{"data":[{"id":"Body_A","vehicleId":"vc1","name":"Car A","images":{"small":"https://fortnite-api.com/images/car.png"}},{"id":"bass","name":"Electric","images":{"icon":"https://fortnite-api.com.example.org/images/bad.png"}},{"id":"sid","title":"Track A","albumArt":"https://cdn.fortnite-api.com/tracks/art.jpg"},{"id":"flag","name":"Flag","images":{"icon":"https://fortnite-api.com/images/flag.png"}}]}"#)?
+    let raw = r#"{"profileChanges":[{"profile":{"items":{"c":{"templateId":"VehicleCosmetics_Body:VC1"},"b":{"templateId":"SparksBass:Bass"},"s":{"templateId":"SparksSong:SID"},"f":{"templateId":"HomebaseBannerIcon:Flag"}}}}]}"#
+    let got = parse_locker(raw, names)?
+    assert got.len() == 4
+    for it in got {
+        if it.id == "c" { assert it.name == "Car A" && it.category == "Car" && it.icon.ends_with("/car.png") }
+        if it.id == "b" { assert it.name == "Electric" && it.icon.is_empty() }
+        if it.id == "s" { assert it.category == "Jam track" && it.name == "Track A" && it.icon.ends_with("/art.jpg") }
+        if it.id == "f" { assert it.category == "Banner" && it.icon.ends_with("/flag.png") }
+    }
+    assert !cosmetic_url("https://fortnite-api.com/images/x.png?private=1")
+}
+
+test "the most recent sent gift per recipient is distinct from received gifts" {
+    let core = r#"{"profileChanges":[{"profile":{"stats":{"attributes":{"gift_history":{"receivedFrom":{"a":"2026-05-01"},"sentTo":{"a":"2026-08-01","b":"2026-04-30"}}}}}}]}"#
+    let history = gift_history(core, [])?
+    let cc = parse_common_core_profile("me", core)?
+    assert history.len() == 3 && history[0].sent && history[0].player_id == "a" && !history[1].sent && history[2].sent
+    assert cc.gifts.sent_total == 2 && cc.gifts.received_total == 1
+}
+
+test "sprite base spellings and galactic variants merge metadata across modules" {
+    let c = Collection {}
+    read_sprites(r#"{"inventory":[{"counts":{"Air_Variation_A":2,"Water_Variant_Galactic":1},"metadata":"{\"EquippedVariant\":\"Air_Variant_Base\"}"},{"counts":{"Air_Variant_Base":1},"entitlementMetadata":{"Water_Variation_Galaxy":"{\"xp\":15}"}}]}"#, "me", mut c)?
+    let air = c.sprites.get_cloned("air") ?? SpriteState {}
+    let water = c.sprites.get_cloned("water_variant_galaxy") ?? SpriteState {}
+    assert c.sprites.len() == 2 && air.count == 2 && air.equipped && water.count == 1 && water.xp == 15
+}
+
+test "ownership pages group builds, tools, dates, saves and playtime for each game" {
+    let records: Vec<LibraryRecord> = []
+    let a = mcp_parse_json(r#"{"data":{"Library":{"libraryItems":{"records":[{"appName":"Alt","namespace":"game","acquisitionDate":"2020-05-02","catalogItem":{"title":"Alternate"}},{"appName":"Engine","namespace":"engine","sandboxName":"Tools","catalogItem":{"categories":[{"path":"engines/engine"}]}}],"responseMetadata":{"nextCursor":"more"}}}}}"#)?
+    let b = mcp_parse_json(r#"{"data":{"Library":{"libraryItems":{"records":[{"appName":"Main","namespace":"game","acquisitionDate":"2023-05-02","catalogItem":{"title":"Full Game","categories":[{"path":"games"}]}},{"appName":"Alt","namespace":"game"}],"responseMetadata":{"nextCursor":null}}}}}"#)?
+    assert parse_library_page(a, mut records)? == "more" && parse_library_page(b, mut records)?.is_empty()
+    let titles = group_records(records, mcp_parse_json(r#"{"data":{"PlaytimeTracking":{"total":[{"artifactId":"Alt","totalTime":119},{"artifactId":"Main","totalTime":61}]}}}"#)?)
+    add_saves(mut titles, mcp_parse_json(r#"{"files":{"prefix/me/Alt/saved":{}}}"#)?, "me")
+    assert titles.len() == 2 && titles[0].title == "Full Game" && titles[0].catalog_id == "Main"
+    assert titles[0].app_names.len() == 2 && titles[0].acquired == "2020-05-02" && titles[0].playtime_minutes == 3 && titles[0].has_cloud_saves
+    assert titles[1].title == "Tools" && titles[1].tool
+}
+
+test "fortnite entitlements match the current owner, retain inactive grants and resolve pack details" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/entitlement/api/account/me/entitlements", 200, r#"[{"accountId":"me","namespace":"fn","catalogItemId":"x","entitlementName":"Example_Bundle","grantDate":"2026-10-02"},{"namespace":"fn","entitlementName":"Old","status":"REVOKED","created":"2025-12-09"},{"namespace":"other","catalogItemId":"y"}]"#)
+        http.ClientStubCtrl.on_get("/catalog/api/shared/namespace/fn/bulk/items", 200, r#"{"x":{"title":"Example Pack","categories":[{"path":"bundles"}],"keyImages":[{"type":"Thumbnail","url":"https://cdn1.epicgames.com/x.png"}]}}"#)
+        let grants = fortnite_grants("launcher", "me")?
+        assert grants.len() == 2 && grants[0].title == "Example Pack" && grants[0].active && grants[0].kind == "Bundle" && !grants[0].cover.is_empty()
+        assert !grants[1].active && grants[1].date == "2025-12-09"
+        assert (try read_grants(r#"[{"accountId":"other","namespace":"fn","catalogItemId":"x"}]"#, "me", mut grants)).is_err()
+    }
+}
+
+test "a missing public friend profile can still resolve individually" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/account/api/public/account", 200, "[]")
+        http.ClientStubCtrl.on_get("/account/api/public/account/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 200, r#"{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","displayName":"Ray"}"#)
+        let rows = named_friends("t", r#"{"friends":[{"accountId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}"#)?
+        assert rows.len() == 1 && rows[0].display_name == "Ray"
+    }
+}
+
+test "a missing tier borrows the right item artwork without crossing rarity or family" {
+    let keys: Map<str, str> = Map.new()
+    keys.insert("schematic:sid_test_sr_ore_t01", "sr.png")
+    keys.insert("schematic:sid_test_vr_ore_t01", "vr.png")
+    assert catalog_entry(keys, "Schematic:SID_Test_SR_Crystal_T05") == .Some("sr.png")
+    assert catalog_entry(keys, "Schematic:SID_Other_SR_Crystal_T05").is_none()
+    assert catalog_entry(keys, "Schematic:SID_Test_R_Ore_T02").is_none()
+}
+
+test "only begun events are queried and the player's eligible event is first" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/api/v1/events/Fortnite/data/me", 200, r#"{"player":{"tokens":["PASS"]},"events":[{"eventId":"Future","beginTime":"2027-02-01"},{"eventId":"Other","beginTime":"2026-12-25","eventWindows":[{"requireAllTokens":["DIV"]}]},{"eventId":"Cup","regions":["EU"],"beginTime":"2026-12-01","eventWindows":[{"requireAnyTokens":["PASS","DIV"]}]}]}"#)
+        http.ClientStubCtrl.on_get("/api/v1/events/Fortnite/Cup/history/me", 200, r#"{"eventWindowHistory":[{"eventWindowId":"w","rank":55,"pointsEarned":12},{"eventWindowId":"w2","rank":22,"pointsEarned":17,"sessionHistory":[{},{}]}]}"#)
+        http.ClientStubCtrl.on_get("/api/v1/events/Fortnite/Other/history/me", 404, "")
+        let events = recent_tournaments("token", "me", "2026-12-29")?
+        assert events.len() == 2 && events[0].event_id == "Cup" && events[0].eligible && events[0].played
+        assert events[0].rank == 22 && events[0].points == 17 && events[0].matches == 2 && events[0].server_region == "EU"
+        assert !events[1].eligible && !events[1].played && http.ClientStubCtrl.request_count() == 3
+    }
+}
+
+test "starter recipes find the same images as the materials and weapons they craft" {
+    let art: Map<str, str> = Map.new()
+    art.insert("ammo:ammodatabulletslight", "ammo.png")
+    art.insert("ingredient:ingredient_duct_tape", "tape.png")
+    art.insert("weapon:wid_smg_sr_ore_t01", "weapon.png")
+    assert catalog_entry(art, "Schematic:ammo_bulletslight") == .Some("ammo.png")
+    assert catalog_entry(art, "Schematic:ingredient_duct_tape") == .Some("tape.png")
+    assert catalog_entry(art, "Schematic:sid_smg_sr_ore_t01") == .Some("weapon.png")
+}
+
+test "the store joins only matching entitlement art and keeps the actual grant status" {
+    let grants: Vec<FortniteGrant> = [
+        FortniteGrant { title: "internal", kind: "Entitlement", date: "", active: false, item: "pack1" },
+        FortniteGrant { title: "Other", kind: "Access", date: "", active: true, item: "other" },
+    ]
+    let offers = mcp_parse_json(r#"{"data":{"Catalog":{"catalogOffers":{"elements":[{"title":"Starter Pack","offerType":"BUNDLE","keyImages":[{"type":"OfferImageTall","url":"https://cdn1.epicgames.com/starter.png"}],"items":[{"id":"pack1"}]}]}}}}"#)?
+    grant_offers(mut grants, offers)
+    assert grants[0].title == "Starter Pack" && grants[0].kind == "Bundle" && !grants[0].active && grants[0].cover.ends_with("starter.png")
+    assert grants[1].title == "Other" && grants[1].cover.is_empty()
+}
+
+test "Epic security fields distinguish disabled from absent and collapse duplicate links" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/graphql", 200, r#"{"data":{"Account":{"myAccount":{"tfaEnabled":false,"externalAuths":[{"type":"psn"},{"type":"PSN"},{"type":"xbl"}]}}}}"#)
+        let got = security_settings("launcher")?
+        assert got.verified.is_none() && got.two_factor == .Some(false) && got.platforms.len() == 2
+        assert got.platforms[0] == "PlayStation" && got.platforms[1] == "Xbox"
+    }
+}
+
+test "cloud saves use fresh links, preserve subfolders and leave existing folders alone" {
+    provide { std.sys.MemFs, http.Client.Stub(.empty()) } {
+        let listing = r#"{"files":{"prefix/acc/Game/manifests/test.manifest":{"size":3,"lastModified":"2026-09-01","readLink":"https://sample.s3.amazonaws.com/download?signature=example"},"acc/Game/Chunks/abc":{"length":4,"uploaded":"2026-10-01","readLink":"https://example.epicgames.com/other"}}}"#
+        http.ClientStubCtrl.on_get("/api/v1/access/egstore/savesync/acc/", 200, listing)
+        http.ClientStubCtrl.on_get("/api/v1/access/egstore/savesync/acc/Game/", 200, listing)
+        http.ClientStubCtrl.on_get("/download", 200, "abc")
+        http.ClientStubCtrl.on_get("/other", 200, "save")
+        let games = cloud_saves("token", "acc")?
+        assert games.len() == 1 && games[0].files == 2 && games[0].bytes == 7 && games[0].latest == "2026-10-01"
+        assert export_saves("token", "acc", SaveDestination { app: "Game", directory: "/backup" }, { _, _ => {} })? == 2
+        assert std.sys.Fs.read_text("/backup/manifests/test.manifest")? == "abc"
+        assert std.sys.Fs.read_text("/backup/Chunks/abc")? == "save"
+        assert (try export_saves("token", "acc", SaveDestination { app: "Game", directory: "/backup" }, { _, _ => {} })).is_err()
+        assert std.sys.Fs.read_text("/backup/Chunks/abc")? == "save"
+        for req in http.ClientStubCtrl.requests() {
+            if req.url.contains("amazonaws.com") || req.url.contains("example.epicgames.com") { assert req.headers.get("Authorization").is_none() }
+        }
+    }
+}
+
+test "save exports reject unsafe paths and discard partial downloads" {
+    for bad in ["", ".", "..", "NUL.bin", "com1", "prn", "C:foo", "bad\\path", "name.", "x/ab"] { assert !safe_save_name(bad) }
+    assert !safe_save_link("http://example.epicgames.com/test")
+    assert !safe_save_link("https://s3.amazonaws.com.user.invalid/test")
+    provide { std.sys.MemFs, http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/api/v1/access/egstore/savesync/acc/Game/", 200, r#"{"files":{"acc/Game/../outside":{"readLink":"https://example.epicgames.com/s"}}}"#)
+        assert (try export_saves("t", "acc", SaveDestination { app: "Game", directory: "/bad" }, { _, _ => {} })).is_err()
+        assert !std.sys.Fs.exists("/bad")? && !std.sys.Fs.exists("/outside")?
+        http.ClientStubCtrl.on_get("/api/v1/access/egstore/savesync/acc/Other/", 200, r#"{"files":{"acc/Other/slot":{"size":5,"readLink":"https://example.epicgames.com/s"}}}"#)
+        http.ClientStubCtrl.on_get("/s", 200, "xx")
+        assert (try export_saves("t", "acc", SaveDestination { app: "Other", directory: "/short" }, { _, _ => {} })).is_err()
+        assert !std.sys.Fs.exists("/short")?
+    }
+}

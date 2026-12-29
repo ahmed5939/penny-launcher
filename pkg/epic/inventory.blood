@@ -11,6 +11,7 @@ pub struct OwnedItem {
     /// In a squad, a building slot or a hero loadout.
     pub in_use: bool = false
     pub squad_id: str = ""
+    pub squad_slot: i64 = -1
     /// Asks the player to choose a reward, which only the game can do.
     pub is_choice: bool = false
     pub quest_state: str = ""
@@ -23,6 +24,7 @@ pub struct OwnedItem {
 
 /// A fresh reading of an account, taken just before changing something.
 pub struct Inventory {
+    pub active_loadout: str = ""
     pub items: Vec<OwnedItem>
     priv at: Map<str, u64>
     pub pinned: Vec<str>
@@ -102,6 +104,7 @@ pub fn read_inventory(raw_json: str) -> Inventory fails { Error } {
     for it in mut inv.items { if in_loadouts.contains(it.id) { it.in_use = true } }
     if profile.get_view("stats") is .Some(stats) {
         if stats.get_view("attributes") is .Some(a) {
+            inv.active_loadout = mcp_str(a, "selected_hero_loadout")
             if a.get_view("client_settings") is .Some(cs) {
                 if cs.get_view("pinnedQuestInstances") is .Some(p) { inv.pinned = strings(p) }
             }
@@ -146,6 +149,7 @@ priv fn read_owned(id: str, raw: std.json.Value) -> OwnedItem {
     it.level = mcp_u64(a, "level", 1)
     it.favourite = mcp_bool(a, "favorite", false) || mcp_bool(a, "is_favorite", false)
     it.squad_id = mcp_str(a, "squad_id")
+    it.squad_slot = mcp_i64(a, "squad_slot_idx", -1)
     it.in_use = !it.squad_id.is_empty() || mcp_i64(a, "squad_slot_idx", -1) >= 0 || mcp_i64(a, "building_slot_used", -1) >= 0
     if a.get_view("options") is .Some(o) && o.is_array() && o.len() > 0 { it.is_choice = true }
     it.quest_state = mcp_str(a, "quest_state")

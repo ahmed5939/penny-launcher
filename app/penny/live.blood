@@ -7,9 +7,16 @@ const MOST_LEDGER_LINES: u64 = 500
 
 /// Handles the messages that reach Epic, the disk or an add-on. True when it did.
 fn handle_live(mut s: AppState, msg: Msg) -> bool {
+    if msg is .ToggleAutoExpeditions | .ToggleAutoLlamas | .ToggleDailyReroll | .ToggleQuestPins | .ToggleMissionWatcher {
+        if s.scope.member_ids.is_empty() || s.primary_account().is_none() {
+            notify(mut s, .Warning, "Sign in before switching on automations")
+            return true
+        }
+    }
     match msg {
         .Arm(what) => s.armed = what.clone()
         .ConfirmRecycleItem => {
+            if !s.recycle_armed { return true }
             s.recycle_armed = false
             if chosen_item(s) is .Some(it) { act(mut s, .Recycle { item_id: it.id, name: it.name }) }
         }
@@ -17,10 +24,11 @@ fn handle_live(mut s: AppState, msg: Msg) -> bool {
             if chosen_item(s) is .Some(it) && penny.domain.item_upgrade_eligibility(it).can_level_up { act(mut s, .LevelUp { item_id: it.id, name: it.name, level: it.level + 1 }) }
         }
         .EvolveSelectedItem(material) => {
+            if s.armed != "evo$material" { return true }
             if chosen_item(s) is .Some(it) && penny.domain.item_upgrade_eligibility(it).can_evolve { act(mut s, .Evolve { item_id: it.id, name: it.name, level: it.level, tier: it.tier + 1, material: material }) }
         }
         .TransferSelectedItem => {
-            for it in s.stowed.clone() { if it.id == s.selected_item_id { act(mut s, .Transfer { item_id: it.id.clone(), name: it.name.clone(), quantity: it.quantity, to_storage: !it.in_storage }) } }
+            for it in s.stowed.clone() { if it.id == s.selected_item_id && !it.ventures && s.bag.accepts(it) && s.route is .BackpackStorage { act(mut s, .Transfer { item_id: it.id.clone(), name: it.name.clone(), quantity: it.quantity, to_storage: !it.in_storage }) } }
         }
         .SelectLoadout(index) => for l in s.loadouts.clone() { if l.index == index && !l.active { act(mut s, .UseLoadout { loadout_id: l.id.clone(), name: l.name.clone() }) } }
         .RerollDailyQuest(id) => act(mut s, .Reroll { quest_id: id.clone() })
@@ -29,10 +37,6 @@ fn handle_live(mut s: AppState, msg: Msg) -> bool {
         .SendFriendRequest => {
             let typed = s.add_friend_input.trim()
             if !typed.is_empty() && act(mut s, .AddFriend { typed }) { s.add_friend_input = "" }
-        }
-        .SubmitTerminalCode(code) => {
-            let clean = code.trim()
-            if !clean.is_empty() && act(mut s, .TerminalCode { code: clean }) { s.terminal_code_input = "" }
         }
         .SubmitRedeemCode => redeem_everywhere(mut s)
         .AcceptPendingEula => {
@@ -44,31 +48,31 @@ fn handle_live(mut s: AppState, msg: Msg) -> bool {
         }
         .ToggleAutoExpeditions => {
             s.auto_expeditions.enabled = !s.auto_expeditions.enabled
-            automation_changed(mut s, s.auto_expeditions.enabled, "Auto-Expeditions")
+            automation_changed(mut s, s.auto_expeditions.enabled, "expeditions", "Auto-Expeditions")
         }
         .ToggleAutoLlamas => {
             s.auto_llamas.enabled = !s.auto_llamas.enabled
-            automation_changed(mut s, s.auto_llamas.enabled, "Auto-Llamas")
+            automation_changed(mut s, s.auto_llamas.enabled, "llamas", "Auto-Llamas")
         }
         .ToggleDailyReroll => {
             s.daily_reroll.enabled = !s.daily_reroll.enabled
-            automation_changed(mut s, s.daily_reroll.enabled, "Daily reroll")
+            automation_changed(mut s, s.daily_reroll.enabled, "reroll", "Daily reroll")
         }
         .ToggleQuestPins => {
             s.quest_pins.enabled = !s.quest_pins.enabled
-            automation_changed(mut s, s.quest_pins.enabled, "Quest pins")
+            automation_changed(mut s, s.quest_pins.enabled, "pins", "Quest pins")
         }
         .ToggleMissionWatcher => {
             s.mission_watcher.enabled = !s.mission_watcher.enabled
             s.mission_watcher.status = if s.mission_watcher.enabled { .Connecting } else { .Stopped }
-            automation_changed(mut s, s.mission_watcher.enabled, "Mission watcher")
+            automation_changed(mut s, s.mission_watcher.enabled, "watcher", "Mission watcher")
         }
         .SetAutoLlamaCeiling(c) => {
             s.auto_llamas.recycle_ceiling = c
             s.automation_dirty = true
         }
         .BumpMinVbucks => {
-            s.daily_reroll.min_vbucks = match s.daily_reroll.min_vbucks { 80 => 90, 90 => 130, _ => 80 }
+            s.daily_reroll.min_vbucks = if s.daily_reroll.min_vbucks < 150 { 150 } else { 100 }
             s.automation_dirty = true
         }
         .ToggleTripOption(which) => {
@@ -106,6 +110,7 @@ fn handle_live(mut s: AppState, msg: Msg) -> bool {
             s.outbox.push(.ToggleTweak { folder: s.settings.launch.install_path.clone(), kind })
         }
         .ToggleAddon(id) => {
+            if s.settings.addon_safe_mode || !s.addons.any({ a => a.id == id }) { return true }
             if s.settings.addons_on.contains(id) { s.settings.addons_on.retain { a => a != id } } else { s.settings.addons_on.push(id.clone()) }
             for a in mut s.addons { if a.id == id { a.enabled = s.settings.addons_on.contains(id) } }
             s.settings_dirty = true
@@ -113,11 +118,14 @@ fn handle_live(mut s: AppState, msg: Msg) -> bool {
         }
         .SetLeaderboard(metric) => {
             s.leaderboard_metric = metric.clone()
-            s.leaderboards = []
+            s.leaderboards = s.leaderboard_cache.get_cloned(metric) ?? []
             load_shown_page(mut s, true)
         }
-        // Presence needs a live connection to Epic's chat, which this version does not open.
-        .ToggleCustomPresence => notify(mut s, .Warning, "This does not work in the alpha yet. Nothing was changed.")
+        .ToggleCustomPresence => {
+            if s.presence.active || s.presence_waiting { stop_presence(mut s) }
+            else { start_presence(mut s) }
+        }
+        .UpdatePresence => start_presence(mut s)
         _ => return false
     }
     if !(msg is .Arm(_)) && !(msg is .AutomationTick) { s.armed = "" }
@@ -161,7 +169,6 @@ priv fn finish_action(mut s: AppState, move r: ActionResult) {
     if r.sign_in_again { set_auth_status(mut s, r.account_id, .Expired) }
     if !r.note.is_empty() { notify(mut s, if r.ok { .Success } else { .Danger }, r.note.clone()) }
     add_to_ledger(mut s, r.ledger)
-    if r.terminal is .Some(t) { s.terminal_results.push(t.clone()) }
     if r.redeemed is .Some(d) { s.redeem_results.push(d.clone()) }
     if r.player is .Some(who) {
         s.matchmaking.retain { m => m.account_id != who.account_id }
@@ -187,6 +194,7 @@ priv fn add_to_ledger(mut s: AppState, lines: Vec<penny.domain.RewardLedgerEntry
 pub fn AppState.automation(s: AppState) -> penny.domain.AutomationSettings {
     penny.domain.AutomationSettings {
         account_ids: s.automation_for.clone()
+        scopes: s.automation_scopes.clone()
         expeditions: s.auto_expeditions
         llamas: s.auto_llamas
         reroll: s.daily_reroll
@@ -197,6 +205,10 @@ pub fn AppState.automation(s: AppState) -> penny.domain.AutomationSettings {
 
 pub fn use_automation(mut s: AppState, saved: penny.domain.AutomationSettings) {
     s.automation_for = saved.account_ids.clone()
+    s.automation_scopes = saved.scopes.clone()
+    for rule in ["expeditions", "llamas", "reroll", "pins", "watcher"] {
+        if !s.automation_scopes.contains(rule) { s.automation_scopes.insert(rule.clone(), saved.account_ids.clone()) }
+    }
     s.auto_expeditions = saved.expeditions
     s.auto_llamas = saved.llamas
     s.daily_reroll = saved.reroll
@@ -205,26 +217,27 @@ pub fn use_automation(mut s: AppState, saved: penny.domain.AutomationSettings) {
     s.mission_watcher.status = if s.mission_watcher.enabled { .Connecting } else { .Stopped }
 }
 
-/// Automations run for the accounts that were in scope when one was last switched on, so choosing another
-/// account to look at never moves them.
-priv fn automation_changed(mut s: AppState, on: bool, name: str) {
+/// Switching one rule on must not move any existing rule to a different account.
+priv fn automation_changed(mut s: AppState, on: bool, key: str, name: str) {
     s.automation_dirty = true
+    let ids: Vec<str> = if on { s.scope.member_ids.clone() } else { [] }
+    s.automation_scopes.insert(key.clone(), ids)
+    s.automation_for = []
+    for a in s.accounts {
+        if s.automation().for_account(a.id).any_on() { s.automation_for.push(a.id.clone()) }
+    }
     if !on {
         notify(mut s, .Accent, "$name is off")
         return
     }
-    if s.scope.member_ids.is_empty() {
-        notify(mut s, .Warning, "Sign in first, then switch $name on")
-        return
-    }
-    s.automation_for = s.scope.member_ids.clone()
-    notify(mut s, .Success, "$name is on for ${automation_names(s)}")
+    notify(mut s, .Success, "$name is on for ${automation_names(s, key)}")
     run_due_automations(mut s)
 }
 
-pub fn automation_names(s: AppState) -> str {
+pub fn automation_names(s: AppState, key: str) -> str {
+    let ids = s.automation_scopes.get_cloned(key) ?? s.automation_for.clone()
     let names: Vec<str> = []
-    for a in s.accounts { if s.automation_for.contains(a.id) { names.push(a.visible_name()) } }
+    for a in s.accounts { if ids.contains(a.id) { names.push(a.visible_name()) } }
     if names.is_empty() { "no account" } else { std.text.join(names, ", ") }
 }
 
@@ -240,7 +253,8 @@ priv fn finish_automation(mut s: AppState, move r: AutomationReport) {
     if s.mission_watcher.enabled { s.mission_watcher.status = r.watcher }
     add_to_ledger(mut s, r.ledger)
     for note in r.notes { s.automation_notes.push(note.clone()) }
-    while s.automation_notes.len() > 20 { let _ = try s.automation_notes.remove(0) }
+    let n = s.automation_notes.len()
+    if n > 20 { s.automation_notes = s.automation_notes[n-20..].to_vec() }
     if !r.notes.is_empty() { notify(mut s, if r.went_wrong { .Warning } else { .Success }, r.notes[r.notes.len() - 1].clone()) }
     if s.primary_account() is .Some(a) && r.changed.contains(a.id) { request_sync(mut s) }
 }
@@ -255,30 +269,53 @@ pub fn load_shown_page(mut s: AppState, again: bool) {
         s.outbox.push(.ReadTweaks { folder: s.settings.launch.install_path.clone() })
         return
     }
-    if s.route is .Addons { run_addons(mut s) }
+    if s.route is .AccountHub && s.account_hub_tab is .Security && (again || s.security.is_none()) { request_security(mut s) }
+    if s.route is .AccountHub && s.account_hub_tab is .Stats && (again || !s.events_loaded) { request_events(mut s) }
+    if s.route is .AccountHub || (s.route is .Leaderboards && !again) {
+        for a in s.accounts {
+            if s.scope.primary_id == .Some(a.id.clone()) || s.summaries_pending.contains(a.id) { continue }
+            s.summaries_pending.insert(a.id.clone())
+            s.outbox.push(.Summary { account: a.clone() })
+        }
+    }
+    if s.route is .Addons { scan_addons(mut s, ""); return }
     let .Some(needs_account) = page_loads(s.route) else { return }
     let account: Option<penny.domain.Account> = if needs_account { s.primary_account() } else { .None }
     if needs_account && account.is_none() { return }
-    let key = page_key(s.route, if account is .Some(a) { a.id.clone() } else { "" })
+    let key = page_key(s.route, if account is .Some(a) { a.id.clone() } else { "" }, s.leaderboard_metric)
     if s.pages_loading.contains(key) || (!again && s.pages_ready.contains(key)) { return }
     s.pages_loading.push(key)
     s.page_trouble = ""
     s.outbox.push(.LoadPage { route: s.route, account, metric: s.leaderboard_metric.clone() })
 }
 
-priv fn page_key(route: penny.domain.Route, account_id: str) -> str { "$route $account_id" }
+priv fn page_key(route: penny.domain.Route, account_id: str, metric: str) -> str {
+    if route is .Leaderboards { "$route/$metric " } else { "$route $account_id" }
+}
 
 priv fn show_page(mut s: AppState, move page: PageData) {
-    let key = page_key(page.route, page.account_id)
+    let key = page_key(page.route, page.account_id, page.metric)
     s.pages_loading.retain { k => k != key }
     // Another account came on screen while this was on its way.
     if !page.account_id.is_empty() && !is_on_screen(s, page.account_id) { return }
+    if page.route is .Leaderboards {
+        if page.leaderboard is .Some(rows) { s.leaderboard_cache.insert(page.metric.clone(), rows.clone()) }
+        if page.metric != s.leaderboard_metric { return }
+    }
     if page.route == s.route { s.page_trouble = page.trouble.clone() }
     if page.trouble.is_empty() && !s.pages_ready.contains(key) { s.pages_ready.push(key) }
     if page.stowed is .Some(v) { s.stowed = v.clone() }
+    if page.sprites is .Some(v) { join_sprites(mut s, v.clone()) }
+    if page.gifts is .Some(v) { s.gift_history = v.clone() }
+    if page.wallet is .Some(w) { apply_account_data(mut s, AccountData { account_id: page.account_id.clone(), common_core: .Some(w.clone()) }) }
     if page.locker is .Some(v) { s.locker_items = v.clone() }
     if page.library is .Some(v) { s.library = v.clone() }
-    if page.free_games is .Some(v) { s.free_games = v.clone() }
+    if page.free_games is .Some(v) {
+        s.free_games = v.clone()
+        for offer in mut s.free_games {
+            offer.owned = s.library.any({ g => g.namespace_id == offer.namespace_id && penny.domain.to_ascii_lower(g.title) == penny.domain.to_ascii_lower(offer.title) })
+        }
+    }
     if page.leaderboard is .Some(v) { s.leaderboards = v.clone() }
     if page.islands is .Some(v) { s.islands = v.clone() }
     if page.status is .Some(v) { s.server_status = v.clone() }
@@ -293,7 +330,7 @@ pub fn page_is_loading(s: AppState) -> bool {
     if s.sample { return false }
     if s.route is .FileTweaks { return s.tweaks_busy && s.file_tweaks.is_empty() }
     let who = if page_loads(s.route) == .Some(true) { if s.primary_account() is .Some(a) { a.id.clone() } else { "" } } else { "" }
-    s.pages_loading.contains(page_key(s.route, who))
+    s.pages_loading.contains(page_key(s.route, who, s.leaderboard_metric))
 }
 
 // ── Local files and add-ons ────────────────────────────────────────────────
@@ -308,9 +345,21 @@ priv fn show_tweaks(mut s: AppState, tweaks: Vec<penny.domain.FileTweakEntry>, n
 
 /// Runs every add-on that is on, with a fresh copy of what it may read.
 priv fn run_addons(mut s: AppState) {
+    s.addon_generation += 1
+    s.addon_pages = Map.new()
+    if s.settings.addon_safe_mode { return }
     for a in s.addons.clone() {
         if !a.enabled { continue }
-        s.outbox.push(.RunAddon { addon: a.clone(), facts: AddonFacts { accounts: s.accounts.clone(), quests: s.quests.clone(), missions: s.alerts.clone(), items: s.items.clone() } })
+        let facts = AddonFacts {}
+        if a.permissions.contains("accounts") {
+            for user in s.accounts {
+                facts.accounts.push(penny.domain.Account { id: "", display_name: user.visible_name(), power_level: user.power_level, vbucks: user.vbucks })
+            }
+        }
+        if a.permissions.contains("quests") { facts.quests = s.quests.clone() }
+        if a.permissions.contains("missions") { facts.missions = s.alerts.clone() }
+        if a.permissions.contains("items") { facts.items = s.items.clone() }
+        s.outbox.push(.RunAddon { generation: s.addon_generation, addon: a.clone(), facts })
     }
 }
 

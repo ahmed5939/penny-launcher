@@ -1,7 +1,7 @@
 namespace penny.domain
 
 pub const APP_NAME: str = "Penny"
-pub const APP_VERSION: str = "2.0.0-alpha.1"
+pub const APP_VERSION: str = "2.0.0-alpha.2"
 
 /// Item rarity ladder shared across STW vaults, llamas, and recycle ceilings.
 @derive(Copy, Eq, Ord, Hash, Show, std.Json)

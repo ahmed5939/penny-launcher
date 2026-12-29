@@ -28,6 +28,8 @@ pub fn bootstrap_state(program_folder: str) -> AppState needs { std.sys.Env, std
     let s = if sample { AppState.initial() } else { AppState.fresh() }
     let assets_root = locate_assets_root(program_folder)
     s.assets_root = assets_root.clone()
+    s.zone_quests = std.json.decode<Map<str, Map<str, Vec<str>>>>(std.sys.Fs.read_text("$assets_root/data/quest_history/zone-quests.json") ?? "") ?? Map.new()
+    s.item_images = std.json.decode<Map<str, str>>(std.sys.Fs.read_text("$assets_root/data/item_images.json") ?? "") ?? Map.new()
 
     let cats = penny.platform.load_catalogs(assets_root)
     if !cats.survivor_curves.is_empty() {
@@ -38,9 +40,6 @@ pub fn bootstrap_state(program_folder: str) -> AppState needs { std.sys.Env, std
     }
     if !cats.current_perks.is_empty() {
         s.current_perks = cats.current_perks
-    }
-    if !cats.terminal_codes.is_empty() {
-        s.terminal_codes = cats.terminal_codes
     }
     if !cats.relics.is_empty() {
         s.relics = cats.relics
@@ -114,8 +113,11 @@ pub fn bootstrap_state(program_folder: str) -> AppState needs { std.sys.Env, std
         }
     }
 
-    if !sample { s.addons = find_addons(assets_root, s.data_dir, s.settings.addons_on) }
-    if sample { load_sample_files(mut s) }
+    s.addons = find_addons(assets_root, s.data_dir, s.settings.addons_on)
+    if sample {
+        load_sample_files(mut s)
+        s.sample_art_dir = std.sys.Env.var("PENNY_SAMPLE_ART") ?? ""
+    }
 
     // Optional startup route/theme overrides (useful for headless GPU captures and jump-list launches).
     if std.sys.Env.var("PENNY_START_ROUTE") is .Some(rname) {
@@ -126,6 +128,15 @@ pub fn bootstrap_state(program_folder: str) -> AppState needs { std.sys.Env, std
         for item in penny.domain.EXTRA_NAV_ITEMS {
             if names_route(item.route, want) { s.route = item.route }
         }
+        if sample && want == "loadoutcopy" && s.loadouts.len() > 0 {
+            s.route = .Loadouts
+            let id = s.loadouts[0].id.clone()
+            share_loadout(mut s, id, false)
+            if s.loadouts.len() > 1 { s.copy_target = s.loadouts[1].id.clone() }
+        }
+        if want == "security" { s.route = .AccountHub; s.account_hub_tab = .Security }
+        if sample && want == "cloudsaves" { s.route = .Library; s.library_tab = "Cloud saves"; s.saves_expanded = "fn" }
+        if want == "entitlements" { s.route = .Library; s.library_tab = "Fortnite" }
         if want == "rewind" {
             s.route = .AccountHub
             s.account_hub_tab = .Rewind
@@ -175,7 +186,11 @@ priv fn names_route(route: penny.domain.Route, want: str) -> bool {
 pub fn load_item_catalog(assets_root: str) -> penny.epic.ItemCatalog needs { std.sys.Fs } {
     let path = std.path.join(std.path.join(assets_root, "data"), "item_catalog.json")
     let text = std.sys.Fs.read_text(path) ?? "{}"
-    penny.epic.ItemCatalog { entries: std.json.decode<Map<str, str>>(text) ?? Map.new() }
+    penny.epic.ItemCatalog {
+        entries: std.json.decode<Map<str, str>>(text) ?? Map.new()
+        ratings: std.json.decode<Map<str, penny.epic.ItemRating>>(std.sys.Fs.read_text("$assets_root/data/item_ratings.json") ?? "") ?? Map.new()
+        currency: penny.epic.quest_currency(std.sys.Fs.read_text("$assets_root/data/quest_rewards.json") ?? "")
+    }
 }
 
 /// With `PENNY_SAMPLE=1`, `PENNY_SAMPLE_CAMPAIGN` and `PENNY_SAMPLE_MISSIONS` name saved Epic answers to

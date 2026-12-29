@@ -65,6 +65,7 @@ pub enum Route {
     // Save the World — Inventory
     Schematics
     BackpackStorage
+    Resources
     CollectionBook
     RareItemFinder
     SixthPerks
@@ -83,7 +84,6 @@ pub enum Route {
     Friends
     Presence
     Locker
-    TerminalCodes
     Relics
     Library
     AccountHistory
@@ -145,6 +145,7 @@ pub const NAV_ITEMS: [NavItem; 51] = [
     // Save the World — Inventory
     NavItem { route: .Schematics, area: .Stw, group: "Inventory", title: "Schematics", subtitle: "Manage weapon and trap schematics, perks, evolution, and recycling", needs_account: true },
     NavItem { route: .BackpackStorage, area: .Stw, group: "Inventory", title: "Backpack & storage", subtitle: "Inspect backpack and Storm Shield storage and transfer stacks", needs_account: true, beta: true },
+    NavItem { route: .Resources, area: .Stw, group: "Inventory", title: "Resources", subtitle: "Campaign currencies, materials, and crafting resources", needs_account: true, read_only: true },
     NavItem { route: .CollectionBook, area: .Stw, group: "Inventory", title: "Collection Book", subtitle: "Track book level, slottable duplicates, and research costs", needs_account: true, beta: true },
     NavItem { route: .RareItemFinder, area: .Stw, group: "Inventory", title: "Rare item finder", subtitle: "Scan inventories for legacy, double-element, and modded perk rolls", needs_account: true, beta: true, read_only: true },
     NavItem { route: .SixthPerks, area: .Stw, group: "Inventory", title: "Sixth perks", subtitle: "Browse weapon 6th-perk rolls and plan completion across your armory", beta: true },
@@ -163,8 +164,7 @@ pub const NAV_ITEMS: [NavItem; 51] = [
     NavItem { route: .Friends, area: .Account, group: "Social", title: "Friends", subtitle: "Manage friends, incoming and outgoing requests, and blocked players", needs_account: true },
     NavItem { route: .Presence, area: .Account, group: "Social", title: "Custom presence", subtitle: "Set custom Epic Online Services status and lobby text", needs_account: true, beta: true },
     NavItem { route: .Locker, area: .Account, group: "Cosmetics", title: "BR locker", subtitle: "Browse outfits, loadouts, and export a locker showcase card", needs_account: true, beta: true },
-    NavItem { route: .TerminalCodes, area: .Account, group: "Cosmetics", title: "Terminal codes", subtitle: "Redeem lobby terminal codes", needs_account: true, beta: true },
-    NavItem { route: .Relics, area: .Account, group: "Cosmetics", title: "Relics", subtitle: "Inspect BR Sprites & Relics across accounts with recovery planning", needs_account: true, beta: true },
+    NavItem { route: .Relics, area: .Account, group: "Cosmetics", title: "Sprites", subtitle: "Inspect BR Sprites & Relics across accounts with recovery planning", needs_account: true, beta: true },
     NavItem { route: .Library, area: .Account, group: "Epic Games", title: "Epic library", subtitle: "Owned titles, weekly free games, playtime, and cloud saves", needs_account: true, beta: true },
     NavItem { route: .AccountHistory, area: .Account, group: "Epic Games", title: "History", subtitle: "Recent Save the World missions and quest completions", needs_account: true, read_only: true },
     NavItem { route: .Vbucks, area: .Account, group: "Wallet", title: "V-Bucks", subtitle: "V-Bucks totals split across Shared, PC, console, and mobile wallets", needs_account: true, read_only: true },

@@ -262,7 +262,6 @@ test "load_catalogs and load_outpost_zone_bounds load real Penny assets" {
         assert catalogs.legacy_perks.len() >= 100
         assert catalogs.current_perks.len() >= 250
         assert catalogs.daily_quest_targets.len() >= 30
-        assert catalogs.terminal_codes.len() >= 40
         assert catalogs.relics.len() >= 30
         assert catalogs.codex_entries.len() >= 300
         assert catalogs.sixth_perk_entries.len() >= 500

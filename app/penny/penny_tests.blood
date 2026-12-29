@@ -55,7 +55,6 @@ test "every route in NAV_ITEMS and EXTRA_NAV_ITEMS renders cleanly with real hyd
         assert s.survivor_curves.len() >= 60
         assert s.codex.len() >= 300
         assert s.sixth_perks.len() >= 500
-        assert s.terminal_codes.len() >= 40
         assert s.relics.len() >= 30
         assert s.collection_book_rewards.len() >= 1000
 

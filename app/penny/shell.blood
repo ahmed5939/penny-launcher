@@ -40,7 +40,7 @@ pub fn draw_main(s: AppState, mut v: ui.View<Msg>) {
             v.row("workspace", ui.Box { h: .Fill }) { mut v =>
                 draw_area_rail(s, mut v, p)
                 if shows_pane(s) { draw_area_pane(s, mut v, p) }
-                v.scroll("content", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAGE_PAD, top: 0.0, right: PAGE_PAD, bottom: 32.0, specified: true }, gap: 18.0 }) { mut v =>
+                v.scroll(if s.choosing.is_some() { "picker" } else { "content_${s.route}" }, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAGE_PAD, top: 0.0, right: PAGE_PAD, bottom: 32.0, specified: true }, gap: 18.0 }) { mut v =>
                     draw_active_route(s, mut v, p)
                 }
                 if s.friends_drawer_open { draw_friends_drawer(s, mut v, p) }
@@ -598,7 +598,7 @@ priv fn draw_active_route(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette
         .Friends => draw_friends(s, mut v, p)
         .Presence => draw_presence(s, mut v, p)
         .Locker => draw_locker(s, mut v, p)
-        .TerminalCodes => draw_terminal_codes(s, mut v, p)
+        .Resources => draw_resources(s, mut v, p)
         .Relics => draw_relics(s, mut v, p)
         .Library => draw_library(s, mut v, p)
         .AccountHistory => draw_account_history(s, mut v, p)

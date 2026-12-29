@@ -1,0 +1,89 @@
+namespace penny
+
+priv fn short_date(text: str) -> str {
+    if text.len() > 10 && text.is_char_boundary(10) { text[..10].clone() } else { text.clone() }
+}
+
+priv fn draw_currency(s: AppState, mut v: ui.View<Msg>, q: penny.domain.QuestEntry, style: ui.StyleId) {
+    let amount = std.num.max<u64>(q.vbucks_reward, q.xray_tickets_reward)
+    if amount == 0 { return }
+    v.image("currency", ui.Size { w: 26.0, h: 26.0 }, s.art.image(if q.vbucks_reward > 0 { ART_VBUCKS } else { ART_XRAY }).id)
+    v.text("amount", "$amount", style)
+}
+
+priv fn draw_gift_history(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.panel(mut v, "received", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Gift history", "Newest first", p)
+        let (start, end, pages) = penny.domain.paginate_bounds(s.gift_history.len(), s.vault_page, 20)
+        if pages > 1 { penny.kit.pager(mut v, "pages", penny.kit.PagerProps { page: s.vault_page, total_pages: pages, total_items: s.gift_history.len() }, p, .VaultPrevPage, .VaultNextPage) }
+        if s.gift_history.is_empty() { penny.kit.empty_state(mut v, "none", "No gifts recorded", "Received items and the latest gift to each recipient appear here.", p) }
+        for i in start..end {
+            let g = s.gift_history[i].clone()
+            let pic = if g.item is .Some(c) { s.art.image(cosmetic_art(c)) } else { penny.kit.Pic.none() }
+            let title = if g.item is .Some(c) { c.name.clone() } else if g.sent { "Gift sent" } else { "Gift received" }
+            penny.kit.art_row(mut v, "gift_$i", pic, title, if g.sent { "To ${g.player}" } else { "From ${g.player}" }, p) { mut v =>
+                if !g.date.is_empty() { penny.kit.pill(mut v, "date", short_date(g.date), p.teal, p) }
+            }
+        }
+    }
+}
+
+priv fn draw_defences(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    let ids: Set<str> = Set.new()
+    let names: Set<str> = Set.new()
+    for h in s.history {
+        if !h.alert_id.is_empty() { continue }
+        ids.insert(h.template_id.clone())
+        names.insert(h.title.clone())
+    }
+    let zones = [penny.domain.ZoneId.Stonewood, .Plankerton, .CannyValley, .TwinePeaks]
+    let (n, _) = tile_columns(s, mut v, 200.0, 0.0)
+    let cols = if n >= 4 { 4u64 } else { 2u64 }
+    tile_grid(mut v, "defences", 4, cols) { mut v, i =>
+        let zone = zones[i]
+        let shields: u64 = 0
+        let done: u64 = 0
+        let total: u64 = 0
+        for level in 1..=10u64 {
+            if ids.contains("quest:outpostquest_t${i + 1}_l$level") { shields += 1 }
+            if s.zone_quests.get_view(zone.label()) is .Some(table) && table.get_view("$level") is .Some(list) {
+                for title in list {
+                    total += 1
+                    if names.contains(title) { done += 1 }
+                }
+            }
+        }
+        v.col("zone_$i", ui.Box { w: .Fill, gap: 7.0 }) { mut v =>
+            penny.kit.pill(mut v, "zone", zone.label(), penny.kit.zone_color(zone), p)
+            penny.kit.progress_bar(mut v, "progress", shields.to_f32() / 10.0, penny.kit.zone_color(zone), p)
+            penny.kit.key_value(mut v, "ssd", "Shields", "$shields/10", p)
+            if total > 0 { penny.kit.key_value(mut v, "quests", "Quests", "$done/$total", p) }
+        }
+    }
+}
+
+/// Redemption dates come from Epic. A manual mark on the map never creates a claim.
+priv fn match_claims(mut s: AppState) {
+    for h in mut s.history {
+        if h.alert_id.is_empty() { continue }
+        for m in s.alerts {
+            if m.alert_guid != h.alert_id { continue }
+            h.title = m.mission_type.clone()
+            h.zone = .Some(m.zone)
+            h.detail = "PL ${m.power_level} · Rewards claimed"
+            let labels: Vec<str> = []
+            for r in m.rewards {
+                if r.is_alert { labels.push("${penny.domain.format_commas(r.quantity)} × ${r.name}") }
+            }
+            h.reward_summary = std.text.join(labels, " · ")
+            break
+        }
+    }
+}
+
+priv fn history_art(s: AppState, h: penny.domain.HistoryEntry) -> str {
+    if !h.alert_id.is_empty() {
+        for m in s.alerts { if m.alert_guid == h.alert_id { return mission_icon_path(m) } }
+    }
+    ART_DAILY
+}

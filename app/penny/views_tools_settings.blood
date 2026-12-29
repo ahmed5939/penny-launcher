@@ -436,6 +436,16 @@ pub fn draw_addons(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
         .Some(.RefreshCurrent),
     )
 
+    penny.kit.panel(mut v, "install", p) { mut v =>
+        penny.kit.field_row(mut v, "safe", "Safe mode", "Pause all add-ons and keep your selections", p) { mut v =>
+            penny.kit.toggle(mut v, "switch", "", s.settings.addon_safe_mode, p, .AddonSafeMode)
+        }
+        v.row("from", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            tools_input_field(mut v, "source", "Folder containing addon.json and main.lua", s.addon_source, p) { move path => .SetAddonSource(move path) }
+            if s.addon_scanning { penny.kit.pill(mut v, "busy", "Scanning…", p.teal, p) }
+            else { penny.kit.button(mut v, "import", "Import folder", .Primary, .Sm, p, .ImportAddon) }
+        }
+    }
     if s.addons.is_empty() {
         penny.kit.panel(mut v, "empty_box", p) { mut v =>
             penny.kit.empty_state(
@@ -463,11 +473,12 @@ pub fn draw_addons(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
                 })
                 v.text("name", "${a.name} v${a.version}", title_st)
                 if a.verified {
-                    penny.kit.pill(mut v, "ver", "Verified", p.success, p)
+                    penny.kit.pill(mut v, "ver", "Bundled", p.success, p)
                 }
                 v.text("author", "by ${a.author}", meta_st)
                 v.space()
-                penny.kit.toggle(mut v, "en", "", a.enabled, p, .ToggleAddon(a.id.clone()))
+                if s.settings.addon_safe_mode { penny.kit.pill(mut v, "paused", "Paused", p.muted, p) }
+                else { penny.kit.toggle(mut v, "en", "", a.enabled, p, .ToggleAddon(a.id.clone())) }
             }
             penny.kit.key_value(mut v, "sum", "Summary", a.summary, p)
             if a.enabled { if s.addon_pages.get_cloned(a.id) is .Some(page) { draw_addon_page(page, mut v, p) } }

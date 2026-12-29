@@ -9,6 +9,7 @@ pub enum McpProfile {
     Athena
     Outpost0
     Theater0
+    Theater2
     CommonPublic
 }
 
@@ -20,6 +21,7 @@ pub fn McpProfile.id(p: McpProfile) -> str {
         .Athena => "athena"
         .Outpost0 => "outpost0"
         .Theater0 => "theater0"
+        .Theater2 => "theater2"
         .CommonPublic => "common_public"
     }
 }
@@ -60,7 +62,6 @@ pub enum McpCommand {
     AssignGadgetToLoadout
     RecycleItemBatch
     RedeemStwAccoladeTokens
-    ExecuteTerminalCommand
     SetPinnedQuests
     SkipTutorial
     StorageTransfer
@@ -101,7 +102,6 @@ pub fn McpCommand.name(c: McpCommand) -> str {
         .AssignGadgetToLoadout => "AssignGadgetToLoadout"
         .RecycleItemBatch => "RecycleItemBatch"
         .RedeemStwAccoladeTokens => "RedeemSTWAccoladeTokens"
-        .ExecuteTerminalCommand => "ExecuteTerminalCommand"
         .SetPinnedQuests => "SetPinnedQuests"
         .SkipTutorial => "SkipTutorial"
         .StorageTransfer => "StorageTransfer"

@@ -1,0 +1,131 @@
+namespace penny.epic
+
+const DEPLOYMENT: str = "62a9473a2dca46b29ccf17577fcf42d7"
+const SPRITE_MODULES: [str; 3] = [
+    "70329e8f-f377-4a73-90cf-76b7ace87a07",
+    "828c9446-3eb8-497e-a282-d95b92243c14",
+    "05b7e211-c684-4622-a9e2-10e6ede94d60",
+]
+
+/// Both parts of this exchange must use the same game client.
+pub fn collection_token(token: str) -> str needs { http.Client, std.sys.Random } fails { Error } {
+    let client = pc_client()
+    let game = eg1_from_exchange_code(create_exchange_code(token)?.code, client)?
+    let random = try { std.sys.Random.bytes(8)? } catch { _ => fail Error.Decode { detail: "Could not start a session" } }
+    let digits = "0123456789abcdef"
+    let nonce = std.bytes.Bytes.new()
+    for b in random {
+        nonce.push_byte(digits.byte((b >> 4).to_u64()))
+        nonce.push_byte(digits.byte((b & 15u8).to_u64()))
+    }
+    let body = "grant_type=external_auth&external_auth_type=epicgames_access_token&external_auth_token=${form_value(game.access_token)}&deployment_id=$DEPLOYMENT&nonce=${nonce.to_str() ?? ""}"
+    let req = try {
+        http.ClientRequest.post("$EOS_BASE/auth/v1/oauth/token")
+            .with_header("Authorization", "Basic ${client.basic_auth}")?
+            .with_header("Content-Type", "application/x-www-form-urlencoded")?
+            .with_text_body(body)
+    } catch { e => fail Error.InvalidHeader { detail: "$e" } }
+    let result = mcp_parse_json(send_request(req)?)?
+    let access = mcp_str(result, "access_token")
+    if access.is_empty() { fail Error.Decode { detail: "No EOS session" } }
+    access
+}
+
+priv fn collection_get(url: str, eos: str) -> str needs { http.Client } fails { Error } {
+    let req = try {
+        http.ClientRequest.get(url).with_header("Authorization", "Bearer $eos")?.with_header("User-Agent", USER_AGENT)?
+    } catch { e => fail Error.InvalidHeader { detail: "$e" } }
+    send_request(req)?
+}
+
+pub fn equipped_ids(raw: str) -> Set<str> fails { Error } {
+    let root = mcp_parse_json(raw)?
+    let ids: Set<str> = Set.new()
+    if root.get_view("activeLoadoutGroup") is .Some(g) && g.get_view("loadouts") is .Some(.Object { values, .. }) {
+        for i in 0..values.len() {
+            let .Some(slots) = values.get(i).get_view("loadoutSlots") else { continue }
+            for j in 0..slots.len() {
+                let .Some(slot) = slots.at_view(j) else { continue }
+                let id = mcp_str(slot, "equippedItemId")
+                if !id.is_empty() { ids.insert(penny.domain.to_ascii_lower(id)) }
+            }
+        }
+    }
+    ids
+}
+
+pub fn equipped(token: str, id: str) -> Set<str> needs { http.Client, std.sys.Random } fails { Error } {
+    equipped_ids(collection_get("$LOCKER_SVC_BASE/$DEPLOYMENT/account/$id/items", collection_token(token)?)?)?
+}
+
+/// Catalog and inventory revisions use different suffixes for the same sprite.
+pub fn sprite_key(id: str) -> str {
+    let normalized = std.text.replace(penny.domain.to_ascii_lower(id), "_variation_", "_variant_")
+    let parts = std.text.split(normalized, "_variant_")
+    if parts.len() != 2 { return normalized }
+    match parts[1] {
+        "base" | "a" => parts[0].clone()
+        "galactic" => "${parts[0]}_variant_galaxy"
+        _ => normalized
+    }
+}
+
+pub struct SpriteState {
+    pub original_id: str = ""
+    pub count: u64 = 0
+    pub xp: u64 = 0
+    pub mastered: bool = false
+    pub equipped: bool = false
+}
+
+pub struct Collection {
+    pub sprites: Map<str, SpriteState> = Map.new()
+    pub dust: u64 = 0
+}
+
+pub fn read_sprites(raw: str, id: str, mut out: Collection) fails { Error } {
+    let root = mcp_parse_json(raw)?
+    let who = mcp_str(root, "accountId")
+    if !who.is_empty() && who != id { fail Error.Decode { detail: "Wrong sprite account" } }
+    let .Some(rows) = root.get_view("inventory") else { fail Error.Decode { detail: "Missing sprites" } }
+    if !rows.is_array() { fail Error.Decode { detail: "Missing sprite modules" } }
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        let active = if (try mcp_parse_json(mcp_str(row, "metadata"))) is .Ok(meta) { mcp_str(meta, "EquippedVariant") } else { "" }
+        let keys: Set<str> = Set.new()
+        for field in ["counts", "entitlementMetadata"] {
+            if row.get_view(field) is .Some(.Object { keys: names, .. }) {
+                for j in 0..names.len() { keys.insert(names.get(j).clone()) }
+            }
+        }
+        for name in keys.items_view() {
+            let qty = if row.get_view("counts") is .Some(counts) { mcp_u64(counts, name, 0) } else { 0u64 }
+            if name == "Currency_ExtractionPoints" { out.dust += qty; continue }
+            let key = sprite_key(name)
+            let entry = out.sprites.get_cloned(key) ?? SpriteState {}
+            entry.count = std.num.max<u64>(entry.count, qty)
+            entry.original_id = name.clone()
+            entry.equipped = entry.equipped || (!active.is_empty() && key == sprite_key(active))
+            if row.get_view("entitlementMetadata") is .Some(details) && (try mcp_parse_json(mcp_str(details, name))) is .Ok(meta) {
+                entry.xp = std.num.max<u64>(entry.xp, mcp_u64(meta, "xp", 0))
+                entry.mastered = entry.mastered || mcp_bool(meta, "ml", false) || mcp_u64(meta, "ml", 0) > 0
+                if entry.count == 0 { entry.count = 1 }
+            }
+            out.sprites.insert(key, entry)
+        }
+    }
+}
+
+pub fn fetch_sprites(id: str, token: str) -> Collection needs { http.Client, std.sys.Random } fails { Error } {
+    let eos = collection_token(token)?
+    let out = Collection {}
+    for module in SPRITE_MODULES {
+        let url = "$MAGPIE_SVC_BASE/deployment/$DEPLOYMENT/domain/FN1/account/$id/workspace/default/linkMode/live/inventory?moduleFilters=$module%3A%2A&includeMetadata=true"
+        match try collection_get(url, eos) {
+            .Ok(body) => read_sprites(body, id, mut out)?
+            .Err(.BadStatus { status: 404, .. }) => {}
+            .Err(e) => fail e
+        }
+    }
+    out
+}

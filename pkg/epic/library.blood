@@ -1,0 +1,301 @@
+namespace penny.epic
+
+const SAVES_URL: str = "https://datastorage-public-service-liveegs.live.use1a.on.epicgames.com/api/v1/access/egstore/savesync"
+const ACHIEVEMENTS_QUERY: str = "query AchievementSummaries($$epicAccountId: String!, $$locale: String!) { PlayerProfile { playerProfile(epicAccountId: $$epicAccountId) { achievementsSummaries { ... on PlayerAchievementResponseSuccess { data { sandboxId totalUnlocked productAchievements(locale: $$locale) { totalAchievements } } } } } } }"
+
+pub fn is_store_art(url: str) -> bool {
+    (url.starts_with("https://cdn1.epicgames.com/") || url.starts_with("https://cdn2.unrealengine.com/")) && !url.contains("#") && !url.contains("?") && url.len() <= 2048
+}
+
+priv fn store_art(product: std.json.Value) -> str {
+    let .Some(images) = product.get_view("keyImages") else { return "" }
+    if !images.is_array() { return "" }
+    let options: Map<str, str> = Map.new()
+    for i in 0..images.len() {
+        let .Some(item) = images.at_view(i) else { continue }
+        let url = mcp_str(item, "url")
+        if is_store_art(url) { options.insert(mcp_str(item, "type"), url) }
+    }
+    for key in ["DieselGameBoxTall", "OfferImageTall", "DieselStoreFrontTall", "Thumbnail", "CodeRedemption_340x440", "OfferImageWide", "DieselGameBox", "DieselStoreFrontWide", "featuredMedia"] {
+        if options.get_cloned(key) is .Some(url) { return url }
+    }
+    for url in options.values_view() { return url.clone() }
+    ""
+}
+
+priv fn add_achievements(mut games: Vec<penny.domain.LibraryTitle>, answer: std.json.Value) {
+    let .Some(rows) = dig(answer, ["data", "PlayerProfile", "playerProfile", "achievementsSummaries", "data"]) else { return }
+    if !rows.is_array() { return }
+    for i in 0..rows.len() {
+        let .Some(row) = rows.at_view(i) else { continue }
+        let ns = mcp_str(row, "sandboxId")
+        let .Some(product) = row.get_view("productAchievements") else { continue }
+        for g in mut games {
+            if !ns.is_empty() && g.namespace_id == ns {
+                g.achievements_unlocked = mcp_u64(row, "totalUnlocked", 0)
+                g.achievements_total = mcp_u64(product, "totalAchievements", 0)
+            }
+        }
+    }
+}
+
+/// Only inspect the directory names. Signed download URLs stay out of app state.
+priv fn add_saves(mut games: Vec<penny.domain.LibraryTitle>, listing: std.json.Value, account_id: str) {
+    let .Some(.Object { keys, .. }) = listing.get_view("files") else { return }
+    let apps: Set<str> = Set.new()
+    let owner = penny.domain.to_ascii_lower(account_id)
+    for i in 0..keys.len() {
+        let parts = std.text.split(keys.get(i), "/")
+        parts.retain { p => !p.is_empty() }
+        let start: u64 = 0
+        for j in 0..parts.len() {
+            if penny.domain.to_ascii_lower(parts[j]) == owner { start = j + 1; break }
+        }
+        if parts.len() > start + 1 { apps.insert(parts[start].clone()) }
+    }
+    for g in mut games {
+        let app_names = g.app_names.clone()
+        g.has_cloud_saves = apps.contains(g.catalog_id) || app_names.any({ app => apps.contains(app) })
+    }
+}
+
+const OWNED_QUERY: str = "query LibraryItems($$cursor: String, $$locale: String) { Library { libraryItems(cursor: $$cursor, params: { includeMetadata: true }) { records { appName namespace acquisitionDate sandboxName catalogItem(locale: $$locale) { title categories { path } keyImages { type url } } } responseMetadata { nextCursor } } } }"
+
+priv struct LibraryRecord {
+    app: str
+    namespace_id: str
+    title: str
+    cover: str
+    acquired: str
+    main: bool
+    tool: bool
+}
+
+/// The Windows app builds query alone misses titles on other platforms and alternate builds.
+priv fn library_records(launcher: str) -> Vec<LibraryRecord> needs { http.Client } fails { Error } {
+    let rows: Vec<LibraryRecord> = []
+    let seen: Set<str> = Set.new()
+    let cursor = ""
+    for _ in 0..20u64 {
+        let next = if cursor.is_empty() { "null" } else { std.json.encode(cursor) }
+        let page = ask_store(launcher, OWNED_QUERY, "{\"cursor\":$next,\"locale\":\"en-US\"}")?
+        cursor = parse_library_page(page, mut rows)?
+        if cursor.is_empty() { return rows }
+        if seen.contains(cursor) { fail Error.Decode { detail: "Epic repeated a library page" } }
+        seen.insert(cursor.clone())
+    }
+    fail Error.Decode { detail: "Library page limit reached" }
+}
+
+priv fn parse_library_page(page: std.json.Value, mut rows: Vec<LibraryRecord>) -> str fails { Error } {
+    let .Some(items) = dig(page, ["data", "Library", "libraryItems"]) else { fail Error.Decode { detail: "No library returned" } }
+    let .Some(records) = items.get_view("records") else { fail Error.Decode { detail: "Missing game records" } }
+    if !records.is_array() { fail Error.Decode { detail: "Missing game list" } }
+    for i in 0..records.len() {
+        let .Some(record) = records.at_view(i) else { continue }
+        let app = mcp_str(record, "appName").trim()
+        let ns = mcp_str(record, "namespace").trim()
+        if ns.is_empty() || app.is_empty() { continue }
+        let main = false
+        let tool = false
+        let cover = ""
+        let title = ""
+        if record.get_view("catalogItem") is .Some(item) {
+            title = mcp_str(item, "title").trim()
+            cover = store_art(item)
+            if item.get_view("categories") is .Some(cats) {
+                for j in 0..cats.len() {
+                    let .Some(c) = cats.at_view(j) else { continue }
+                    let path = mcp_str(c, "path")
+                    if path == "games" { main = true }
+                    if path == "engines" || path == "plugins" || path.starts_with("engines/") || path.starts_with("plugins/") { tool = true }
+                }
+            }
+        }
+        if title.is_empty() { title = mcp_str(record, "sandboxName").trim() }
+        if title.is_empty() { title = app.clone() }
+        rows.push(LibraryRecord { app, namespace_id: ns, title, acquired: mcp_str(record, "acquisitionDate"), main, tool, cover })
+    }
+    if items.get_view("responseMetadata") is .Some(meta) { mcp_str(meta, "nextCursor").trim() } else { "" }
+}
+
+priv fn group_records(rows: Vec<LibraryRecord>, times: std.json.Value) -> Vec<penny.domain.LibraryTitle> {
+    let seconds: Map<str, u64> = Map.new()
+    if dig(times, ["data", "PlaytimeTracking", "total"]) is .Some(entries) {
+        for i in 0..entries.len() {
+            if entries.at_view(i) is .Some(entry) { seconds.insert(mcp_str(entry, "artifactId"), mcp_u64(entry, "totalTime", 0)) }
+        }
+    }
+    let by_game: Map<str, penny.domain.LibraryTitle> = Map.new()
+    for r in rows {
+        let key = if r.tool { "tool/${r.title}" } else { r.namespace_id.clone() }
+        let g = by_game.get_cloned(key) ?? penny.domain.LibraryTitle { title: r.title.clone(), catalog_id: r.app.clone(), namespace_id: r.namespace_id.clone(), tool: r.tool }
+        if r.main { g.title = r.title.clone(); g.catalog_id = r.app.clone() }
+        if g.cover_url.is_empty() || (r.main && !r.cover.is_empty()) { g.cover_url = r.cover.clone() }
+        if !r.acquired.is_empty() && (g.acquired.is_empty() || r.acquired < g.acquired) { g.acquired = r.acquired.clone() }
+        if !g.app_names.contains(r.app) { g.app_names.push(r.app.clone()) }
+        by_game.insert(key, move g)
+    }
+    let games: Vec<penny.domain.LibraryTitle> = []
+    for (_, entry) in std.Map.into_entries(move by_game) {
+        let g = entry.clone()
+        let duration: u64 = 0
+        for app in g.app_names { duration += seconds.get_cloned(app) ?? 0 }
+        g.playtime_minutes = duration / 60
+        games.push(move g)
+    }
+    games.sort_by { a, b =>
+        if a.acquired > b.acquired { .Less } else if a.acquired < b.acquired { .Greater }
+        else if a.title < b.title { .Less } else if a.title > b.title { .Greater } else { .Equal }
+    }
+    games
+}
+
+pub struct FortniteGrant {
+    pub item: str
+    pub title: str
+    pub kind: str
+    pub date: str
+    pub active: bool
+    pub cover: str = ""
+    pub resolved: bool = false
+}
+
+const ENTITLEMENTS: str = "https://entitlement-public-service-prod08.ol.epicgames.com/entitlement/api"
+const FN_CATALOG: str = "https://catalog-public-service-prod06.ol.epicgames.com/catalog/api/shared/namespace/fn/bulk/items"
+
+priv fn read_grants(raw: str, account: str, mut out: Vec<FortniteGrant>) -> u64 fails { Error } {
+    let root = mcp_parse_json(raw)?
+    let entries = if root.is_array() { root.clone() } else if root.get_view("elements") is .Some(list) { list.to_owned() } else {
+        fail Error.Decode { detail: "No entitlements in response" }
+    }
+    if !entries.is_array() { fail Error.Decode { detail: "Missing entitlements list" } }
+    for i in 0..entries.len() {
+        let .Some(row) = entries.at_view(i) else { continue }
+        let owner = mcp_str(row, "accountId")
+        if !owner.is_empty() && owner != account { fail Error.Decode { detail: "Unexpected entitlement account" } }
+        if mcp_str(row, "namespace") != "fn" { continue }
+        let item = mcp_str(row, "catalogItemId")
+        let name = mcp_str(row, "entitlementName")
+        if item.is_empty() && name.is_empty() { continue }
+        let status = penny.domain.to_ascii_lower(mcp_str(row, "status"))
+        let active = mcp_bool(row, "active", true) && (status == "active" || status.is_empty())
+        let granted = mcp_str(row, "grantDate")
+        let kind = if mcp_str(row, "entitlementType") == "AUDIENCE" { "Access" } else if mcp_bool(row, "consumable", false) { "Consumable" } else { "Entitlement" }
+        out.push(FortniteGrant {
+            item, title: if name.is_empty() { "Fortnite content" } else { std.text.replace(name, "_", " ") }
+            kind, active, date: if granted.is_empty() { mcp_str(row, "created") } else { granted }
+        })
+    }
+    entries.len()
+}
+
+priv fn name_grants(mut grants: Vec<FortniteGrant>, catalog: std.json.Value) {
+    for grant in mut grants {
+        if grant.item.is_empty() { continue }
+        let .Some(product) = catalog.get_view(grant.item) else { continue }
+        let name = mcp_str(product, "title").trim()
+        if !name.is_empty() { grant.title = name.clone() }
+        grant.resolved = true
+        grant.cover = store_art(product)
+        if product.get_view("categories") is .Some(cats) {
+            for j in 0..cats.len() {
+                let .Some(c) = cats.at_view(j) else { continue }
+                let path = mcp_str(c, "path")
+                if path == "audience" { grant.kind = "Access" }
+                if path == "bundles" { grant.kind = "Bundle" }
+                if path == "points" || path.starts_with("points/") { grant.kind = "Currency" }
+                if path == "addons" || path.starts_with("addons/") { grant.kind = "Add-on" }
+            }
+        }
+    }
+}
+
+/// Load this separate list only on demand. The launcher grants, including revoked ones,
+/// are authoritative even if the store no longer lists that pack.
+pub fn fortnite_grants(launcher: str, account: str) -> Vec<FortniteGrant> needs { http.Client } fails { Error } {
+    let out: Vec<FortniteGrant> = []
+    for page in 0..50u64 {
+        let rows = get_bearer("$ENTITLEMENTS/account/$account/entitlements?start=${page*1000}&count=1000", launcher)?
+        if read_grants(rows, account, mut out)? < 1000 { break }
+    }
+    let ids: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for g in out {
+        if g.item.is_empty() || seen.contains(g.item) { continue }
+        seen.insert(g.item.clone())
+        ids.push("id=${form_value(g.item)}")
+    }
+    let start: u64 = 0
+    while start < ids.len() {
+        let end = std.num.min<u64>(start+40, ids.len())
+        let batch: Vec<str> = []
+        for i in start..end { batch.push(ids[i].clone()) }
+        start = end
+        let url = "$FN_CATALOG?${std.text.join(batch, "&")}&includeDLCDetails=false&includeMainGameDetails=false&country=US&locale=en"
+        if (try get_bearer(url, launcher)) is .Ok(raw) && (try mcp_parse_json(raw)) is .Ok(catalog) { name_grants(mut out, catalog) }
+    }
+    if !out.is_empty() && (try ask_store("", FN_OFFERS, "{}")) is .Ok(store) { grant_offers(mut out, store) }
+    out.sort_by { a, b => if a.date > b.date { .Less } else if a.date < b.date { .Greater } else { .Equal } }
+    out
+}
+
+const FN_OFFERS: str = "query LibraryOffers { Catalog { catalogOffers(namespace: \"fn\", params: { count: 100 }) { elements { title offerType keyImages { type url } items { id } } } } }"
+
+/// The store carries art for packs whose underlying entitlement has no image.
+priv fn grant_offers(mut grants: Vec<FortniteGrant>, response: std.json.Value) {
+    let .Some(offers) = dig(response, ["data", "Catalog", "catalogOffers", "elements"]) else { return }
+    let art: Map<str, (str, str, str)> = Map.new()
+    for i in 0..offers.len() {
+        let .Some(offer) = offers.at_view(i) else { continue }
+        let cover = store_art(offer)
+        if cover.is_empty() { continue }
+        let .Some(products) = offer.get_view("items") else { continue }
+        for j in 0..products.len() {
+            let .Some(item) = products.at_view(j) else { continue }
+            let id = mcp_str(item, "id")
+            if !id.is_empty() && !art.contains(id) { art.insert(id, (cover.clone(), mcp_str(offer, "title"), mcp_str(offer, "offerType"))) }
+        }
+    }
+    for grant in mut grants {
+        let .Some((cover, title, kind)) = art.get_cloned(grant.item) else { continue }
+        grant.cover = cover.clone()
+        if !title.is_empty() { grant.title = title.clone() }
+        grant.kind = match kind {
+            "VIRTUAL_CURRENCY" => "Currency"
+            "BUNDLE" => "Bundle"
+            "ADD_ON" => "Add-on"
+            "EXPERIENCE" | "DLC" => "Access"
+            _ => grant.kind.clone()
+        }
+    }
+}
+
+pub struct AccountSecurity {
+    pub verified: Option<bool> = .None
+    pub two_factor: Option<bool> = .None
+    pub platforms: Vec<str> = []
+}
+
+/// Query the active player's own settings. No address or connected account identifiers.
+pub fn security_settings(launcher: str) -> AccountSecurity needs { http.Client } fails { Error } {
+    let reply = ask_store(launcher, "query MyAccount { Account { myAccount { emailVerified tfaEnabled externalAuths { type } } } }", "{}")?
+    let .Some(mine) = dig(reply, ["data", "Account", "myAccount"]) else { fail Error.Decode { detail: "Missing Epic security settings" } }
+    let out = AccountSecurity {}
+    if mine.get_view("emailVerified") is .Some(flag) { out.verified = flag.as_bool() }
+    if mine.get_view("tfaEnabled") is .Some(flag) { out.two_factor = flag.as_bool() }
+    if mine.get_view("externalAuths") is .Some(auths) {
+        for i in 0..auths.len() {
+            let .Some(auth) = auths.at_view(i) else { continue }
+            let kind = mcp_str(auth, "type")
+            let platform = match penny.domain.to_ascii_lower(kind) {
+                "xbl" => "Xbox"
+                "psn" => "PlayStation"
+                "nintendo" | "nsa" => "Nintendo"
+                _ => svc_title_case(kind)
+            }
+            if !platform.is_empty() && !out.platforms.contains(platform) { out.platforms.push(platform) }
+        }
+    }
+    out
+}

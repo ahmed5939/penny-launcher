@@ -41,8 +41,9 @@ priv fn run_automations(
         }
     }
     for account in accounts {
-        if !want.account_ids.contains(account.id) { continue }
-        run_for_account(account, want, data_dir, assets_root, mut marks, mut tokens, names, mut out)
+        let scoped = want.for_account(account.id)
+        if !scoped.any_on() { continue }
+        run_for_account(account, scoped, data_dir, assets_root, mut marks, mut tokens, names, mut out)
     }
     out
 }

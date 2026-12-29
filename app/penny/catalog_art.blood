@@ -1,0 +1,118 @@
+namespace penny
+
+priv fn vault_items(s: AppState) -> Vec<penny.domain.StwItem> {
+    let items: Vec<penny.domain.StwItem> = []
+    for it in s.items {
+        if (s.route is .Heroes && it.kind is .Hero) || (s.route is .Schematics && it.kind is .Schematic | .Trap) || (s.route is .Defenders && it.kind is .Defender) {
+            items.push(it.clone())
+        }
+    }
+    if s.route is .Defenders { return items }
+    penny.domain.filter_items(items, s.vault_search, s.vault_min_rarity, s.vault_fav_only)
+}
+
+priv fn survivor_order(s: AppState) -> Vec<u64> {
+    let order: Vec<u64> = []
+    for i in 0..s.survivors.len() { if s.survivors[i].is_lead { order.push(i) } }
+    for i in 0..s.survivors.len() { if !s.survivors[i].is_lead { order.push(i) } }
+    order
+}
+
+priv fn display_art(s: AppState, id: str, name: str) -> str {
+    if penny.epic.catalog_entry(s.item_images, id) is .Some(file) && !s.art.missing.contains("catalog/$file") { return "catalog/$file" }
+    item_art_path(id, name)
+}
+
+priv fn hero_art(s: AppState, name: str) -> str {
+    for it in s.items { if it.kind is .Hero && it.name == name { return display_art(s, it.template_id, it.name) } }
+    if name.contains("Penny") { ART_PENNY } else { "images/badges/heroes-soldier.png" }
+}
+
+priv fn face_art(s: AppState, sv: penny.domain.Survivor) -> str {
+    let portrait = "workerportrait:${after_colon(penny.domain.to_ascii_lower(sv.portrait))}"
+    for id in [portrait, penny.domain.to_ascii_lower(sv.template_id)] {
+        if s.item_images.get_view(id) is .Some(file) && !s.art.missing.contains("catalog/$file") { return "catalog/$file" }
+    }
+    survivor_art_path(sv.template_id)
+}
+
+priv fn grant_art(s: AppState, grant: penny.epic.FortniteGrant) -> str {
+    if penny.epic.is_store_art(grant.cover) && !s.art.missing.contains(grant.cover) { return grant.cover.clone() }
+    let title = penny.domain.to_ascii_lower(grant.title)
+    if title.contains("founder") { return "images/resources/eventcurrency_founders.png" }
+    if title.contains("v-bucks") || grant.kind == "Currency" { return ART_VBUCKS }
+    if title.contains("save the world") { return ART_PENNY_HEAD }
+    "images/logos/epicgames.png"
+}
+
+priv fn cosmetic_art(c: penny.domain.LockerItem) -> str {
+    if penny.epic.cosmetic_url(c.icon) { return c.icon.clone() }
+    let parts = std.text.split(penny.domain.to_ascii_lower(c.template_id), ":")
+    if parts.len() > 1 { "cosmetic/${parts[1]}" } else { "" }
+}
+
+priv fn safe_art_file(name: str) -> bool {
+    if name.is_empty() || name.len() > 220 || name.contains("..") { return false }
+    for ch in name.chars() {
+        if !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch == '-' || ch == '_' || ch == '.') { return false }
+    }
+    true
+}
+
+/// Only public image hosts receive these requests. No access token or account ID is sent.
+priv fn cached_art(dir: str, key: str, fit: ArtFit) -> Option<image.Image> needs { std.sys.Fs, http.Client } {
+    if penny.epic.cosmetic_url(key) {
+        return download_art(dir, "locker-${penny.platform.city_hash_64(key)}", key, fit)
+    }
+    if penny.epic.is_store_art(key) {
+        return download_art(dir, "store-${penny.platform.city_hash_64(key)}", "$key?w=288&h=384&resize=1&quality=medium", fit)
+    }
+    let parts = std.text.split(key, "/")
+    if dir.is_empty() || parts.len() != 2 || !safe_art_file(parts[1]) { return .None }
+    let name = parts[1].clone()
+    if parts[0] != "catalog" && parts[0] != "cosmetic" { return .None }
+    let url = if parts[0] == "catalog" {
+        "https://raw.githubusercontent.com/PegLegFN/PegLegResources/major/GameAssets/ExportedImages/$name"
+    } else {
+        "https://fortnite-api.com/images/cosmetics/br/$name/smallicon.png"
+    }
+    download_art(dir, "${parts[0]}-$name", url, fit)
+}
+
+priv fn download_art(dir: str, name: str, url: str, fit: ArtFit) -> Option<image.Image> needs { std.sys.Fs, http.Client } {
+    if dir.is_empty() { return .None }
+    let folder = std.path.join(dir, "art")
+    let file = std.path.join(folder, name)
+    if (try std.sys.Fs.read(file)) is .Ok(bytes) && (try prepare_art(bytes, fit)) is .Ok(pic) { return .Some(move pic) }
+    let req = http.ClientRequest.get(url).with_max_response_bytes(4_194_304).with_timeout(http.ClientTimeout { total_ms: 6500 })
+    let .Ok(response) = try http.Client.execute(req) else { return .None }
+    if response.status != 200 { return .None }
+    let .Ok(pic) = try prepare_art(response.bytes(), fit) else { return .None }
+    // A read-only cache must not prevent this frame from using the downloaded image.
+    if (try std.sys.Fs.make_dir_all(folder)).is_ok() && (try std.sys.Fs.write_atomic(file, response.bytes())).is_err() {
+        return .Some(move pic)
+    }
+    .Some(move pic)
+}
+
+/// Banner colours use a hue in degrees and a light/dark suffix in Epic's catalog.
+priv fn banner_colour(name: str) -> Option<ui.Color> {
+    let dark = name.ends_with("Dark")
+    let light = name.ends_with("Light")
+    if name.starts_with("Gray666666FF") {
+        return .Some(ui.Color.from_rgb(if dark { 0x3d3d3d } else if light { 0x8f8f8f } else { 0x666666 }, 1.0))
+    }
+    let parts = std.text.split(std.text.replace(std.text.replace(name, "Light", ""), "Dark", ""), "H")
+    if parts.len() != 2 { return .None }
+    let hue = std.num.parse_u64(parts[1]) ?? 361
+    if hue > 360 { return .None }
+    let lo: f64 = if dark { 0.112 } else if light { 0.538 } else { 0.15 }
+    let hi: f64 = if dark { 0.528 } else if light { 0.902 } else { 0.85 }
+    let rgb: u64 = 0
+    for shift in [0u64, 240u64, 120u64] {
+        let h = (hue + shift) % 360
+        let x = if h < 60 || h >= 300 { hi } else if h < 120 { lo + (hi - lo) * (120 - h).to_f64() / 60.0 } else if h < 240 { lo } else { lo + (hi - lo) * (h - 240).to_f64() / 60.0 }
+        rgb = rgb * 256 + (x * 255.0 + 0.5).to_u64()
+    }
+    .Some(ui.Color.from_rgb(rgb.to_u32(), 1.0))
+}

@@ -1,0 +1,123 @@
+namespace penny
+
+@derive(Eq, Show)
+pub enum RosterTarget {
+    Squad { squad: penny.domain.SquadId, pos: u8 }
+    Loadout { id: str, slot: penny.epic.LoadoutSlot }
+}
+
+priv struct Choice {
+    id: str
+    label: str
+    detail: str
+    art: str
+    rating: u64
+}
+
+const CHOICE_PAGE: u64 = 10
+
+priv fn close_picker(mut s: AppState) {
+    s.choosing = .None
+    s.armed = ""
+    s.vault_page = s.roster_page
+    s.vault_search = ""
+}
+
+priv fn preview_members(s: AppState) -> Vec<penny.domain.Survivor> {
+    let positions: Map<str, penny.domain.SquadAssignment> = Map.new()
+    for a in s.squad_assignments { positions.insert(a.item_id.clone(), a.clone()) }
+    let members: Vec<penny.domain.Survivor> = []
+    for sv in s.survivors {
+        if positions.get_view(sv.item_id) is .Some(at) {
+            members.push(penny.domain.Survivor { squad: .Some(at.squad), slot: .Some(at.slot), ..sv.clone() })
+        }
+    }
+    members
+}
+
+priv fn choices(s: AppState) -> Vec<Choice> {
+    let out: Vec<Choice> = []
+    let .Some(target) = s.choosing else { return out }
+    let q = penny.domain.to_ascii_lower(s.vault_search.trim())
+    match target {
+        .Squad { squad, pos } => {
+            for sv in s.survivors {
+                if (pos == 0) != sv.is_lead { continue }
+                let role = if sv.is_lead { after_colon(std.text.replace(sv.synergy, ".Is", ":")) } else { sv.set_bonus.clone() }
+                let status = "Available"
+                for a in s.squad_assignments {
+                    if a.item_id == sv.item_id { status = if a.squad == squad && a.slot == pos { "In this slot" } else { a.squad.label() }; break }
+                }
+                let detail = "PL ${sv.rating} · ${sv.personality} · $role · $status"
+                if !penny.domain.to_ascii_lower("${sv.name} $detail").contains(q) { continue }
+                out.push(Choice { id: sv.item_id.clone(), label: sv.name.clone(), detail, rating: sv.rating.to_u64(), art: face_art(s, sv) })
+            }
+        }
+        .Loadout { id, slot } => {
+            let equipped = ""
+            for l in s.loadouts { if l.id == id { equipped = l.members.get_cloned(slot.key()) ?? "" } }
+            let options = if slot is .Perk | .Gadget(_) { s.gear } else { s.items }
+            for it in options {
+                if !slot.accepts(it.template_id) || !penny.domain.to_ascii_lower(it.name).contains(q) { continue }
+                let detail = if it.id == equipped { "Equipped" } else if it.power_level == 0 { slot.label() } else { "PL ${it.power_level} · ${it.rarity.label()} · Level ${it.level}" }
+                out.push(Choice { id: it.id.clone(), label: it.name.clone(), detail, rating: it.power_level, art: display_art(s, it.template_id, it.name) })
+            }
+        }
+    }
+    out.sort_by { a, b => if a.rating > b.rating { .Less } else if a.rating < b.rating { .Greater } else if a.label < b.label { .Less } else if a.label > b.label { .Greater } else { .Equal } }
+    out
+}
+
+priv fn pick_member(mut s: AppState, member: str) {
+    let .Some(target) = s.choosing.clone() else { return }
+    if !choices(s).any({ c => c.id == member }) { return }
+    match target {
+        .Squad { squad, pos } => {
+            if !(s.route is .Squads) || pos > 7 { return }
+            let next = s.squad_assignments.clone()
+            next.retain { a => a.item_id != member && !(a.squad == squad && a.slot == pos) }
+            next.push(penny.domain.SquadAssignment { squad, slot: pos, item_id: member.clone(), effective_rating: 0 })
+            s.squad_assignments = move next
+            s.squad_assignments = assigned_now(preview_members(s))
+            s.last_squad_diff = .Some(penny.domain.diff_squad_assignments(assigned_now(s.survivors), s.squad_assignments))
+        }
+        .Loadout { id, slot } => {
+            if !(s.route is .Loadouts) || s.armed != member { return }
+            for l in s.loadouts.clone() {
+                if l.id != id { continue }
+                let expected = l.members.get_cloned(slot.key()) ?? ""
+                let defender = if slot is .Weapon(n) { l.members.get_cloned("DefenderSlot$n") ?? "" } else { "" }
+                if !s.sample && member != expected {
+                    act(mut s, .EditLoadout { loadout: id.clone(), slot, selected: member.clone(), expected, defender })
+                }
+                break
+            }
+        }
+    }
+    close_picker(mut s)
+}
+
+priv fn draw_picker(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    let .Some(target) = s.choosing else { return }
+    let title = match target {
+        .Squad { squad, pos } => "${squad.label()} · ${if pos == 0 { "Lead" } else { "Support $pos" }}"
+        .Loadout { slot, .. } => slot.label()
+    }
+    let squad = target is .Squad { .. }
+    penny.kit.page_header(mut v, "pick", title, if squad { "Preview the new assignment before applying your squads." } else { "Choose an item from your account." }, penny.kit.HeaderBadges {}, p, .None)
+    let rows = choices(s)
+    let (start, end, pages) = penny.domain.paginate_bounds(rows.len(), s.vault_page, CHOICE_PAGE)
+    v.row("find", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+        penny.kit.button(mut v, "back", "Back", .Secondary, .Sm, p, .CancelRoster)
+        penny.kit.search_filter_bar(mut v, "search", penny.kit.SearchFilterProps { query: s.vault_search.clone(), placeholder_label: "Search", count_text: "${rows.len()} matches" }, p) { move text => .SetVaultSearch(move text) }
+    }
+    if pages > 1 { penny.kit.pager(mut v, "pager", penny.kit.PagerProps { page: s.vault_page, total_pages: pages, total_items: rows.len() }, p, .VaultPrevPage, .VaultNextPage) }
+    if rows.is_empty() { penny.kit.empty_state(mut v, "none", "No matches", "Only items eligible for this slot appear here.", p) }
+    for i in start..end {
+        let row = rows[i].clone()
+        penny.kit.art_row(mut v, "row_$i", s.art.image(row.art), row.label, row.detail, p) { mut v =>
+            if squad { penny.kit.button(mut v, "use", "Preview", .Secondary, .Sm, p, .PickMember(row.id.clone())) }
+            else { penny.kit.confirm_button(mut v, "use", "Assign", "Confirm", s.armed == row.id, p, .Arm(row.id.clone()), .PickMember(row.id.clone())) }
+        }
+    }
+}

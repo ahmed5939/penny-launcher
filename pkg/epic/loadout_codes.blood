@@ -1,0 +1,138 @@
+namespace penny.epic
+
+// Same slot order, raw DEFLATE and unpadded base64url as Electron's PENNY-LOADOUT-1.
+const CODE_PREFIX: str = "PENNY-LOADOUT-1:"
+
+pub fn loadout_slots() -> [LoadoutSlot; 15] {
+    [.Hero(0), .Hero(1), .Hero(2), .Hero(3), .Hero(4), .Hero(5), .Perk, .Gadget(0), .Gadget(1),
+     .Defender(1), .Weapon(1), .Defender(2), .Weapon(2), .Defender(3), .Weapon(3)]
+}
+
+priv fn valid_loadout_template(slot: LoadoutSlot, value: str) -> bool {
+    if !slot.accepts(value) || value.len() > 240 { return false }
+    let .Ok(parts) = try std.text.split_once(value, ":") else { return false }
+    if parts.after.is_empty() { return false }
+    for c in parts.after.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') { return false }
+    }
+    true
+}
+
+/// Only template names leave the account. Local item and account ids never enter the share code.
+pub fn encode_loadout(templates: Map<str, str>) -> Option<str> {
+    if templates.is_empty() { return .None }
+    let a: Vec<str> = []
+    for slot in loadout_slots() {
+        let value = templates.get_cloned(slot.key()) ?? ""
+        if value.is_empty() { a.push("null"); continue }
+        if !valid_loadout_template(slot, value) { return .None }
+        a.push(std.json.encode(value))
+    }
+    let raw = "[${a[0]},[${a[1]},${a[2]},${a[3]},${a[4]},${a[5]}],${a[6]},[${a[7]},${a[8]}],[[${a[9]},${a[10]}],[${a[11]},${a[12]}],[${a[13]},${a[14]}]]]"
+    let packed = std.compress.deflate.deflate(std.bytes.of_str(raw))
+    .Some("$CODE_PREFIX${std.enc.base64_str(packed, .UrlNoPad)}")
+}
+
+priv fn add_template(mut out: Map<str, str>, slot: LoadoutSlot, list: std.json.Value, index: u64) -> bool {
+    let .Some(v) = list.at_view(index) else { return true }
+    if v.is_null() { return true }
+    let .Some(value) = v.as_str() else { return false }
+    if value.is_empty() { return true }
+    if !valid_loadout_template(slot, value) { return false }
+    out.insert(slot.key(), value)
+    true
+}
+
+pub fn decode_loadout(code: str) -> Option<Map<str, str>> {
+    if code.len() > 8192 { return .None }
+    let text = code.trim()
+    for sep in ["\n", "\r", " ", "\t"] { text = std.text.replace(text, sep, "") }
+    if !penny.domain.to_ascii_lower(text).starts_with("penny-loadout-1:") { return .None }
+    let .Ok(bytes) = try std.enc.base64_decode_vec(std.bytes.of_str(text[CODE_PREFIX.len()..]), .UrlNoPad) else { return .None }
+    let .Ok(body) = try std.compress.deflate.inflate_raw(bytes, 4096) else { return .None }
+    let .Ok(json) = try std.bytes.to_str(body) else { return .None }
+    let .Ok(arr) = try mcp_parse_json(json) else { return .None }
+    if !arr.is_array() || arr.len() != 5 { return .None }
+    let out: Map<str, str> = Map.new()
+    if !add_template(mut out, .Hero(0), arr, 0) || !add_template(mut out, .Perk, arr, 2) { return .None }
+    let .Some(team) = arr.at_view(1) else { return .None }
+    let .Some(gadgets) = arr.at_view(3) else { return .None }
+    let .Some(guards) = arr.at_view(4) else { return .None }
+    if !team.is_array() || team.len() > 5 || !gadgets.is_array() || gadgets.len() > 2 || !guards.is_array() || guards.len() > 3 { return .None }
+    for i in 0..team.len() { if !add_template(mut out, .Hero((i+1).to_u8()), team, i) { return .None } }
+    for i in 0..gadgets.len() { if !add_template(mut out, .Gadget(i.to_u8()), gadgets, i) { return .None } }
+    for i in 0..guards.len() {
+        let .Some(pair) = guards.at_view(i) else { return .None }
+        let n = (i+1).to_u8()
+        if !pair.is_array() || pair.len() > 2 || !add_template(mut out, .Defender(n), pair, 0) || !add_template(mut out, .Weapon(n), pair, 1) { return .None }
+        if out.contains("Weapon$n") && !out.contains("DefenderSlot$n") { return .None }
+    }
+    if out.is_empty() { .None } else { .Some(out) }
+}
+
+/// Resolve the same template to the highest-level unused copy in the destination profile.
+pub fn resolve_loadout(templates: Map<str, str>, items: Vec<penny.domain.StwItem>, gear: Vec<penny.domain.StwItem>) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    let used: Set<str> = Set.new()
+    for slot in loadout_slots() {
+        let .Some(tpl) = templates.get_cloned(slot.key()) else { continue }
+        if !valid_loadout_template(slot, tpl) { continue }
+        if slot is .Weapon(n) && !out.contains("DefenderSlot$n") { continue }
+        let want = penny.domain.to_ascii_lower(tpl)
+        let best = ""
+        let level: u64 = 0
+        let options = if slot is .Perk | .Gadget(_) { gear } else { items }
+        for it in options {
+            if used.contains(it.id) || (!best.is_empty() && it.level <= level) { continue }
+            if penny.domain.to_ascii_lower(it.template_id) != want { continue }
+            best = it.id.clone()
+            level = it.level
+        }
+        if !best.is_empty() { used.insert(best.clone()); out.insert(slot.key(), best) }
+    }
+    out
+}
+
+pub struct LoadoutCopy {
+    pub destination: str
+    pub before: Map<str, str>
+    pub templates: Map<str, str>
+    pub selected: Map<str, str>
+}
+
+priv fn same_slots(a: Map<str, str>, b: Map<str, str>) -> bool {
+    if a.len() != b.len() { return false }
+    for k in a.keys_view() { if a.get_cloned(k) != b.get_cloned(k) { return false } }
+    true
+}
+
+pub fn copy_loadout(id: str, token: str, copy: LoadoutCopy) needs { http.Client } fails { NotDone } {
+    let raw = try { mcp_call(id, token, .QueryProfile, .Campaign, "{}")? } catch { e => fail read_failed(e) }
+    let before = loadout_snapshot(raw, id, copy.destination)?
+    if !same_slots(copy.before, before) { fail refuse("The destination changed. Refresh before copying.") }
+    let inv = try { read_inventory(raw)? } catch { _ => fail refuse("Could not check your inventory.") }
+    if copy.selected.is_empty() || same_slots(copy.selected, before) { fail refuse("No loadout changes to apply.") }
+    let verified: Set<str> = Set.new()
+    for slot in loadout_slots() {
+        let .Some(value) = copy.selected.get_cloned(slot.key()) else { continue }
+        let actual = if slot is .Gadget(_) { value.clone() } else if inv.find(value) is .Some(it) && it.quantity > 0 { it.template_id.clone() } else { "" }
+        let wanted = copy.templates.get_cloned(slot.key()) ?? ""
+        if !valid_loadout_template(slot, actual) || penny.domain.to_ascii_lower(actual) != penny.domain.to_ascii_lower(wanted) || verified.contains(value) {
+            fail refuse("An item changed since the preview. Refresh before copying.")
+        }
+        if slot is .Weapon(n) && !copy.selected.contains("DefenderSlot$n") { fail refuse("Missing defender.") }
+        verified.insert(value.clone())
+    }
+    if verified.len() != copy.selected.len() { fail refuse("Invalid loadout slots.") }
+    if !before.is_empty() { send_slot(id, token, copy.destination, .Clear, "", "", before)? }
+    // Once any edit has been sent, do not retry the sequence on an expired token.
+    for slot in loadout_slots() {
+        let .Some(value) = copy.selected.get_cloned(slot.key()) else { continue }
+        let defender = if slot is .Weapon(n) { copy.selected.get_cloned("DefenderSlot$n") ?? "" } else { "" }
+        if (try send_slot(id, token, copy.destination, slot, value, defender, copy.selected)).is_err() {
+            fail refuse("Stopped at ${slot.label()}. Some slots may have changed. Refresh to check this loadout.")
+        }
+    }
+    let answer = try { mcp_call(id, token, .QueryProfile, .Campaign, "{}")? } catch { _ => fail refuse("Could not confirm the copy. Refresh your loadouts.") }
+    if !same_slots(loadout_snapshot(answer, id, copy.destination)?, copy.selected) { fail refuse("Epic did not confirm all copied slots. Refresh your loadouts.") }
+}
