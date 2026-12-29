@@ -10,7 +10,7 @@ First public alpha of Penny rewritten without Electron. Keep the regular Penny i
 
 ## Coming from the regular Penny
 
-Choose **Bring over your accounts** on the first screen. Your accounts, nicknames and launch settings come over, and the old app keeps working. Automations, tags and add-ons do not come over.
+Choose **Bring over your accounts** on the first screen. Your accounts, nicknames and launch settings come over, and the old app keeps working. Automations, tags and add-ons do not come over. A Mac asks for permission to read "Penny Safe Storage"; choose **Allow**.
 
 ## What works
 

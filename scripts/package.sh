@@ -18,6 +18,9 @@ copy_assets() {
 case "$target" in
   windows-*)
     cp target/penny.exe LICENSE "dist/$name/"
+    # A fresh Windows does not have the C++ runtime, and Microsoft allows shipping it beside a program.
+    runtime=$(ls -d "/c/Program Files/Microsoft Visual Studio/2022/"*/VC/Redist/MSVC/14.*/x64/Microsoft.VC143.CRT/vcruntime140.dll | tail -1)
+    cp "$runtime" "dist/$name/"
     copy_assets "dist/$name"
     (cd dist && 7z a -tzip -mx=7 "$name.zip" "$name" >/dev/null) ;;
   macos-*)
