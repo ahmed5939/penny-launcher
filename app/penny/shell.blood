@@ -189,6 +189,8 @@ priv fn draw_header(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
     let acc_label = if s.primary_account() is .Some(a) { a.visible_name() } else { "Sign in" }
 
     v.row("header", ui.Box { h: .Fixed { pt: 60.0 }, align: .Center, gap: 10.0, style: hdr_st }) { mut v =>
+        // On a Mac the window's own buttons sit in this corner.
+        if std.os.target() is .MacOs { v.spacer("mac_buttons", .Fixed { pt: 58.0 }, .Fill) }
         // Brand emblem + title
         v.row("brand_wrap", ui.Box { w: .Hug, align: .Center, gap: 9.0 }) { mut v =>
             v.on_click(.DismissToast)
