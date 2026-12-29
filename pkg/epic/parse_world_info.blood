@@ -1,0 +1,498 @@
+namespace penny.epic
+
+// Official Save the World Theater GUIDs.
+pub const THEATER_STONEWOOD: str = "33A2311D4AE64B361CCE27BC9F313C8B"
+pub const THEATER_PLANKERTON: str = "D477605B4FA48648107B649CE97FCF27"
+pub const THEATER_CANNY: str = "E6ECBD064B153234656CB4BDE6743870"
+pub const THEATER_TWINE: str = "D9A801C5444D1C74D1B7DAB5C7C12C5B"
+
+// Official Ventures seasonal Theater GUIDs.
+pub const THEATER_VENTURES_BLASTED_BADLANDS: str = "25D86CC64F0F3EE1831CFD9B2DF6D68C"
+pub const THEATER_VENTURES_FLANNEL_FALLS: str = "FF97186D4741CB5F2A980BB0164081D4"
+pub const THEATER_VENTURES_FROZEN_FJORDS: str = "D61659064BED28BEA91FD2A343C126B7"
+pub const THEATER_VENTURES_HEXSYLVANIA: str = "DBB6E92A4EDE30B76C94C7BA3852C473"
+pub const THEATER_VENTURES_SCURVY_SHOALS: str = "243870C643F8611F25D24287814E1DA4"
+
+priv struct MissionTileInfo {
+    mission_guid: str
+    power_level: u64
+    mission_type: str
+    is_group: bool
+    rewards: Vec<penny.domain.MissionReward>
+}
+
+priv fn wi_parse_json(raw_json: str) -> std.json.Value fails { Error } {
+    try {
+        std.json.Value.parse(raw_json)?
+    } catch {
+        e => fail Error.Decode { detail: "$e" }
+    }
+}
+
+priv fn wi_str(obj: std.json.Value, key: str) -> str {
+    if obj.get_view(key) is .Some(v) {
+        v.as_str() ?? ""
+    } else {
+        ""
+    }
+}
+
+priv fn wi_u64(obj: std.json.Value, key: str, fallback: u64) -> u64 {
+    if obj.get_view(key) is .Some(v) {
+        if v.as_u64() is .Some(n) { return n }
+        if v.as_i64() is .Some(n) && n >= 0 { return n.to_u64() }
+        if v.as_f64() is .Some(f) && std.f64.is_finite(f) && f >= 0.0 { return f.to_u64() }
+    }
+    fallback
+}
+
+priv fn wi_bool(obj: std.json.Value, key: str) -> bool {
+    if obj.get_view(key) is .Some(v) {
+        v.as_bool() ?? false
+    } else {
+        false
+    }
+}
+
+priv fn zone_from_theater_guid(theater_id: str) -> Option<penny.domain.ZoneId> {
+    match theater_id {
+        "33A2311D4AE64B361CCE27BC9F313C8B" => .Some(.Stonewood)
+        "D477605B4FA48648107B649CE97FCF27" => .Some(.Plankerton)
+        "E6ECBD064B153234656CB4BDE6743870" => .Some(.CannyValley)
+        "D9A801C5444D1C74D1B7DAB5C7C12C5B" => .Some(.TwinePeaks)
+        "25D86CC64F0F3EE1831CFD9B2DF6D68C"
+        | "FF97186D4741CB5F2A980BB0164081D4"
+        | "D61659064BED28BEA91FD2A343C126B7"
+        | "DBB6E92A4EDE30B76C94C7BA3852C473"
+        | "243870C643F8611F25D24287814E1DA4" => .Some(.Ventures)
+        _ => .None
+    }
+}
+
+priv fn theater_has_phoenix_tag(theater: std.json.Value) -> bool {
+    let req_flag = penny.domain.to_ascii_lower(wi_str(theater, "requiredEventFlag"))
+    if req_flag.contains("phoenix") { return true }
+
+    if theater.get_view("runtimeInfo") is .Some(rt) {
+        if rt.get_view("theaterTags") is .Some(tags_obj) {
+            if tags_obj.get_view("gameplayTags") is .Some(tags) {
+                for i in 0..tags.len() {
+                    if tags.at_view(i) is .Some(tag_val) {
+                        let tag = tag_val.as_str() ?? ""
+                        if tag == "Theater.Phoenix" || penny.domain.to_ascii_lower(tag).contains("phoenix") {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        if rt.get_view("eventDependentTheaterTags") is .Some(ev_tags) {
+            for i in 0..ev_tags.len() {
+                if ev_tags.at_view(i) is .Some(entry) {
+                    let ev_flag = penny.domain.to_ascii_lower(wi_str(entry, "requiredEventFlag"))
+                    if ev_flag.contains("phoenix") { return true }
+                }
+            }
+        }
+    }
+    false
+}
+
+priv fn power_level_from_row(zone: penny.domain.ZoneId, row_name: str) -> u64 {
+    let r = row_name.trim()
+    if r == "Hard_Zone5_Dudebro" { return 70 }
+    if r == "Nightmare_Zone10_Dudebro" { return 140 }
+
+    // Strip optional `_4Players` or `_Group` suffix before lookup.
+    let base = if (try r.find("_4Players")) is .Ok(idx) {
+        r[..idx].clone()
+    } else if (try r.find("_Group")) is .Ok(idx) {
+        r[..idx].clone()
+    } else {
+        r.clone()
+    }
+
+    match zone {
+        .Stonewood => match base {
+            "Start_Zone1" => 1
+            "Start_Zone2" => 3
+            "Start_Zone3" => 5
+            "Start_Zone4" => 9
+            "Start_Zone5" => 15
+            "Normal_Zone1" => 19
+            _ => 5
+        }
+        .Plankerton => match base {
+            "Normal_Zone1" => 19
+            "Normal_Zone2" => 23
+            "Normal_Zone3" => 28
+            "Normal_Zone4" => 34
+            "Normal_Zone5" => 40
+            "Hard_Zone1" => 46
+            _ => 28
+        }
+        .CannyValley => match base {
+            "Hard_Zone1" => 46
+            "Hard_Zone2" => 52
+            "Hard_Zone3" => 58
+            "Hard_Zone4" => 64
+            "Hard_Zone5" => 70
+            _ => 58
+        }
+        .TwinePeaks => match base {
+            "Nightmare_Zone1" => 76
+            "Nightmare_Zone2" => 82
+            "Nightmare_Zone3" => 88
+            "Nightmare_Zone4" => 94
+            "Nightmare_Zone5" => 100
+            "Endgame_Zone1" => 108
+            "Endgame_Zone2" => 116
+            "Endgame_Zone3" => 124
+            "Endgame_Zone4" => 132
+            "Endgame_Zone5" => 140
+            "Endgame_Zone6" => 160
+            _ => 100
+        }
+        .Ventures => match base {
+            "Phoenix_Zone02" => 3
+            "Phoenix_Zone03" => 5
+            "Phoenix_Zone05" => 15
+            "Phoenix_Zone07" => 23
+            "Phoenix_Zone09" => 34
+            "Phoenix_Zone11" => 46
+            "Phoenix_Zone13" => 58
+            "Phoenix_Zone15" => 70
+            "Phoenix_Zone17" => 82
+            "Phoenix_Zone19" => 94
+            "Phoenix_Zone21" => 108
+            "Phoenix_Zone23" => 124
+            "Phoenix_Zone25" => 140
+            _ => 15
+        }
+    }
+}
+
+/// Mission names by the part of Epic's generator name that identifies them, first match wins.
+/// The parts are case sensitive: `EtS_C` and `EtSurvivors` are different missions.
+const MISSION_NAMES: [(str, str); 45] = [
+    ("1stTrapTheStorm", "Story mission"), ("BuildOff", "Story mission"), ("Day1_C", "Story mission"),
+    ("Day18257", "Story mission"), ("DeployTheProbe", "Story mission"), ("DtM", "Story mission"),
+    ("FightTheGunslinger", "Story mission"), ("HotelHuskEscape", "Story mission"), ("Kidnapped", "Story mission"),
+    ("Landmark", "Landmark"), ("Starlight", "Story mission"), ("VindermanMansion", "Story mission"),
+    ("StabilizeTheRift", "Story mission"), ("WatchTheSkies", "Story mission"),
+    ("1Gate", "Fight the Storm"), ("Cat1FtS", "Fight the Storm"), ("GateSingle", "Fight the Storm"),
+    ("2Gates", "Fight Category 2 Storm"), ("3Gates", "Fight Category 3 Storm"), ("4Gates", "Fight Category 4 Storm"),
+    ("DtB", "Deliver the Bomb"), ("DestroyTheEncampments", "Destroy the Encampments"), ("DtE", "Destroy the Encampments"),
+    ("EliminateAndCollect", "Eliminate and Collect"), ("EtS_C", "Evacuate the Shelter"), ("EtShelter", "Evacuate the Shelter"),
+    ("EvacuateTheSurvivors", "Rescue the Survivors"), ("EtSurvivors", "Rescue the Survivors"), ("DUDEBRO", "Storm King"),
+    ("HTM_C", "Hunt the Titan"), ("HitTheRoad", "Hit the Road"), ("ProtectThePresents", "Protect the Presents"),
+    ("BuildtheRadarGrid", "Build the Radar Grid"), ("RefuelTheBase", "Refuel the Homebase"), ("Resupply", "Resupply"),
+    ("LtR", "Launch the Rocket"), ("RetrieveTheData", "Retrieve the Data"), ("RtD", "Retrieve the Data"),
+    ("LtB", "Ride the Lightning"), ("RideTheLightning", "Ride the Lightning"), ("RtL", "Ride the Lightning"),
+    ("RtS", "Repair the Shelter"), ("SurviveTheNight", "Survive the Night"), ("Outpost", "Storm Shield Defense"),
+    ("TrapTheStorm", "Trap the Storm"),
+]
+
+priv fn mission_type_from_generator(generator: str) -> str {
+    for (part, name) in MISSION_NAMES {
+        if generator.contains(part) { return name.clone() }
+    }
+    "Mission"
+}
+
+/// V-Bucks arrive as either of these, depending on the season.
+priv fn is_vbucks(item_type: str) -> bool {
+    item_type == "currency:mtxgiveaway" || item_type.ends_with(":currency_mtxswap")
+}
+
+priv fn is_group_mission(generator: str, row_name: str) -> bool {
+    let gen_l = penny.domain.to_ascii_lower(generator)
+    let row_l = penny.domain.to_ascii_lower(row_name)
+    gen_l.contains("_group")
+        || gen_l.contains("4player")
+        || row_l.contains("4player")
+        || row_l.contains("_group")
+}
+
+priv fn infer_reward_rarity(item_type: str) -> penny.domain.Rarity {
+    let lower = penny.domain.to_ascii_lower(item_type)
+    if is_vbucks(lower) { return .Legendary }
+    if lower.contains("_ur") || lower.contains("mythic") {
+        return .Mythic
+    }
+    if lower.contains("_sr") || lower.contains("legendary") { return .Legendary }
+    if lower.contains("_vr") || lower.contains("epic") { return .Epic }
+    if lower.contains("_r_") || lower.ends_with("_r") || lower.contains("rare") { return .Rare }
+    if lower.contains("_uc") || lower.contains("uncommon") { return .Uncommon }
+    if lower.contains("reagent_c_t04") { return .Legendary }
+    if lower.contains("reagent_c_t03") { return .Epic }
+    if lower.contains("reagent_c_t02") { return .Rare }
+    if lower.contains("reagent_c_t01") { return .Uncommon }
+    .Common
+}
+
+priv fn wi_prettify_token(raw: str) -> str {
+    let leaf = if (try std.text.rsplit_once(raw, ":")) is .Ok(pair) {
+        pair.after.clone()
+    } else {
+        raw.clone()
+    }
+    let parts = leaf.split("_")
+    let words: Vec<str> = []
+    for p in parts {
+        let trimmed = p.trim()
+        if trimmed.is_empty() { continue }
+        let b = trimmed.byte(0)
+        if b >= 'a' && b <= 'z' {
+            let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(trimmed.len())
+            out.push_byte(b - 32)
+            for i in 1..trimmed.len() {
+                out.push_byte(trimmed.byte(i))
+            }
+            words.push(out.to_str() ?? trimmed)
+        } else {
+            words.push(trimmed)
+        }
+    }
+    if words.is_empty() { raw.clone() } else { std.text.join(words, " ") }
+}
+
+priv fn reward_display_name(item_type: str, names: ItemCatalog) -> str {
+    let lower = penny.domain.to_ascii_lower(item_type)
+    if is_vbucks(lower) { return "V-Bucks" }
+    if lower.contains("reagent_alteration_upgrade_sr") { return "Legendary Perk-Up" }
+    if lower.contains("reagent_alteration_upgrade_vr") { return "Epic Perk-Up" }
+    if lower.contains("reagent_alteration_upgrade_r") { return "Rare Perk-Up" }
+    if lower.contains("reagent_alteration_upgrade_uc") { return "Uncommon Perk-Up" }
+    if lower.contains("reagent_alteration_generic") { return "Re-Perk" }
+    if lower.contains("reagent_alteration_ele_fire") { return "Fire-Up" }
+    if lower.contains("reagent_alteration_ele_water") { return "Frost-Up" }
+    if lower.contains("reagent_alteration_ele_nature") { return "Amp-Up" }
+    if lower.contains("phoenixxp") { return "Venture XP" }
+    if lower.contains("campaign_event_currency") { return "Event tickets" }
+    if lower.contains("reagent_c_t01") { return "Pure Drop of Rain" }
+    if lower.contains("reagent_c_t02") { return "Lightning in a Bottle" }
+    if lower.contains("reagent_c_t03") { return "Eye of the Storm" }
+    if lower.contains("reagent_c_t04") { return "Storm Shard" }
+    if lower.contains("eventcurrency_scaling") { return "Gold" }
+    if lower.contains("heroxp") { return "Hero XP" }
+    if lower.contains("schematicxp") { return "Schematic XP" }
+    if lower.contains("personnelxp") { return "Survivor XP" }
+    if lower.starts_with("hero:") || lower.starts_with("schematic:") || lower.starts_with("defender:") || lower.starts_with("worker:") || lower.starts_with("cardpack:") {
+        return names.name(item_type)
+    }
+    if lower.contains("worker:manager") { return "Lead Survivor" }
+    if lower.contains("worker:") { return "Survivor" }
+    wi_prettify_token(item_type)
+}
+
+priv fn modifier_display_name(item_type: str) -> str {
+    let lower = penny.domain.to_ascii_lower(item_type)
+    if lower.contains("elementalzonefireenableitem") { return "Fire Storm" }
+    if lower.contains("elementalzonenatureenableitem") { return "Nature Storm" }
+    if lower.contains("elementalzonewaterenableitem") { return "Ice Storm" }
+    if lower.contains("minibossenableprimarymissionitem") { return "Epic Mini-Boss" }
+    if lower.contains("gm_basehusk_ondeath_explode") { return "Exploding Deathbomb" }
+    if lower.contains("gm_basehusk_ondmgdealt_metalcorrosion") { return "Metal Corrosion" }
+    if lower.contains("gm_enemy_hideonminimap") { return "Uncharted Enemies" }
+    if lower.contains("gm_enemy_ondeath_applyspeedmods") { return "Frenzied Deathburst" }
+    if lower.contains("gm_enemy_ondeath_areaheal") { return "Healing Deathburst" }
+    if lower.contains("gm_enemy_ondeath_spawndamagepool") { return "Acid Pools" }
+    if lower.contains("gm_enemy_ondeath_spawnenemyrangeresistpool") { return "Smoke Screens" }
+    if lower.contains("gm_enemy_ondeath_spawnplayerslowpool") { return "Slowing Pools" }
+    if lower.contains("gm_enemy_ondmgdealt_slowdownfoe") { return "Slowing Attacks" }
+    if lower.contains("gm_enemy_ondmgdealt_lifeleech") { return "Life Leech Attacks" }
+    if lower.contains("gm_enemy_ondmgreceived_speedbuff") { return "Quickened" }
+    if lower.contains("gm_enemy_onhitweakenbuildings") { return "Wall Weakening" }
+    wi_prettify_token(item_type)
+}
+
+priv fn parse_reward_items(container: std.json.Value, is_alert: bool, names: ItemCatalog) -> (Vec<penny.domain.MissionReward>, u64) {
+    let rewards: Vec<penny.domain.MissionReward> = []
+    let vbucks: u64 = 0
+    if container.get_view("items") is .Some(items) {
+        for i in 0..items.len() {
+            if items.at_view(i) is .Some(entry) {
+                let item_type = wi_str(entry, "itemType")
+                if item_type.is_empty() { continue }
+                let qty = wi_u64(entry, "quantity", 1)
+                let lower = penny.domain.to_ascii_lower(item_type)
+                if is_alert && is_vbucks(lower) {
+                    vbucks += qty
+                }
+                rewards.push(penny.domain.MissionReward {
+                    item_id: item_type.clone()
+                    name: reward_display_name(item_type, names)
+                    quantity: qty
+                    rarity: infer_reward_rarity(item_type)
+                    is_alert
+                })
+            }
+        }
+    }
+    (rewards, vbucks)
+}
+
+/// Parses Epic's live Save the World World Info JSON into structured mission alerts.
+pub fn parse_world_info(raw_json: str, names: ItemCatalog) -> Vec<penny.domain.MissionAlert> fails { Error } {
+    let root = wi_parse_json(raw_json)?
+
+    // 1. Map theater GUIDs -> ZoneId using known GUIDs plus `Theater.Phoenix` tag detection.
+    let theater_zones: Map<str, penny.domain.ZoneId> = Map.new()
+    if root.get_view("theaters") is .Some(theaters) {
+        for i in 0..theaters.len() {
+            if theaters.at_view(i) is .Some(theater) {
+                let uid = wi_str(theater, "uniqueId")
+                if uid.is_empty() || wi_bool(theater, "bIsTestTheater") { continue }
+                if zone_from_theater_guid(uid) is .Some(z) {
+                    theater_zones.insert(move uid, z)
+                } else if theater_has_phoenix_tag(theater) {
+                    theater_zones.insert(move uid, .Ventures)
+                }
+            }
+        }
+    }
+
+    // 2. Index available missions by `"$theater_id:$tile_index"`.
+    let mission_map: Map<str, MissionTileInfo> = Map.new()
+    if root.get_view("missions") is .Some(missions_arr) {
+        for i in 0..missions_arr.len() {
+            if missions_arr.at_view(i) is .Some(group) {
+                let theater_id = wi_str(group, "theaterId")
+                let zone_opt: Option<penny.domain.ZoneId> = if theater_zones.get_cloned(theater_id) is .Some(z) {
+                    .Some(z)
+                } else {
+                    zone_from_theater_guid(theater_id)
+                }
+                let .Some(zone) = zone_opt else { continue }
+                if group.get_view("availableMissions") is .Some(avail) {
+                    for j in 0..avail.len() {
+                        if avail.at_view(j) is .Some(m) {
+                            let tile_index = wi_u64(m, "tileIndex", 0)
+                            let mission_guid = wi_str(m, "missionGuid")
+                            let generator = wi_str(m, "missionGenerator")
+                            let row_name = if m.get_view("missionDifficultyInfo") is .Some(diff) {
+                                wi_str(diff, "rowName")
+                            } else {
+                                ""
+                            }
+                            let power_level = power_level_from_row(zone, row_name)
+                            let mission_type = mission_type_from_generator(generator)
+                            let is_group = is_group_mission(generator, row_name)
+                            let base_rewards: Vec<penny.domain.MissionReward> = if m.get_view("missionRewards") is .Some(mr) {
+                                let (r, _) = parse_reward_items(mr, false, names)
+                                r
+                            } else {
+                                []
+                            }
+                            let key = "$theater_id:$tile_index"
+                            mission_map.insert(move key, MissionTileInfo {
+                                mission_guid
+                                power_level
+                                mission_type
+                                is_group
+                                rewards: move base_rewards
+                            })
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Join `missionAlerts` by `theaterId` + `tileIndex`.
+    let alerts: Vec<penny.domain.MissionAlert> = []
+    if root.get_view("missionAlerts") is .Some(alerts_arr) {
+        for i in 0..alerts_arr.len() {
+            if alerts_arr.at_view(i) is .Some(group) {
+                let theater_id = wi_str(group, "theaterId")
+                let zone_opt: Option<penny.domain.ZoneId> = if theater_zones.get_cloned(theater_id) is .Some(z) {
+                    .Some(z)
+                } else {
+                    zone_from_theater_guid(theater_id)
+                }
+                let .Some(zone) = zone_opt else { continue }
+                if group.get_view("availableMissionAlerts") is .Some(avail) {
+                    for j in 0..avail.len() {
+                        if avail.at_view(j) is .Some(a) {
+                            let alert_guid = wi_str(a, "missionAlertGuid")
+                            let tile_index = wi_u64(a, "tileIndex", 0)
+                            let cat_lower = penny.domain.to_ascii_lower(wi_str(a, "categoryName"))
+                            let key = "$theater_id:$tile_index"
+
+                            let (rewards, vbucks) = if a.get_view("missionAlertRewards") is .Some(ar) {
+                                parse_reward_items(ar, true, names)
+                            } else {
+                                let empty_r: Vec<penny.domain.MissionReward> = []
+                                (move empty_r, 0u64)
+                            }
+
+                            let modifiers: Vec<str> = []
+                            let has_storm_mod = false
+                            if a.get_view("missionAlertModifiers") is .Some(mods_obj) {
+                                if mods_obj.get_view("items") is .Some(mod_items) {
+                                    for k in 0..mod_items.len() {
+                                        if mod_items.at_view(k) is .Some(mi) {
+                                            let mod_type = wi_str(mi, "itemType")
+                                            if mod_type.is_empty() { continue }
+                                            if penny.domain.to_ascii_lower(mod_type).contains("elementalzone") {
+                                                has_storm_mod = true
+                                            }
+                                            modifiers.push(modifier_display_name(mod_type))
+                                        }
+                                    }
+                                }
+                            }
+
+                            let is_storm = has_storm_mod || cat_lower.contains("storm")
+
+                            if mission_map.get_view(key) is .Some(tile) {
+                                for br in tile.rewards {
+                                    rewards.push(penny.domain.MissionReward {
+                                        item_id: br.item_id.clone()
+                                        name: br.name.clone()
+                                        quantity: br.quantity
+                                        rarity: br.rarity
+                                        is_alert: br.is_alert
+                                    })
+                                }
+                                let group_flag = tile.is_group || cat_lower.contains("megaalert") || cat_lower.contains("group")
+                                alerts.push(penny.domain.MissionAlert {
+                                    alert_guid
+                                    mission_guid: tile.mission_guid.clone()
+                                    zone
+                                    power_level: tile.power_level
+                                    mission_type: tile.mission_type.clone()
+                                    tile_index
+                                    is_group: group_flag
+                                    is_storm
+                                    vbucks
+                                    modifiers: move modifiers
+                                    rewards: move rewards
+                                    completed: false
+                                })
+                            } else {
+                                alerts.push(penny.domain.MissionAlert {
+                                    alert_guid
+                                    mission_guid: ""
+                                    zone
+                                    power_level: 1
+                                    mission_type: "Mission"
+                                    tile_index
+                                    is_group: cat_lower.contains("megaalert") || cat_lower.contains("group")
+                                    is_storm
+                                    vbucks
+                                    modifiers: move modifiers
+                                    rewards: move rewards
+                                    completed: false
+                                })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    alerts
+}

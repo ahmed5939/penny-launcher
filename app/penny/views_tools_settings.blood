@@ -1,0 +1,646 @@
+namespace penny
+
+priv fn tools_input_field(
+    mut v: ui.View<Msg>,
+    key: str,
+    placeholder: str,
+    value: str,
+    p: penny.kit.Palette,
+    on_change: (move str) -> Msg,
+) {
+    let field_id = v.scope_id().child(key)
+    let field_st = v.style(ui.Style {
+        bg: .Some(p.bg)
+        color: .Some(p.text)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: penny.kit.RADIUS_CONTROL
+        pad: ui.Insets.xy(10.0, 6.0)
+        font: ui.Font.sized(penny.kit.SIZE_UI, penny.kit.FACE_REGULAR)
+        focus_for: field_id
+    })
+    v.field(
+        key,
+        placeholder,
+        value,
+        ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style: field_st },
+    ) { move txt =>
+        on_change(move txt)
+    }
+}
+
+// ── Tools (Diagnostics & Client) ───────────────────────────────────────────
+
+pub fn draw_matchmaking(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(
+        mut v,
+        "hdr",
+        "Matchmaking track",
+        "Track active matchmaking sessions and look up player missions",
+        penny.kit.HeaderBadges {},
+        p,
+        .Some(.RefreshCurrent),
+    )
+
+    penny.kit.panel(mut v, "lookup", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Track a player", "Epic display name or account ID", p)
+        v.row("lookup_row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            tools_input_field(
+                mut v,
+                "mm_input",
+                "Enter Epic display name or account ID",
+                s.matchmaking_lookup_input.clone(),
+                p,
+            ) { move q =>
+                .SetMatchmakingLookup(move q)
+            }
+            penny.kit.button(mut v, "track_btn", "Track", .Primary, .Sm, p, .AddMatchmakingTrack)
+        }
+    }
+
+    penny.kit.panel(mut v, "list", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Tracked players", "${s.matchmaking.len()} tracked", p)
+        if s.matchmaking.is_empty() {
+            penny.kit.empty_state(
+                mut v,
+                "empty",
+                "No players tracked yet",
+                "Enter an Epic display name above to watch their live matchmaking session.",
+                p,
+            )
+        } else {
+            for i in 0..s.matchmaking.len() {
+                let m = s.matchmaking[i].clone()
+                let row_st = v.style(ui.Style {
+                    bg: .Some(penny.kit.row_fill(p))
+                    radius: 8.0
+                    pad: ui.Insets.xy(14.0, 10.0)
+                })
+                let name_st = v.style(ui.Style {
+                    color: .Some(p.text)
+                    font: ui.Font.sized(penny.kit.SIZE_UI, penny.kit.FACE_SEMIBOLD)
+                })
+                let sub_st = v.style(ui.Style {
+                    color: .Some(p.muted)
+                    font: ui.Font.sized(penny.kit.SIZE_CAPTION, penny.kit.FACE_REGULAR)
+                })
+                let detail = if m.in_session {
+                    "${m.zone_label} · PL ${m.power_level} · ${m.playlist}"
+                } else if !m.zone_label.is_empty() {
+                    m.zone_label.clone()
+                } else {
+                    "Not currently in a match"
+                }
+                v.row_ix(i, ui.Box { align: .Center, gap: 10.0, style: row_st }) { mut v =>
+                    v.col("info", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        v.text("name", m.display_name, name_st)
+                        v.text("sub", detail, sub_st)
+                    }
+                    if m.in_session {
+                        penny.kit.pill(mut v, "st", "In match", p.success, p)
+                    } else {
+                        penny.kit.pill(mut v, "st", "Idle", p.muted, p)
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_server_status(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(
+        mut v,
+        "hdr",
+        "Server status",
+        "Live Epic Games Statuspage and Fortnite Lightswitch health",
+        penny.kit.HeaderBadges { read_only: true },
+        p,
+        .Some(.RefreshCurrent),
+    )
+
+    penny.kit.callout(
+        mut v,
+        "ov",
+        s.server_status.overall.tone(),
+        s.server_status.overall.label(),
+        s.server_status.message,
+        p,
+    )
+
+    let updated = if s.server_status.updated_at.is_empty() {
+        "Just now"
+    } else {
+        s.server_status.updated_at.clone()
+    }
+
+    v.row("stats", ui.Box { gap: 10.0 }) { mut v =>
+        penny.kit.stat_tile(mut v, "ov_st", "Overall", s.server_status.overall.label(), true, p)
+        penny.kit.stat_tile(mut v, "ls", "Lightswitch", if s.server_status.lightswitch_up { "UP" } else { "DOWN" }, false, p)
+        penny.kit.stat_tile(mut v, "cnt", "Components", "${s.server_status.components.len()}", false, p)
+        penny.kit.stat_tile(mut v, "upd", "Updated", updated, false, p)
+    }
+
+    penny.kit.panel(mut v, "comp", p) { mut v =>
+        penny.kit.panel_header(
+            mut v,
+            "ph",
+            "Service components",
+            "Lightswitch: ${if s.server_status.lightswitch_up { "UP" } else { "DOWN" }}",
+            p,
+        )
+        if s.server_status.components.is_empty() {
+            penny.kit.empty_state(
+                mut v,
+                "empty",
+                "No component statuses reported",
+                "Click Refresh to fetch the latest Epic Games Statuspage feed.",
+                p,
+            )
+        } else {
+            for i in 0..s.server_status.components.len() {
+                let c = s.server_status.components[i].clone()
+                let row_st = v.style(ui.Style {
+                    bg: .Some(penny.kit.row_fill(p))
+                    radius: 8.0
+                    pad: ui.Insets.xy(14.0, 10.0)
+                })
+                let name_st = v.style(ui.Style {
+                    color: .Some(p.text)
+                    font: ui.Font.sized(penny.kit.SIZE_UI, penny.kit.FACE_MEDIUM)
+                })
+                v.row_ix(i, ui.Box { align: .Center, gap: 8.0, style: row_st }) { mut v =>
+                    v.text("name", c.name, name_st)
+                    v.space()
+                    penny.kit.pill(mut v, "st", c.state.label(), penny.kit.tone_color(p, c.state.tone()), p)
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_world_info(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(
+        mut v,
+        "hdr",
+        "World info",
+        "Compare saved days of mission data",
+        penny.kit.HeaderBadges {},
+        p,
+        .Some(.RefreshCurrent),
+    )
+
+    v.row("stats", ui.Box { gap: 10.0 }) { mut v =>
+        penny.kit.stat_tile(mut v, "al", "Active alerts", "${s.alerts.len()}", true, p)
+        penny.kit.stat_tile(mut v, "sn", "Snapshots", "${s.snapshots.len()}", false, p)
+        penny.kit.stat_tile(mut v, "cat", "Catalog items", penny.domain.format_commas(s.catalog_item_name_count), false, p)
+        penny.kit.stat_tile(mut v, "crv", "Power curves", "${s.survivor_curves.len()}", false, p)
+    }
+
+    penny.kit.panel(mut v, "snaps", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Saved snapshots", "${s.snapshots.len()} archived", p)
+        if s.snapshots.is_empty() {
+            penny.kit.empty_state(
+                mut v,
+                "empty",
+                "No World Info snapshots saved yet",
+                "Refresh World Info to archive a timestamped mission snapshot.",
+                p,
+            )
+        } else {
+            for i in 0..s.snapshots.len() {
+                let sn = s.snapshots[i].clone()
+                penny.kit.key_value(
+                    mut v,
+                    "sn_$i",
+                    "${sn.filename} (${sn.captured_at})",
+                    "${sn.alert_count} alerts · ${sn.size_bytes / 1024} KB",
+                    p,
+                )
+            }
+        }
+    }
+}
+
+pub fn draw_islands(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(
+        mut v,
+        "hdr",
+        "Creative islands",
+        "Explore UEFN Discovery islands, player metrics, and your watchlist",
+        penny.kit.HeaderBadges { beta: true },
+        p,
+        .Some(.RefreshCurrent),
+    )
+
+    let query_lower = penny.domain.to_ascii_lower(s.island_search.trim())
+    let filtered: Vec<penny.domain.CreativeIsland> = []
+    for isl in s.islands {
+        let matched = query_lower.is_empty()
+            || penny.domain.to_ascii_lower(isl.title).contains(query_lower)
+            || penny.domain.to_ascii_lower(isl.code).contains(query_lower)
+            || penny.domain.to_ascii_lower(isl.creator).contains(query_lower)
+            || penny.domain.to_ascii_lower(isl.category).contains(query_lower)
+        if matched {
+            filtered.push(isl.clone())
+        }
+    }
+
+    penny.kit.search_filter_bar(
+        mut v,
+        "search",
+        penny.kit.SearchFilterProps {
+            query: s.island_search.clone()
+            placeholder_label: "Filter islands by title, code, creator, or category"
+            count_text: "${filtered.len()} of ${s.islands.len()}"
+        },
+        p,
+    ) { move q =>
+        .SetIslandSearch(move q)
+    }
+
+    penny.kit.panel(mut v, "list", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Discovery islands", "${filtered.len()} matching", p)
+        if filtered.is_empty() {
+            penny.kit.empty_state(
+                mut v,
+                "empty",
+                "No islands match '${s.island_search}'",
+                "Clear the search filter or refresh to load the latest UEFN ecosystem islands.",
+                p,
+            )
+        } else {
+            for i in 0..filtered.len() {
+                let isl = filtered[i].clone()
+                let row_st = v.style(ui.Style {
+                    bg: .Some(penny.kit.row_fill(p))
+                    radius: 8.0
+                    pad: ui.Insets.xy(14.0, 10.0)
+                })
+                let title_st = v.style(ui.Style {
+                    color: .Some(p.text)
+                    font: ui.Font.sized(penny.kit.SIZE_UI, penny.kit.FACE_SEMIBOLD)
+                })
+                let sub_st = v.style(ui.Style {
+                    color: .Some(p.muted)
+                    font: ui.Font.sized(penny.kit.SIZE_CAPTION, penny.kit.FACE_REGULAR)
+                })
+                let pop_st = v.style(ui.Style {
+                    color: .Some(p.teal)
+                    font: penny.kit.figure_font(penny.kit.SIZE_UI)
+                })
+                v.row_ix(i, ui.Box { align: .Center, gap: 10.0, style: row_st }) { mut v =>
+                    v.col("info", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        v.text("title", isl.title, title_st)
+                        v.text("meta", "${isl.code} · ${isl.creator} · ${isl.category} · 24h peak ${penny.domain.format_commas(isl.peak_24h)}", sub_st)
+                    }
+                    v.text("pop", "${penny.domain.format_commas(isl.concurrent_players)} playing", pop_st)
+                    penny.kit.chip(mut v, "wl", if isl.watchlisted { "Watchlisted" } else { "Watch" }, isl.watchlisted, p.primary, p, .ToggleIslandWatchlist(isl.code))
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_game_settings(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(
+        mut v,
+        "hdr",
+        "Game settings",
+        "Edit Fortnite launch paths and GameUserSettings.ini safely with automatic backups",
+        penny.kit.HeaderBadges {},
+        p,
+        .None,
+    )
+
+    penny.kit.panel(mut v, "launch", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Launch & installation", "Official FortniteLauncher.exe handoff", p)
+        let lbl_st = v.style(ui.Style {
+            color: .Some(p.muted)
+            font: ui.Font.sized(penny.kit.SIZE_XS, penny.kit.FACE_MEDIUM)
+        })
+        v.col("install_box", ui.Box { gap: 4.0 }) { mut v =>
+            v.text("lbl", "Fortnite install path", lbl_st)
+            tools_input_field(
+                mut v,
+                "install_path",
+                "C:\\Program Files\\Epic Games\\Fortnite",
+                s.settings.launch.install_path.clone(),
+                p,
+            ) { move path =>
+                .SetInstallPathInput(move path)
+            }
+        }
+        v.col("args_box", ui.Box { gap: 4.0 }) { mut v =>
+            v.text("lbl", "Extra launch arguments", lbl_st)
+            tools_input_field(
+                mut v,
+                "launch_args",
+                "-nosplash -d3d12",
+                s.settings.launch.extra_args.clone(),
+                p,
+            ) { move args =>
+                .SetLaunchArgsInput(move args)
+            }
+        }
+        v.col("island_box", ui.Box { gap: 4.0 }) { mut v =>
+            v.text("lbl", "Island override code (optional)", lbl_st)
+            tools_input_field(
+                mut v,
+                "island_override",
+                "1234-5678-9012",
+                s.settings.launch.island_code.clone(),
+                p,
+            ) { move code =>
+                .SetIslandOverrideInput(move code)
+            }
+        }
+        if !s.game_settings_path.is_empty() {
+            penny.kit.key_value(mut v, "ini_path", "Detected INI", s.game_settings_path.clone(), p)
+        }
+    }
+
+    let gs = s.game_settings
+    penny.kit.panel(mut v, "cfg", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Display & rendering (GameUserSettings.ini)", "${gs.resolution_x}×${gs.resolution_y}", p)
+        penny.kit.field_row(
+            mut v,
+            "res",
+            "Resolution preset",
+            "${gs.resolution_x} × ${gs.resolution_y} (${gs.resolution_quality}% 3D resolution)",
+            p,
+        ) { mut v =>
+            penny.kit.button(mut v, "res_btn", "${gs.resolution_x}×${gs.resolution_y}", .Secondary, .Sm, p, .CycleResolutionPreset)
+        }
+        penny.kit.field_row(
+            mut v,
+            "dm",
+            "Display mode",
+            "Windowed Fullscreen is required for the Quest Overlay",
+            p,
+        ) { mut v =>
+            v.row("btns", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+                penny.kit.chip(mut v, "fs", "Fullscreen", gs.display_mode is .Fullscreen, p.primary, p, .SetDisplayMode(.Fullscreen))
+                penny.kit.chip(mut v, "wf", "Borderless", gs.display_mode is .WindowedFullscreen, p.primary, p, .SetDisplayMode(.WindowedFullscreen))
+                penny.kit.chip(mut v, "wn", "Windowed", gs.display_mode is .Windowed, p.primary, p, .SetDisplayMode(.Windowed))
+            }
+        }
+        penny.kit.field_row(
+            mut v,
+            "rm",
+            "Rendering mode",
+            "DirectX 11, DirectX 12, or Performance mode",
+            p,
+        ) { mut v =>
+            v.row("btns", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+                penny.kit.chip(mut v, "dx11", "DX11", gs.render_mode is .Dx11, p.primary, p, .SetRenderMode(.Dx11))
+                penny.kit.chip(mut v, "dx12", "DX12", gs.render_mode is .Dx12, p.primary, p, .SetRenderMode(.Dx12))
+                penny.kit.chip(mut v, "perf", "Performance", gs.render_mode is .Performance, p.primary, p, .SetRenderMode(.Performance))
+            }
+        }
+        penny.kit.field_row(
+            mut v,
+            "fps",
+            "Frame rate limit",
+            "Cycle between 60, 120, 144, 240, and Unlimited",
+            p,
+        ) { mut v =>
+            let lbl = if gs.frame_rate_limit == 0 { "Unlimited" } else { "${gs.frame_rate_limit} FPS" }
+            penny.kit.button(mut v, "fps_btn", lbl, .Secondary, .Sm, p, .CycleFpsLimit)
+        }
+        penny.kit.field_row(
+            mut v,
+            "vs",
+            "VSync",
+            "Synchronise frame presentation with your monitor refresh rate",
+            p,
+        ) { mut v =>
+            penny.kit.toggle(mut v, "sw", "", gs.vsync, p, .ToggleVsync)
+        }
+        v.row("acts", ui.Box { gap: 8.0 }) { mut v =>
+            penny.kit.button(mut v, "save", "Backup & save INI", .Primary, .Md, p, .SaveGameSettings)
+            penny.kit.button(mut v, "rest", "Restore backup", .Secondary, .Md, p, .RestoreGameSettings)
+        }
+    }
+}
+
+// ── Add-ons ────────────────────────────────────────────────────────────────
+
+pub fn draw_addons(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(
+        mut v,
+        "hdr",
+        "Add-ons",
+        "Install and manage add-ons",
+        penny.kit.HeaderBadges {},
+        p,
+        .Some(.RefreshCurrent),
+    )
+
+    if s.addons.is_empty() {
+        penny.kit.panel(mut v, "empty_box", p) { mut v =>
+            penny.kit.empty_state(
+                mut v,
+                "empty",
+                "No add-ons installed",
+                "Sandboxed Penny add-ons placed in your addons directory will appear here.",
+                p,
+            )
+        }
+        return
+    }
+
+    for i in 0..s.addons.len() {
+        let a = s.addons[i].clone()
+        penny.kit.panel(mut v, "ad_$i", p) { mut v =>
+            v.row("top", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                let title_st = v.style(ui.Style {
+                    color: .Some(p.text)
+                    font: ui.Font.sized(penny.kit.SIZE_TITLE, penny.kit.FACE_SEMIBOLD)
+                })
+                let meta_st = v.style(ui.Style {
+                    color: .Some(p.muted)
+                    font: ui.Font.sized(penny.kit.SIZE_CAPTION, penny.kit.FACE_REGULAR)
+                })
+                v.text("name", "${a.name} v${a.version}", title_st)
+                if a.verified {
+                    penny.kit.pill(mut v, "ver", "Verified", p.success, p)
+                }
+                v.text("author", "by ${a.author}", meta_st)
+                v.space()
+                penny.kit.toggle(mut v, "en", "", a.enabled, p, .ToggleAddon(a.id.clone()))
+            }
+            penny.kit.key_value(mut v, "sum", "Summary", a.summary, p)
+            penny.kit.key_value(mut v, "prm", "Permissions", std.text.join(a.permissions, ", "), p)
+        }
+    }
+}
+
+// ── Settings, File Tweaks & Credits ────────────────────────────────────────
+
+pub fn draw_settings(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(
+        mut v,
+        "hdr",
+        "Settings",
+        "Appearance, STW zone themes, language, account tags, menu, and overlay",
+        penny.kit.HeaderBadges {},
+        p,
+        .None,
+    )
+
+    penny.kit.panel(mut v, "appearance", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Zone theme & colour mode", s.settings.theme.label(), p)
+        v.row("themes", ui.Box { gap: 8.0 }) { mut v =>
+            let themes = penny.domain.ThemeId.all()
+            for i in 0..6u64 {
+                let th = themes[i]
+                let th_pal = penny.kit.palette(th, s.settings.color_mode)
+                let active = s.settings.theme == th
+                let sw_st = v.style(ui.Style {
+                    bg: .Some(th_pal.card)
+                    border: if active { .Some(p.text) } else { .None }
+                    border_w: if active { 2.0 } else { 0.0 }
+                    radius: 10.0
+                    clip_children: true
+                })
+                let shade_st = v.style(ui.Style {
+                    gradient: .Some(ui.Gradient { from: ui.Color.with_alpha(th_pal.primary, 0.0), to: ui.Color.with_alpha(ui.Color.over_srgb(ui.Color.from_rgb(0x000000, 1.0), th_pal.primary, 0.55), 0.95), vertical: true })
+                })
+                let lbl_st = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffff, 1.0)), font: penny.kit.display_font(21.0) })
+                v.stack("th_$i", ui.Box { w: .Fill, h: .Fixed { pt: 132.0 }, style: sw_st }) { mut v =>
+                    v.on_click(.SetTheme(th))
+                    v.image("art", ui.Size { w: 236.0, h: 132.0 }, s.art.image("${home_art_path(th)}#swatch").id)
+                    v.rect("shade", ui.Box { w: .Fill, h: .Fill, style: shade_st })
+                    v.col("name_wrap", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.xy(12.0, 8.0) }) { mut v =>
+                        v.text("nm", th.label(), lbl_st)
+                    }
+                }
+            }
+        }
+        penny.kit.field_row(mut v, "motion", "Moving embers", "Off saves some power on Home", p) { mut v =>
+            penny.kit.toggle(mut v, "sw", "", s.settings.animate, p, .ToggleAnimate)
+        }
+        v.row("modes", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            penny.kit.chip(mut v, "m_dk", "Dark", s.settings.color_mode is .Dark, p.primary, p, .SetColorMode(.Dark))
+            penny.kit.chip(mut v, "m_lt", "Light", s.settings.color_mode is .Light, p.primary, p, .SetColorMode(.Light))
+            penny.kit.chip(mut v, "m_sy", "System", s.settings.color_mode is .System, p.primary, p, .SetColorMode(.System))
+        }
+    }
+
+    penny.kit.panel(mut v, "language", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Language", "${s.settings.language.label()} (${s.settings.language.code()})", p)
+        v.row("langs_1", ui.Box { gap: 6.0 }) { mut v =>
+            penny.kit.chip(mut v, "l_en", penny.domain.LanguageCode.EnUs.label(), s.settings.language is .EnUs, p.primary, p, .SetLanguage(.EnUs))
+            penny.kit.chip(mut v, "l_es", penny.domain.LanguageCode.Es419.label(), s.settings.language is .Es419, p.primary, p, .SetLanguage(.Es419))
+            penny.kit.chip(mut v, "l_it", penny.domain.LanguageCode.ItIt.label(), s.settings.language is .ItIt, p.primary, p, .SetLanguage(.ItIt))
+            penny.kit.chip(mut v, "l_pl", penny.domain.LanguageCode.PlPl.label(), s.settings.language is .PlPl, p.primary, p, .SetLanguage(.PlPl))
+        }
+        v.row("langs_2", ui.Box { gap: 6.0 }) { mut v =>
+            penny.kit.chip(mut v, "l_pt", penny.domain.LanguageCode.PtBr.label(), s.settings.language is .PtBr, p.primary, p, .SetLanguage(.PtBr))
+            penny.kit.chip(mut v, "l_ru", penny.domain.LanguageCode.RuRu.label(), s.settings.language is .RuRu, p.primary, p, .SetLanguage(.RuRu))
+            penny.kit.chip(mut v, "l_zh", penny.domain.LanguageCode.ZhCn.label(), s.settings.language is .ZhCn, p.primary, p, .SetLanguage(.ZhCn))
+        }
+    }
+
+    penny.kit.panel(mut v, "general", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Desktop integration", "", p)
+        penny.kit.field_row(
+            mut v,
+            "rpc",
+            "Discord Rich Presence",
+            "Show what you are playing on Discord",
+            p,
+        ) { mut v =>
+            penny.kit.toggle(mut v, "sw", "", s.settings.discord_rpc, p, .ToggleDiscordRpc)
+        }
+        penny.kit.field_row(
+            mut v,
+            "ovl",
+            "Quest overlay HUD",
+            "Keep your quests on top of the game (Ctrl+Shift+Q)",
+            p,
+        ) { mut v =>
+            penny.kit.toggle(mut v, "sw", "", s.overlay_open, p, .ToggleOverlay)
+        }
+    }
+
+    penny.kit.panel(mut v, "menu_vis", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Menu visibility", "Choose which navigation sections are shown", p)
+        penny.kit.field_row(mut v, "mv_auto", "Automate", "Expeditions, Auto-Llamas, Daily quests, Quest pins", p) { mut v =>
+            penny.kit.toggle(mut v, "sw", "", s.settings.menu.automate, p, .ToggleMenuSection(0u8))
+        }
+        penny.kit.field_row(mut v, "mv_stw", "Save the World", "Missions, Roster, Inventory, Quests, Outpost, Shop, Codex", p) { mut v =>
+            penny.kit.toggle(mut v, "sw", "", s.settings.menu.stw, p, .ToggleMenuSection(1u8))
+        }
+        penny.kit.field_row(mut v, "mv_acc", "Account", "Account Hub, Friends, Presence, Locker, V-Bucks, Gifts, EULA", p) { mut v =>
+            penny.kit.toggle(mut v, "sw", "", s.settings.menu.account, p, .ToggleMenuSection(2u8))
+        }
+        penny.kit.field_row(mut v, "mv_tools", "Tools", "Matchmaking track, Server status, World info, Creative islands, Game settings", p) { mut v =>
+            penny.kit.toggle(mut v, "sw", "", s.settings.menu.tools, p, .ToggleMenuSection(3u8))
+        }
+        penny.kit.field_row(mut v, "mv_addons", "Add-ons", "Sandboxed add-on manager and permission viewer", p) { mut v =>
+            penny.kit.toggle(mut v, "sw", "", s.settings.menu.addons, p, .ToggleMenuSection(4u8))
+        }
+    }
+
+    penny.kit.panel(mut v, "links_panel", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Advanced & about", "Penny v${penny.domain.APP_VERSION}", p)
+        v.row("links", ui.Box { gap: 8.0 }) { mut v =>
+            penny.kit.button(mut v, "tweaks", "Open File Tweaks", .Secondary, .Sm, p, .Navigate(.FileTweaks))
+            penny.kit.button(mut v, "credits", "Credits & Licenses", .Ghost, .Sm, p, .Navigate(.Credits))
+        }
+    }
+}
+
+pub fn draw_file_tweaks(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(
+        mut v,
+        "hdr",
+        "File tweaks",
+        "Optional game tweaks, backed up before every change",
+        penny.kit.HeaderBadges {},
+        p,
+        .None,
+    )
+    penny.kit.callout(
+        mut v,
+        "note",
+        .Warning,
+        "Backed up automatically",
+        "You can undo any tweak at any time.",
+        p,
+    )
+    penny.kit.panel(mut v, "list", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Tweaks", "${s.file_tweaks.len()} tweaks", p)
+        for i in 0..s.file_tweaks.len() {
+            let t = s.file_tweaks[i].clone()
+            penny.kit.field_row(mut v, "tw_$i", t.kind.label(), t.status, p) { mut v =>
+                v.row("ctrl", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                    if t.backed_up {
+                        penny.kit.pill(mut v, "bak", "Backed up", p.teal, p)
+                    }
+                    penny.kit.toggle(mut v, "sw", "", t.enabled, p, .ToggleFileTweak(t.kind))
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_credits(_s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(
+        mut v,
+        "hdr",
+        "Credits",
+        "Acknowledgments and open-source licenses for Penny",
+        penny.kit.HeaderBadges { read_only: true },
+        p,
+        .None,
+    )
+    penny.kit.panel(mut v, "box", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "About Penny", "v${penny.domain.APP_VERSION}", p)
+        penny.kit.key_value(mut v, "m1", "Maintainer", "Ahmed (ahmed5939)", p)
+        penny.kit.key_value(mut v, "m2", "Original foundation", "Ciensprog & Save the World community", p)
+        penny.kit.key_value(mut v, "m3", "Built with", "Blood", p)
+        penny.kit.key_value(mut v, "m4", "License", "GPL-3.0", p)
+    }
+}

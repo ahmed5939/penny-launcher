@@ -1,0 +1,10 @@
+Package {
+    name: "penny.platform"
+    version: "2.0.0"
+    caps: [.Clock, .Env, .Fs, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "penny.domain", source: .Path { path: "../domain" }, caps: [] }
+        Dep { name: "penny.graphics", source: .Path { path: "../graphics" }, caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "schedule", source: .Blood, caps: [.Clock] }
+    ]
+}

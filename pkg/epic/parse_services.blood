@@ -1,0 +1,818 @@
+namespace penny.epic
+
+priv fn svc_parse_json(raw_json: str) -> std.json.Value fails { Error } {
+    try {
+        std.json.Value.parse(raw_json)?
+    } catch {
+        e => fail Error.Decode { detail: "$e" }
+    }
+}
+
+priv fn svc_str(obj: std.json.Value, key: str) -> str {
+    if obj.get_view(key) is .Some(v) {
+        v.as_str() ?? ""
+    } else {
+        ""
+    }
+}
+
+priv fn svc_u64(obj: std.json.Value, key: str, fallback: u64) -> u64 {
+    if obj.get_view(key) is .Some(v) {
+        if v.as_u64() is .Some(n) { return n }
+        if v.as_i64() is .Some(n) && n >= 0 { return n.to_u64() }
+        if v.as_f64() is .Some(f) && std.f64.is_finite(f) && f >= 0.0 { return f.to_u64() }
+        if v.as_str() is .Some(s) {
+            let t = s.trim()
+            if !t.is_empty() {
+                let parsed_u: Option<u64> = try std.num.parse_u64(t)
+                if parsed_u is .Some(n) { return n }
+                if (try std.num.parse_f64(t)) is .Ok(f) && std.f64.is_finite(f) && f >= 0.0 {
+                    return f.to_u64()
+                }
+            }
+        }
+    }
+    fallback
+}
+
+priv fn svc_i64(obj: std.json.Value, key: str, fallback: i64) -> i64 {
+    if obj.get_view(key) is .Some(v) {
+        if v.as_i64() is .Some(n) { return n }
+        if v.as_u64() is .Some(n) { return n.to_i64() }
+        if v.as_f64() is .Some(f) && std.f64.is_finite(f) { return f.to_i64() }
+        if v.as_str() is .Some(s) {
+            let t = s.trim()
+            if !t.is_empty() {
+                let parsed_i: Option<i64> = try std.num.parse_i64(t)
+                if parsed_i is .Some(n) { return n }
+            }
+        }
+    }
+    fallback
+}
+
+priv fn svc_f64(obj: std.json.Value, key: str, fallback: f64) -> f64 {
+    if obj.get_view(key) is .Some(v) {
+        if v.as_f64() is .Some(f) && std.f64.is_finite(f) { return f }
+        if v.as_i64() is .Some(n) { return n.to_f64() }
+        if v.as_u64() is .Some(n) { return n.to_f64() }
+    }
+    fallback
+}
+
+priv fn svc_bool(obj: std.json.Value, key: str, fallback: bool) -> bool {
+    if obj.get_view(key) is .Some(v) {
+        v.as_bool() ?? fallback
+    } else {
+        fallback
+    }
+}
+
+priv fn svc_title_case(raw: str) -> str {
+    let leaf = if (try std.text.rsplit_once(raw, ":")) is .Ok(pair) {
+        pair.after.clone()
+    } else {
+        raw.clone()
+    }
+    let words: Vec<str> = []
+    for part in leaf.split("_") {
+        for sub in part.split("-") {
+            let trimmed = sub.trim()
+            if trimmed.is_empty() { continue }
+            let b = trimmed.byte(0)
+            if b >= 'a' && b <= 'z' {
+                let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(trimmed.len())
+                out.push_byte(b - 32)
+                for i in 1..trimmed.len() {
+                    out.push_byte(trimmed.byte(i))
+                }
+                words.push(out.to_str() ?? trimmed)
+            } else {
+                words.push(trimmed)
+            }
+        }
+    }
+    if words.is_empty() { leaf } else { std.text.join(words, " ") }
+}
+
+priv fn storefront_label(name: str) -> str {
+    match name {
+        "CardPackStorePreroll" | "llamas_storefront" => "X-Ray Llamas"
+        "CardPackStoreGameplay" | "cpspgp_storefront" => "Llama Shop"
+        "STWRotationalEventStorefront" | "stw_storefront" => "Weekly Store"
+        "STWSpecialEventStorefront" | "stw_event_storefront" => "Event Store"
+        "FoundersPack" => "Founder's Pack"
+        _ => name.clone()
+    }
+}
+
+priv fn currency_label(currency_type: str, sub_type: str) -> str {
+    let combined = if !sub_type.is_empty() { sub_type } else { currency_type }
+    let low = penny.domain.to_ascii_lower(combined)
+    if low.contains("xrayllama") { return "X-Ray Tickets" }
+    if low.contains("eventcurrency_scaling") { return "Gold" }
+    if low.contains("eventcurrency_founder") { return "Founder's Coins" }
+    if low == "mtxcurrency" || low.contains("mtxswap") { return "V-Bucks" }
+    if low == "realmoney" { return "Real Money" }
+    if combined.is_empty() { "Gold" } else { svc_title_case(combined) }
+}
+
+priv fn infer_offer_rarity(template_id: str) -> penny.domain.Rarity {
+    let low = penny.domain.to_ascii_lower(template_id)
+    if low.contains("_ur") || low.contains("mythic") { return .Mythic }
+    if low.contains("_sr") || low.contains("legendary") { return .Legendary }
+    if low.contains("_vr") || low.contains("epic") { return .Epic }
+    if low.contains("_r_") || low.ends_with("_r") || low.contains("rare") { return .Rare }
+    if low.contains("_uc") || low.contains("uncommon") { return .Uncommon }
+    if low.contains("_c_") || low.ends_with("_c") || low.contains("common") { return .Common }
+    .Legendary
+}
+
+/// Parses Epic's Storefront v2 catalog JSON (and PennyDB's `/stw-shop` object format) into `ShopOffer` rows.
+pub fn parse_storefront_catalog(raw_json: str) -> Vec<penny.domain.ShopOffer> fails { Error } {
+    let root = svc_parse_json(raw_json)?
+    let out: Vec<penny.domain.ShopOffer> = []
+
+    let .Some(storefronts) = root.get_view("storefronts") else {
+        return out
+    }
+
+    match storefronts {
+        .List { items } => {
+            for i in 0..items.len() {
+                let sf = items.get(i)
+                let sf_name = storefront_label(svc_str(sf, "name"))
+                if sf.get_view("catalogEntries") is .Some(entries) {
+                    for j in 0..entries.len() {
+                        if entries.at_view(j) is .Some(entry) {
+                            let offer_id = svc_str(entry, "offerId")
+                            if offer_id.is_empty() { continue }
+
+                            let first_grant_tpl = if entry.get_view("itemGrants") is .Some(grants) {
+                                if grants.at_view(0) is .Some(g0) { svc_str(g0, "templateId") } else { "" }
+                            } else {
+                                ""
+                            }
+
+                            let raw_title = svc_str(entry, "title").trim()
+                            let dev_name = svc_str(entry, "devName").trim()
+                            let title = if !raw_title.is_empty()
+                                && !raw_title.contains("[VIRTUAL]")
+                                && !raw_title.contains("GameItem:")
+                            {
+                                raw_title
+                            } else if !first_grant_tpl.is_empty() {
+                                svc_title_case(first_grant_tpl)
+                            } else if !dev_name.is_empty() {
+                                dev_name
+                            } else {
+                                "Offer"
+                            }
+
+                            let currency = "Gold"
+                            let price: u64 = 0
+                            if entry.get_view("prices") is .Some(prices) {
+                                if prices.at_view(0) is .Some(p0) {
+                                    currency = currency_label(
+                                        svc_str(p0, "currencyType"),
+                                        svc_str(p0, "currencySubType"),
+                                    )
+                                    let fp = svc_i64(p0, "finalPrice", -1)
+                                    if fp >= 0 {
+                                        price = fp.to_u64()
+                                    } else {
+                                        price = svc_u64(p0, "regularPrice", 0)
+                                    }
+                                }
+                            }
+
+                            let daily = svc_i64(entry, "dailyLimit", -1)
+                            let weekly = svc_i64(entry, "weeklyLimit", -1)
+                            let monthly = svc_i64(entry, "monthlyLimit", -1)
+                            let event_limit = if entry.get_view("meta") is .Some(meta) {
+                                svc_u64(meta, "EventLimit", 0)
+                            } else {
+                                0
+                            }
+                            let remaining = if daily > 0 {
+                                daily.to_u64()
+                            } else if weekly > 0 {
+                                weekly.to_u64()
+                            } else if monthly > 0 {
+                                monthly.to_u64()
+                            } else if event_limit > 0 {
+                                event_limit
+                            } else {
+                                1
+                            }
+
+                            out.push(penny.domain.ShopOffer {
+                                offer_id
+                                title
+                                storefront: sf_name.clone()
+                                currency
+                                price
+                                remaining
+                                rarity: infer_offer_rarity(first_grant_tpl)
+                                is_free: price == 0
+                            })
+                        }
+                    }
+                }
+            }
+        }
+        .Object { keys, values } => {
+            let n = std.num.min<u64>(keys.len(), values.len())
+            for i in 0..n {
+                let sf_name = storefront_label(keys.get(i))
+                let entries = values.get(i)
+                for j in 0..entries.len() {
+                    if entries.at_view(j) is .Some(entry) {
+                        let offer_id = svc_str(entry, "offerId")
+                        if offer_id.is_empty() { continue }
+                        let tpl = svc_str(entry, "templateId")
+                        let raw_title = svc_str(entry, "title").trim()
+                        let raw_name = svc_str(entry, "name").trim()
+                        let title = if !raw_title.is_empty() && !raw_title.contains("[VIRTUAL]") {
+                            raw_title
+                        } else if !raw_name.is_empty() {
+                            raw_name
+                        } else if !tpl.is_empty() {
+                            svc_title_case(tpl)
+                        } else {
+                            "Offer"
+                        }
+                        let cur_readable = svc_str(entry, "currency_readable").trim()
+                        let currency = if !cur_readable.is_empty() {
+                            cur_readable
+                        } else {
+                            currency_label("", svc_str(entry, "currency"))
+                        }
+                        let price = svc_u64(entry, "price", 0)
+                        let daily = svc_i64(entry, "dailyLimit", -1)
+                        let weekly = svc_i64(entry, "weeklyLimit", -1)
+                        let remaining = if daily > 0 {
+                            daily.to_u64()
+                        } else if weekly > 0 {
+                            weekly.to_u64()
+                        } else {
+                            1
+                        }
+                        out.push(penny.domain.ShopOffer {
+                            offer_id
+                            title
+                            storefront: sf_name.clone()
+                            currency
+                            price
+                            remaining
+                            rarity: infer_offer_rarity(tpl)
+                            is_free: price == 0
+                        })
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+
+    out
+}
+
+priv fn append_friend_list(
+    mut out: Vec<penny.domain.FriendEntry>,
+    root: std.json.Value,
+    key: str,
+    relation: penny.domain.FriendRelation,
+) {
+    if root.get_view(key) is .Some(arr) {
+        for i in 0..arr.len() {
+            if arr.at_view(i) is .Some(entry) {
+                let account_id = svc_str(entry, "accountId")
+                if account_id.is_empty() { continue }
+                let alias = svc_str(entry, "alias").trim()
+                let disp = svc_str(entry, "displayName").trim()
+                let display_name = if !disp.is_empty() {
+                    disp
+                } else if !alias.is_empty() {
+                    alias.clone()
+                } else {
+                    account_id.clone()
+                }
+                let mutual_count = svc_u64(entry, "mutual", 0)
+                let online = svc_bool(entry, "online", false)
+                let status_text = svc_str(entry, "status").trim()
+                out.push(penny.domain.FriendEntry {
+                    account_id
+                    display_name
+                    alias
+                    relation
+                    online
+                    status_text
+                    mutual_count
+                })
+            }
+        }
+    }
+}
+
+/// Parses Epic's `/friends/api/v1/{accountId}/summary` JSON response into `FriendEntry` items.
+pub fn parse_friends_summary(raw_json: str) -> Vec<penny.domain.FriendEntry> fails { Error } {
+    let root = svc_parse_json(raw_json)?
+    let out: Vec<penny.domain.FriendEntry> = []
+    append_friend_list(mut out, root, "friends", .Friend)
+    append_friend_list(mut out, root, "incoming", .Incoming)
+    append_friend_list(mut out, root, "outgoing", .Outgoing)
+    append_friend_list(mut out, root, "blocklist", .Blocked)
+    out
+}
+
+priv fn health_from_component_status(raw: str) -> penny.domain.HealthState {
+    match penny.domain.to_ascii_lower(raw.trim()) {
+        "operational" => .Operational
+        "degraded_performance" => .Degraded
+        "partial_outage" => .PartialOutage
+        "major_outage" => .MajorOutage
+        "under_maintenance" => .Maintenance
+        _ => .Unknown
+    }
+}
+
+priv fn health_from_indicator(raw: str) -> penny.domain.HealthState {
+    match penny.domain.to_ascii_lower(raw.trim()) {
+        "none" => .Operational
+        "minor" => .Degraded
+        "major" => .PartialOutage
+        "critical" => .MajorOutage
+        "maintenance" => .Maintenance
+        _ => .Unknown
+    }
+}
+
+priv fn health_severity(h: penny.domain.HealthState) -> u8 {
+    match h {
+        .Operational => 0
+        .Unknown => 1
+        .Degraded => 2
+        .Maintenance => 3
+        .PartialOutage => 4
+        .MajorOutage => 5
+    }
+}
+
+/// Parses Epic's Statuspage summary JSON combined with Lightswitch reachability.
+pub fn parse_statuspage(raw_json: str, lightswitch_up: bool) -> penny.domain.ServerStatusReport fails { Error } {
+    let root = svc_parse_json(raw_json)?
+
+    let updated_at = if root.get_view("page") is .Some(page) {
+        svc_str(page, "updated_at")
+    } else {
+        ""
+    }
+
+    let overall = penny.domain.HealthState.Operational
+    let message = "All systems operational"
+    let has_status_block = false
+
+    if root.get_view("status") is .Some(st) {
+        let ind = svc_str(st, "indicator")
+        let desc = svc_str(st, "description").trim()
+        if !ind.is_empty() {
+            overall = health_from_indicator(ind)
+            has_status_block = true
+        }
+        if !desc.is_empty() {
+            message = desc
+        }
+    }
+
+    let components: Vec<penny.domain.ServiceComponent> = []
+    let worst = penny.domain.HealthState.Operational
+    if root.get_view("components") is .Some(comps) {
+        for i in 0..comps.len() {
+            if comps.at_view(i) is .Some(comp) {
+                if svc_bool(comp, "group", false) { continue }
+                let name = svc_str(comp, "name").trim()
+                if name.is_empty() || name == "Anchor" { continue }
+                let state = health_from_component_status(svc_str(comp, "status"))
+                let detail = svc_str(comp, "description").trim()
+                if health_severity(state) > health_severity(worst) {
+                    worst = state
+                }
+                components.push(penny.domain.ServiceComponent { name, state, detail })
+            }
+        }
+    }
+
+    if !has_status_block {
+        overall = worst
+        message = overall.label()
+    }
+
+    if !lightswitch_up {
+        if !(overall is .Maintenance | .MajorOutage) {
+            overall = .MajorOutage
+        }
+        if message == "All systems operational" || message.is_empty() {
+            message = "Fortnite Lightswitch reports servers offline"
+        }
+    }
+
+    penny.domain.ServerStatusReport {
+        overall
+        lightswitch_up
+        message
+        updated_at
+        components: move components
+    }
+}
+
+priv fn append_cms_messages(
+    mut out: Vec<penny.domain.NewsEntry>,
+    root: std.json.Value,
+    subpage_key: str,
+    list_key: str,
+    tag: str,
+    urgent: bool,
+) -> u64 {
+    let added: u64 = 0
+    let .Some(subpage) = root.get_view(subpage_key) else { return 0 }
+    let .Some(container) = subpage.get_view(list_key) else { return 0 }
+    let .Some(messages) = container.get_view("messages") else { return 0 }
+
+    for i in 0..messages.len() {
+        if messages.at_view(i) is .Some(msg) {
+            if svc_bool(msg, "hidden", false) { continue }
+            let title = svc_str(msg, "title").trim()
+            let body = svc_str(msg, "body").trim()
+            if title.is_empty() && body.is_empty() { continue }
+            out.push(penny.domain.NewsEntry {
+                title
+                body
+                tag: tag.clone()
+                urgent
+            })
+            added += 1
+        }
+    }
+    added
+}
+
+/// Parses Epic's Content CMS `fortnite-game` JSON into emergency notices, STW news, and BR news.
+pub fn parse_fortnite_news(raw_json: str) -> Vec<penny.domain.NewsEntry> fails { Error } {
+    let root = svc_parse_json(raw_json)?
+    let out: Vec<penny.domain.NewsEntry> = []
+
+    let n_v2 = append_cms_messages(mut out, root, "emergencynoticev2", "emergencynotices", "Notice", true)
+    if n_v2 == 0 {
+        let _ = append_cms_messages(mut out, root, "emergencynotice", "emergencynotices", "Notice", true)
+    }
+
+    let _ = append_cms_messages(mut out, root, "savetheworldnews", "news", "Save the World", false)
+
+    let br_v2 = append_cms_messages(mut out, root, "battleroyalenewsv2", "news", "Battle Royale", false)
+    if br_v2 == 0 {
+        let _ = append_cms_messages(mut out, root, "battleroyalenews", "news", "Battle Royale", false)
+    }
+
+    out
+}
+
+/// Parses Epic's `statsproxy/statsv2/account/{id}` response into aggregated Battle Royale career stats.
+pub fn parse_br_stats(raw_json: str) -> penny.domain.BrStats fails { Error } {
+    let root = svc_parse_json(raw_json)?
+    let wins: u64 = 0
+    let matches: u64 = 0
+    let eliminations: u64 = 0
+    let minutes_played: u64 = 0
+
+    if root.get_view("stats") is .Some(stats_obj) {
+        match stats_obj {
+            .Object { keys, values } => {
+                let n = std.num.min<u64>(keys.len(), values.len())
+                for i in 0..n {
+                    let key = keys.get(i)
+                    if !key.starts_with("br_") || !key.contains("_m0_playlist_") { continue }
+                    let val = values.get(i)
+                    let amount: u64 = if val.as_u64() is .Some(u) {
+                        u
+                    } else if val.as_i64() is .Some(s) && s > 0 {
+                        s.to_u64()
+                    } else {
+                        0
+                    }
+                    if amount == 0 { continue }
+
+                    if key.starts_with("br_placetop1_") {
+                        wins += amount
+                    } else if key.starts_with("br_matchesplayed_") {
+                        matches += amount
+                    } else if key.starts_with("br_kills_") {
+                        eliminations += amount
+                    } else if key.starts_with("br_minutesplayed_") {
+                        minutes_played += amount
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let win_rate_permille = if matches > 0 { (wins * 1000) / matches } else { 0 }
+    penny.domain.BrStats {
+        wins
+        matches
+        eliminations
+        minutes_played
+        win_rate_permille
+    }
+}
+
+priv fn ranking_type_label(ranking_type: str) -> str {
+    match ranking_type {
+        "ranked-br" => "Battle Royale (Build)"
+        "ranked-zb" => "Zero Build"
+        "ranked-br-combined" => "BR Combined"
+        "delmar-competitive" => "Rocket Racing"
+        "ranked_blastberry_build" => "Reload (Build)"
+        "ranked_blastberry_nobuild" => "Reload (Zero Build)"
+        "ranked-blastberry-combined" => "Reload Combined"
+        "ranked-feral" => "Ballistic"
+        "ranked-figment-build" => "OG (Build)"
+        "ranked-figment-nobuild" => "OG (Zero Build)"
+        _ => {
+            let trimmed = if ranking_type.starts_with("ranked-") && ranking_type.len() > 7 {
+                ranking_type[7..].clone()
+            } else if ranking_type.starts_with("ranked_") && ranking_type.len() > 7 {
+                ranking_type[7..].clone()
+            } else {
+                ranking_type.clone()
+            }
+            svc_title_case(trimmed)
+        }
+    }
+}
+
+priv fn division_tier_name(division: i64) -> str {
+    match division {
+        0 => "Bronze I"
+        1 => "Bronze II"
+        2 => "Bronze III"
+        3 => "Silver I"
+        4 => "Silver II"
+        5 => "Silver III"
+        6 => "Gold I"
+        7 => "Gold II"
+        8 => "Gold III"
+        9 => "Platinum I"
+        10 => "Platinum II"
+        11 => "Platinum III"
+        12 => "Diamond I"
+        13 => "Diamond II"
+        14 => "Diamond III"
+        15 => "Elite"
+        16 => "Champion"
+        17 => "Unreal"
+        _ => "Unranked"
+    }
+}
+
+/// One row per mode. Epic sends every past season too, so the best one stands for the mode.
+priv fn parse_ranked_list(list: std.json.Value) -> Vec<penny.domain.RankedDivision> {
+    let out: Vec<penny.domain.RankedDivision> = []
+    let kinds: Vec<str> = []
+    let worth: Vec<i64> = []
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(item) {
+            let rtype = svc_str(item, "rankingType").trim()
+            if rtype.is_empty() { continue }
+            let cur_div = svc_i64(item, "currentDivision", -1)
+            let high_div = svc_i64(item, "highestDivision", -1)
+            let prog = svc_f64(item, "promotionProgress", 0.0)
+            let prog_clamped = if prog < 0.0 { 0.0 } else if prog > 1.0 { 1.0 } else { prog }
+            let progress_percent = penny.domain.clamp_u64((prog_clamped * 100.0 + 0.5).to_u64(), 0, 100).to_u8()
+
+            let base_rank = division_tier_name(cur_div)
+            let ladder_pos = svc_i64(item, "currentPlayerRanking", -1)
+            let rank_label = if cur_div == 17 && ladder_pos > 0 {
+                "Unreal #$ladder_pos"
+            } else {
+                base_rank
+            }
+            let peak_label = if high_div >= 0 { division_tier_name(high_div) } else { "" }
+
+            let row = penny.domain.RankedDivision {
+                track_name: ranking_type_label(rtype)
+                rank_label
+                progress_percent
+                peak_label
+            }
+            let value = cur_div * 1000 + progress_percent.to_i64()
+            let seen: Option<u64> = .None
+            for k in 0..kinds.len() { if kinds[k] == rtype { seen = .Some(k) } }
+            if seen is .Some(k) {
+                if value > worth[k] {
+                    worth[k] = value
+                    out[k] = move row
+                }
+            } else {
+                kinds.push(rtype)
+                worth.push(value)
+                out.push(move row)
+            }
+        }
+    }
+    out
+}
+
+/// Parses Epic Habanero `trackprogress/{accountId}` ranked tracks into `RankedDivision` rows.
+pub fn parse_ranked_tracks(raw_json: str) -> Vec<penny.domain.RankedDivision> fails { Error } {
+    let root = svc_parse_json(raw_json)?
+    if root.is_array() {
+        return parse_ranked_list(root)
+    }
+    if root.get_view("tracks") is .Some(list) {
+        return parse_ranked_list(list)
+    }
+    []
+}
+
+priv fn parse_leaderboard_rows(rows: std.json.Value, category: str) -> Vec<penny.domain.LeaderboardEntry> {
+    let out: Vec<penny.domain.LeaderboardEntry> = []
+    for i in 0..rows.len() {
+        if out.len() >= 100 { break }
+        if rows.at_view(i) is .Some(row) {
+            if row.get_view("current_value").is_none() { continue }
+            let value = svc_u64(row, "current_value", 0)
+            let rank = svc_u64(row, "leaderboard_position", i + 1)
+            let raw_name = svc_str(row, "display_name").trim()
+            let display_name = if raw_name.is_empty() || raw_name.starts_with("{") || raw_name.starts_with("[") {
+                "Unknown commander"
+            } else {
+                raw_name
+            }
+            let delta = svc_i64(row, "delta_1d", 0)
+            let secondary = if delta > 0 {
+                "+$delta"
+            } else if delta < 0 {
+                "$delta"
+            } else {
+                ""
+            }
+
+            out.push(penny.domain.LeaderboardEntry {
+                rank
+                display_name
+                value
+                category: category.clone()
+                secondary
+            })
+        }
+    }
+    out
+}
+
+/// Parses PennyDB leaderboard JSON (`{ rows: [...] }`) into `LeaderboardEntry` records (capped at 100).
+pub fn parse_pennydb_leaderboard(raw_json: str, category: str) -> Vec<penny.domain.LeaderboardEntry> fails { Error } {
+    let root = svc_parse_json(raw_json)?
+    if root.is_array() {
+        return parse_leaderboard_rows(root, category)
+    }
+    if root.get_view("rows") is .Some(rows) {
+        return parse_leaderboard_rows(rows, category)
+    }
+    []
+}
+
+priv fn latest_metric_value(series: std.json.Value) -> u64 {
+    let latest: u64 = 0
+    for i in 0..series.len() {
+        if series.at_view(i) is .Some(sample) {
+            if sample.get_view("value") is .Some(v) && !v.is_null() {
+                latest = svc_u64(sample, "value", latest)
+            }
+        }
+    }
+    latest
+}
+
+priv fn max_metric_value(series: std.json.Value) -> u64 {
+    let best: u64 = 0
+    for i in 0..series.len() {
+        if series.at_view(i) is .Some(sample) {
+            let val = svc_u64(sample, "value", 0)
+            if val > best { best = val }
+        }
+    }
+    best
+}
+
+priv fn parse_island_object(item: std.json.Value, ccu_override: u64, peak_override: u64) -> Option<penny.domain.CreativeIsland> {
+    let code = svc_str(item, "code").trim()
+    if code.is_empty() { return .None }
+
+    let raw_title = svc_str(item, "title").trim()
+    let title = if raw_title.is_empty() { code.clone() } else { raw_title }
+
+    let creator_c = svc_str(item, "creatorCode").trim()
+    let creator_n = svc_str(item, "creator").trim()
+    let creator = if !creator_c.is_empty() {
+        creator_c
+    } else if !creator_n.is_empty() {
+        creator_n
+    } else {
+        "Creator"
+    }
+
+    let cat_direct = svc_str(item, "category").trim()
+    let tag_first = if item.get_view("tags") is .Some(tags) {
+        if tags.at_view(0) is .Some(t0) { (t0.as_str() ?? "").trim() } else { "" }
+    } else {
+        ""
+    }
+    let created_in = svc_str(item, "createdIn").trim()
+    let category = if !cat_direct.is_empty() {
+        cat_direct
+    } else if !tag_first.is_empty() {
+        svc_title_case(tag_first)
+    } else if !created_in.is_empty() {
+        created_in
+    } else {
+        "Creative"
+    }
+
+    let ccu = if ccu_override > 0 {
+        ccu_override
+    } else {
+        let g = svc_i64(item, "globalCCU", -1)
+        if g > 0 {
+            g.to_u64()
+        } else {
+            svc_u64(item, "concurrentPlayers", svc_u64(item, "ccu", 0))
+        }
+    }
+    let peak = if peak_override > 0 {
+        peak_override
+    } else {
+        svc_u64(item, "peak24h", svc_u64(item, "peakCCU", ccu))
+    }
+
+    .Some(penny.domain.CreativeIsland {
+        code
+        title
+        creator
+        category
+        concurrent_players: ccu
+        peak_24h: peak
+        watchlisted: false
+    })
+}
+
+priv fn parse_island_list(list: std.json.Value) -> Vec<penny.domain.CreativeIsland> {
+    let out: Vec<penny.domain.CreativeIsland> = []
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(item) {
+            if parse_island_object(item, 0, 0) is .Some(card) {
+                out.push(move card)
+            }
+        }
+    }
+    out
+}
+
+/// Parses Fortnite Ecosystem API (`/ecosystem/v1/islands` list or single island detail) JSON.
+pub fn parse_ecosystem_islands(raw_json: str) -> Vec<penny.domain.CreativeIsland> fails { Error } {
+    let root = svc_parse_json(raw_json)?
+
+    // Single island detail shape: `{ island: { ... }, minute: { peakCCU: [...] }, day: { peakCCU: [...] } }`.
+    if root.get_view("island") is .Some(single) {
+        let out: Vec<penny.domain.CreativeIsland> = []
+        let cur_ccu: u64 = if root.get_view("minute") is .Some(m) {
+            if m.get_view("peakCCU") is .Some(s) { latest_metric_value(s) } else { 0 }
+        } else {
+            0
+        }
+        let peak_day: u64 = if root.get_view("day") is .Some(d) {
+            if d.get_view("peakCCU") is .Some(s) { max_metric_value(s) } else { 0 }
+        } else if root.get_view("hour") is .Some(h) {
+            if h.get_view("peakCCU") is .Some(s) { max_metric_value(s) } else { 0 }
+        } else {
+            cur_ccu
+        }
+        if parse_island_object(single, cur_ccu, peak_day) is .Some(card) {
+            out.push(move card)
+        }
+        return out
+    }
+
+    // List shape: `{ data: [...] }` or `{ islands: [...] }` or top-level `[...]`.
+    if root.is_array() {
+        return parse_island_list(root)
+    }
+    if root.get_view("data") is .Some(list) {
+        return parse_island_list(list)
+    }
+    if root.get_view("islands") is .Some(list) {
+        return parse_island_list(list)
+    }
+    []
+}

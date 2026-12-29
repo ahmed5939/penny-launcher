@@ -1,0 +1,229 @@
+namespace penny.kit
+
+pub const KIT_VERSION: u64 = 2
+
+// Fluent 2-radius scale from UX-STANDARD / globals.css
+pub const RADIUS_CONTROL: f32 = 4.0
+pub const RADIUS_SURFACE: f32 = 8.0
+
+// Penny's own faces (Barlow, bundled in assets/fonts). Until they are registered these slots
+// fall back to the system sans.
+pub const FACE_REGULAR: u8 = 16
+pub const FACE_MEDIUM: u8 = 17
+pub const FACE_SEMIBOLD: u8 = 18
+pub const FACE_BOLD: u8 = 19
+/// Heavy condensed italic, for titles.
+pub const FACE_DISPLAY: u8 = 20
+/// Condensed, for figures.
+pub const FACE_FIGURE: u8 = 21
+
+// Named optical type scale matching tailwind.config.js
+pub const SIZE_CAPTION: f32 = 12.0
+pub const SIZE_XS: f32 = 13.0
+pub const SIZE_UI: f32 = 14.0
+pub const SIZE_TITLE: f32 = 17.0
+pub const SIZE_DISPLAY_SM: f32 = 22.0
+pub const SIZE_DISPLAY: f32 = 28.0
+pub const SIZE_HERO: f32 = 46.0
+
+/// Resolved colour palette for any of the 6 STW zone themes in Dark or Light mode.
+pub struct Palette {
+    pub bg: ui.Color
+    pub surface: ui.Color
+    pub card: ui.Color
+    pub elevated: ui.Color
+    pub border: ui.Color
+    pub text: ui.Color
+    pub muted: ui.Color
+    pub primary: ui.Color
+    pub primary_fg: ui.Color
+    pub accent: ui.Color
+    pub accent_fg: ui.Color
+    pub teal: ui.Color
+    pub success: ui.Color
+    pub warning: ui.Color
+    pub danger: ui.Color
+    pub ui_theme: ui.tokens.Theme
+    pub dark: bool
+}
+
+/// Resolves the exact Penny / STW zone colour palette from `ThemeId` and `ColorMode`.
+pub fn palette(theme: penny.domain.ThemeId, mode: penny.domain.ColorMode) -> Palette {
+    let is_dark = !(mode is .Light)
+    let teal = ui.Color.from_rgb(0x10b8c4, 1.0)
+    let success = if is_dark { ui.Color.from_rgb(0x2dbf9c, 1.0) } else { ui.Color.from_rgb(0x1f856d, 1.0) }
+    let warning = if is_dark { ui.Color.from_rgb(0xf9b23c, 1.0) } else { ui.Color.from_rgb(0xdc8c0a, 1.0) }
+    let danger = if is_dark { ui.Color.from_rgb(0xef5b4a, 1.0) } else { ui.Color.from_rgb(0xd63626, 1.0) }
+    let ui_theme = if is_dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+
+    if is_dark {
+        match theme {
+            .Penny => Palette {
+                bg: ui.Color.from_rgb(0x0d080a, 1.0)
+                surface: ui.Color.from_rgb(0x130c0f, 1.0)
+                card: ui.Color.from_rgb(0x191014, 1.0)
+                elevated: ui.Color.from_rgb(0x271b20, 1.0)
+                border: ui.Color.from_rgb(0x32242a, 1.0)
+                text: ui.Color.from_rgb(0xf9f5f7, 1.0)
+                muted: ui.Color.from_rgb(0xaa97a0, 1.0)
+                primary: ui.Color.from_rgb(0xee4f90, 1.0)
+                primary_fg: ui.Color.from_rgb(0x1e0b13, 1.0)
+                accent: ui.Color.from_rgb(0x3f2230, 1.0)
+                accent_fg: ui.Color.from_rgb(0xfbc7dc, 1.0)
+                teal, success, warning, danger, ui_theme, dark: true
+            }
+            .Stonewood => Palette {
+                bg: ui.Color.from_rgb(0x080d0a, 1.0)
+                surface: ui.Color.from_rgb(0x0d1410, 1.0)
+                card: ui.Color.from_rgb(0x111a15, 1.0)
+                elevated: ui.Color.from_rgb(0x1c2720, 1.0)
+                border: ui.Color.from_rgb(0x26322b, 1.0)
+                text: ui.Color.from_rgb(0xf5f9f6, 1.0)
+                muted: ui.Color.from_rgb(0x98a99e, 1.0)
+                primary: ui.Color.from_rgb(0x47d18c, 1.0)
+                primary_fg: ui.Color.from_rgb(0x0a1f14, 1.0)
+                accent: ui.Color.from_rgb(0x223a2c, 1.0)
+                accent_fg: ui.Color.from_rgb(0xbef2d5, 1.0)
+                teal, success, warning, danger, ui_theme, dark: true
+            }
+            .Plankerton => Palette {
+                bg: ui.Color.from_rgb(0x080a0d, 1.0)
+                surface: ui.Color.from_rgb(0x0c1014, 1.0)
+                card: ui.Color.from_rgb(0x10151b, 1.0)
+                elevated: ui.Color.from_rgb(0x1b222a, 1.0)
+                border: ui.Color.from_rgb(0x252e37, 1.0)
+                text: ui.Color.from_rgb(0xf5f8fa, 1.0)
+                muted: ui.Color.from_rgb(0x96a2ad, 1.0)
+                primary: ui.Color.from_rgb(0x49aef5, 1.0)
+                primary_fg: ui.Color.from_rgb(0x0a141f, 1.0)
+                accent: ui.Color.from_rgb(0x1f3344, 1.0)
+                accent_fg: ui.Color.from_rgb(0xbde1fc, 1.0)
+                teal, success, warning, danger, ui_theme, dark: true
+            }
+            .CannyValley => Palette {
+                bg: ui.Color.from_rgb(0x0d0a08, 1.0)
+                surface: ui.Color.from_rgb(0x140f0c, 1.0)
+                card: ui.Color.from_rgb(0x1b1510, 1.0)
+                elevated: ui.Color.from_rgb(0x2a211b, 1.0)
+                border: ui.Color.from_rgb(0x362b24, 1.0)
+                text: ui.Color.from_rgb(0xfaf7f4, 1.0)
+                muted: ui.Color.from_rgb(0xada096, 1.0)
+                primary: ui.Color.from_rgb(0xf69c31, 1.0)
+                primary_fg: ui.Color.from_rgb(0x211308, 1.0)
+                accent: ui.Color.from_rgb(0x402d1b, 1.0)
+                accent_fg: ui.Color.from_rgb(0xfbe0b6, 1.0)
+                teal, success, warning, danger, ui_theme, dark: true
+            }
+            .TwinePeaks => Palette {
+                bg: ui.Color.from_rgb(0x0a080d, 1.0)
+                surface: ui.Color.from_rgb(0x0f0c14, 1.0)
+                card: ui.Color.from_rgb(0x15101b, 1.0)
+                elevated: ui.Color.from_rgb(0x211b2a, 1.0)
+                border: ui.Color.from_rgb(0x2c2436, 1.0)
+                text: ui.Color.from_rgb(0xf7f5fa, 1.0)
+                muted: ui.Color.from_rgb(0xa39aaf, 1.0)
+                primary: ui.Color.from_rgb(0xa471f4, 1.0)
+                primary_fg: ui.Color.from_rgb(0x170e25, 1.0)
+                accent: ui.Color.from_rgb(0x302342, 1.0)
+                accent_fg: ui.Color.from_rgb(0xe0cbfc, 1.0)
+                teal, success, warning, danger, ui_theme, dark: true
+            }
+            .Ventures => Palette {
+                bg: ui.Color.from_rgb(0x080c0e, 1.0)
+                surface: ui.Color.from_rgb(0x0b1215, 1.0)
+                card: ui.Color.from_rgb(0x0f181c, 1.0)
+                elevated: ui.Color.from_rgb(0x1a262b, 1.0)
+                border: ui.Color.from_rgb(0x233238, 1.0)
+                text: ui.Color.from_rgb(0xf4f9fa, 1.0)
+                muted: ui.Color.from_rgb(0x95a8ad, 1.0)
+                primary: ui.Color.from_rgb(0x1cc5dc, 1.0)
+                primary_fg: ui.Color.from_rgb(0x071a1d, 1.0)
+                accent: ui.Color.from_rgb(0x1c363b, 1.0)
+                accent_fg: ui.Color.from_rgb(0xb9f0f8, 1.0)
+                teal, success, warning, danger, ui_theme, dark: true
+            }
+        }
+    } else {
+        let primary = match theme {
+            .Penny => ui.Color.from_rgb(0xca2164, 1.0)
+            .Stonewood => ui.Color.from_rgb(0x1b7e4f, 1.0)
+            .Plankerton => ui.Color.from_rgb(0x1572c1, 1.0)
+            .CannyValley => ui.Color.from_rgb(0xb35514, 1.0)
+            .TwinePeaks => ui.Color.from_rgb(0x6d2bc9, 1.0)
+            .Ventures => ui.Color.from_rgb(0x087e91, 1.0)
+        }
+        Palette {
+            bg: ui.Color.from_rgb(0xffffff, 1.0)
+            surface: ui.Color.from_rgb(0xfbf8fa, 1.0)
+            card: ui.Color.from_rgb(0xf6f2f4, 1.0)
+            elevated: ui.Color.from_rgb(0xeee8ec, 1.0)
+            border: ui.Color.from_rgb(0xe3d8de, 1.0)
+            text: ui.Color.from_rgb(0x201319, 1.0)
+            muted: ui.Color.from_rgb(0x7c6872, 1.0)
+            primary
+            primary_fg: ui.Color.from_rgb(0xffffff, 1.0)
+            accent: ui.Color.over_srgb(ui.Color.from_rgb(0xffffff, 1.0), primary, 0.12)
+            accent_fg: primary
+            teal, success, warning, danger, ui_theme, dark: false
+        }
+    }
+}
+
+/// Rarity accent colour matching `config/constants/resources.ts`.
+pub fn rarity_color(r: penny.domain.Rarity) -> ui.Color {
+    match r {
+        .Common => ui.Color.from_rgb(0xbfbaba, 1.0)
+        .Uncommon => ui.Color.from_rgb(0x04c577, 1.0)
+        .Rare => ui.Color.from_rgb(0x51a1db, 1.0)
+        .Epic => ui.Color.from_rgb(0xd076f6, 1.0)
+        .Legendary => ui.Color.from_rgb(0xed7e39, 1.0)
+        .Mythic => ui.Color.from_rgb(0xffd93d, 1.0)
+    }
+}
+
+/// Zone rail colour matching `globals.css`.
+pub fn zone_color(z: penny.domain.ZoneId) -> ui.Color {
+    match z {
+        .Stonewood => ui.Color.from_rgb(0x34d375, 1.0)
+        .Plankerton => ui.Color.from_rgb(0x4da2dd, 1.0)
+        .CannyValley => ui.Color.from_rgb(0xdfa12a, 1.0)
+        .TwinePeaks => ui.Color.from_rgb(0x9c72f7, 1.0)
+        .Ventures => ui.Color.from_rgb(0x3cd8e3, 1.0)
+    }
+}
+
+/// F.O.R.T. stat colour matching `config/constants/fortnite/fort.ts`.
+pub fn fort_color(s: penny.domain.FortStat) -> ui.Color {
+    match s {
+        .Fortitude => ui.Color.from_rgb(0xff5f4a, 1.0)
+        .Offense => ui.Color.from_rgb(0xffb42e, 1.0)
+        .Resistance => ui.Color.from_rgb(0x4ec9ff, 1.0)
+        .Tech => ui.Color.from_rgb(0xa97bff, 1.0)
+    }
+}
+
+/// Semantic tone colour.
+pub fn tone_color(p: Palette, t: penny.domain.Tone) -> ui.Color {
+    match t {
+        .Neutral => p.muted
+        .Accent => p.primary
+        .Success => p.success
+        .Warning => p.warning
+        .Danger => p.danger
+    }
+}
+
+/// Tabular display font for figures (power levels, counts, V-Bucks).
+pub fn figure_font(size_pt: f32) -> ui.Font {
+    ui.Font {
+        size_pt
+        face: FACE_FIGURE
+        tabular_digits: true
+    }
+}
+
+/// Heavy italic display type for page and hero titles.
+pub fn display_font(size_pt: f32) -> ui.Font { ui.Font.sized(size_pt, FACE_DISPLAY) }
+
+/// See-through panel fill, so key art glows through the interface.
+pub fn glass(p: Palette, strength: f32) -> ui.Color { ui.Color.with_alpha(p.card, strength) }

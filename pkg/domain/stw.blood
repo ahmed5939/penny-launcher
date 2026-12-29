@@ -1,0 +1,437 @@
+namespace penny.domain
+
+/// Vault item categories (replacing the legacy unified inventory tabs).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum ItemKind {
+    Hero
+    Survivor
+    Defender
+    Schematic
+    Trap
+    Weapon
+    Resource
+}
+
+pub fn ItemKind.label(k: ItemKind) -> str {
+    match k {
+        .Hero => "Hero"
+        .Survivor => "Survivor"
+        .Defender => "Defender"
+        .Schematic => "Schematic"
+        .Trap => "Trap"
+        .Weapon => "Weapon"
+        .Resource => "Resource"
+    }
+}
+
+/// One alteration/perk slot on a schematic, weapon, trap, or defender.
+@derive(Eq, Show, std.Json)
+pub struct PerkSlot {
+    pub index: u8
+    pub name: str
+    pub rarity: Rarity = .Common
+    pub is_sixth_perk: bool = false
+    pub is_legacy: bool = false
+    pub is_modded: bool = false
+}
+
+/// A Save the World item in the commander's armory, backpack, or storage.
+@derive(Eq, Show, std.Json)
+pub struct StwItem {
+    pub id: str
+    pub template_id: str
+    pub name: str
+    pub kind: ItemKind
+    pub rarity: Rarity
+    pub tier: u8 = 1
+    pub level: u64 = 1
+    pub power_level: u64 = 1
+    pub quantity: u64 = 1
+    pub favourite: bool = false
+    pub element: Option<Element> = .None
+    pub perks: Vec<PerkSlot> = []
+    pub in_storage: bool = false
+}
+
+/// Valid tier cap for a given tier (1..=5: 10, 20, 30, 40, 50; supercharged up to 60).
+pub fn tier_level_cap(tier: u8) -> u64 {
+    match tier {
+        1 => 10
+        2 => 20
+        3 => 30
+        4 => 40
+        _ => 50
+    }
+}
+
+/// Server-accepted upgrade eligibility (UX-STANDARD: hide actions the server rejects).
+@derive(Copy, Eq, Show)
+pub struct UpgradeEligibility {
+    pub can_level_up: bool
+    pub can_evolve: bool
+    pub can_upgrade_rarity: bool
+    pub can_recycle: bool
+}
+
+pub fn item_upgrade_eligibility(item: StwItem) -> UpgradeEligibility {
+    let cap = tier_level_cap(item.tier)
+    let can_level_up = item.level < cap
+    let can_evolve = item.level >= cap && item.tier < 5
+    let can_upgrade_rarity = item.rarity.rank() < Rarity.Legendary.rank()
+        && (item.kind is .Hero | .Schematic | .Trap)
+    let can_recycle = !item.favourite && !(item.rarity is .Mythic)
+    UpgradeEligibility { can_level_up, can_evolve, can_upgrade_rarity, can_recycle }
+}
+
+/// Commander Profile snapshot.
+@derive(Eq, Show, std.Json)
+pub struct CommanderProfile {
+    pub account_id: str
+    pub display_name: str
+    pub commander_level: u64 = 0
+    pub power_level: f64 = 1.0
+    pub collection_book_level: u64 = 0
+    pub ventures_level: u64 = 0
+    pub founder_tier: str = "Standard"
+    pub fort: Fort = Fort {}
+    pub research: ResearchLevels = ResearchLevels {}
+    pub active_hero_name: str = ""
+    pub active_hero_rarity: Rarity = .Legendary
+}
+
+/// Hero loadout configuration (Commander + Team Perk + 5 Support + 2 Gadgets).
+@derive(Eq, Show, std.Json)
+pub struct HeroLoadout {
+    pub index: u8
+    pub name: str
+    pub commander: str
+    pub commander_rarity: Rarity = .Legendary
+    pub team_perk: str
+    pub support: Vec<str> = []
+    pub gadgets: Vec<str> = []
+    pub active: bool = false
+}
+
+/// Defender perk quality evaluation and recommended weapon class.
+@derive(Eq, Show, std.Json)
+pub struct DefenderEvaluation {
+    pub item_id: str
+    pub name: str
+    pub weapon_class: str
+    pub rarity: Rarity
+    pub power_level: u64
+    pub offense_perks: u8
+    pub defense_perks: u8
+    pub score: u8
+    pub verdict: str
+}
+
+/// Scores a defender from its perk mix (3+ offense perks is top-tier for STW defense).
+pub fn evaluate_defender(item: StwItem, weapon_class: str) -> DefenderEvaluation {
+    let offense: u8 = 0
+    let defense: u8 = 0
+    for perk in item.perks {
+        let lower = to_ascii_lower(perk.name)
+        if lower.contains("crit") || lower.contains("damage") || lower.contains("fire rate") || lower.contains("reload") {
+            offense += 1
+        } else {
+            defense += 1
+        }
+    }
+    let raw = (offense.to_u64() * 24) + (defense.to_u64() * 10) + (item.rarity.rank().to_u64() * 4)
+    let score = clamp_u64(raw, 0, 100).to_u8()
+    let verdict = if offense >= 3 {
+        "Top DPS roll"
+    } else if offense == 2 {
+        "Strong balanced roll"
+    } else {
+        "Defensive / utility roll"
+    }
+    DefenderEvaluation {
+        item_id: item.id.clone()
+        name: item.name.clone()
+        weapon_class: weapon_class.clone()
+        rarity: item.rarity
+        power_level: item.power_level
+        offense_perks: offense
+        defense_perks: defense
+        score
+        verdict
+    }
+}
+
+/// Collection Book progress and slotting/research summary.
+@derive(Eq, Show, std.Json)
+pub struct CollectionBookSummary {
+    pub level: u64 = 0
+    pub total_slots: u64 = 0
+    pub slotted_count: u64 = 0
+    pub slottable_duplicates: u64 = 0
+    pub next_reward_level: u64 = 0
+    pub next_reward_label: str = ""
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CollectionBookEntry {
+    pub template_id: str
+    pub name: str
+    pub section: str
+    pub rarity: Rarity
+    pub slotted: bool = false
+    pub owned_spare: bool = false
+    pub research_flux: u64 = 100
+    pub research_manuals: u64 = 120
+}
+
+/// Rare / Legacy / Modded / Double-Element item audit finding.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum RareFlag {
+    LegacyPerks
+    DoubleElement
+    ConfirmedModded
+    LowPowerCraft
+    UniqueEvent
+}
+
+pub fn RareFlag.label(f: RareFlag) -> str {
+    match f {
+        .LegacyPerks => "Legacy perks"
+        .DoubleElement => "Double element"
+        .ConfirmedModded => "Modded perk slot"
+        .LowPowerCraft => "Low-level craft"
+        .UniqueEvent => "Rare event item"
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct RareFinding {
+    pub item_id: str
+    pub name: str
+    pub rarity: Rarity
+    pub power_level: u64
+    pub flag: RareFlag
+    pub reason: str
+}
+
+/// Audits a backpack/storage item for legacy, modded, or double-element perks.
+pub fn audit_rare_item(item: StwItem) -> Option<RareFinding> {
+    let elements: u64 = 0
+    let legacy = false
+    let modded = false
+    for perk in item.perks {
+        if perk.is_modded { modded = true }
+        if perk.is_legacy { legacy = true }
+        let lower = to_ascii_lower(perk.name)
+        if lower.contains("fire") || lower.contains("water") || lower.contains("nature") || lower.contains("energy") {
+            elements += 1
+        }
+    }
+    if modded {
+        return .Some(RareFinding {
+            item_id: item.id.clone()
+            name: item.name.clone()
+            rarity: item.rarity
+            power_level: item.power_level
+            flag: .ConfirmedModded
+            reason: "Contains a perk not normally rollable in this slot"
+        })
+    }
+    if elements >= 2 {
+        return .Some(RareFinding {
+            item_id: item.id.clone()
+            name: item.name.clone()
+            rarity: item.rarity
+            power_level: item.power_level
+            flag: .DoubleElement
+            reason: "Multiple elemental perks detected on one weapon"
+        })
+    }
+    if legacy {
+        return .Some(RareFinding {
+            item_id: item.id.clone()
+            name: item.name.clone()
+            rarity: item.rarity
+            power_level: item.power_level
+            flag: .LegacyPerks
+            reason: "Pre-recombobulator legacy perk configuration"
+        })
+    }
+    .None
+}
+
+/// Sixth-perk catalog entry and completion tracker.
+@derive(Eq, Show, std.Json)
+pub struct SixthPerkEntry {
+    pub weapon_name: str
+    pub weapon_set: str
+    pub perk_name: str
+    pub owned: bool = false
+    pub core_reperk_needed: bool = false
+}
+
+/// Active or historical STW quest entry.
+@derive(Eq, Show, std.Json)
+pub struct QuestEntry {
+    pub id: str
+    pub template_id: str
+    pub title: str
+    pub category: str
+    pub progress: u64
+    pub target: u64
+    pub vbucks_reward: u64 = 0
+    pub xray_tickets_reward: u64 = 0
+    pub is_daily: bool = false
+    pub pinned: bool = false
+}
+
+/// Policy for automated daily quest rerolling.
+@derive(Copy, Eq, Show, std.Json)
+pub struct DailyRerollPolicy {
+    pub enabled: bool = false
+    pub min_vbucks: u64 = 90
+    pub keep_easy_eliminations: bool = true
+    pub run_client_quest_login: bool = true
+}
+
+/// Selects the lowest-value daily quest below `policy.min_vbucks` to reroll, if any.
+pub fn choose_daily_reroll(quests: [QuestEntry], policy: DailyRerollPolicy) -> Option<str> {
+    if !policy.enabled { return .None }
+    let best_id: Option<str> = .None
+    let lowest_value: u64 = std.u64.MAX
+    for q in quests {
+        if !q.is_daily { continue }
+        let value = if q.vbucks_reward > 0 { q.vbucks_reward } else { q.xray_tickets_reward }
+        if value < policy.min_vbucks && value < lowest_value {
+            lowest_value = value
+            best_id = .Some(q.id.clone())
+        }
+    }
+    best_id
+}
+
+/// Ventures season state.
+@derive(Eq, Show, std.Json)
+pub struct VenturesProgress {
+    pub season_name: str
+    pub level: u64
+    pub max_level: u64 = 50
+    pub power_level: u64
+    pub xp_current: u64
+    pub xp_next: u64
+    pub next_reward: str
+}
+
+/// XP Boost consumption plan (personal or teammate boosts).
+@derive(Copy, Eq, Show, std.Json)
+pub struct XpBoostPlan {
+    pub current_boosted_xp: u64
+    pub target_xp: u64
+    pub personal_available: u64
+    pub teammate_available: u64
+    pub boosts_needed: u64
+    pub xp_per_boost: u64
+}
+
+/// Computes how many XP boosts are needed to reach `target_xp` (~863,560 XP per personal boost at max level).
+pub fn calculate_xp_boosts(current_xp: u64, target_xp: u64, xp_per_boost: u64, personal_avail: u64, team_avail: u64) -> XpBoostPlan {
+    let safe_step = if xp_per_boost == 0 { 1 } else { xp_per_boost }
+    let needed = if target_xp <= current_xp {
+        0
+    } else {
+        let diff = target_xp - current_xp
+        (diff + safe_step - 1) / safe_step
+    }
+    XpBoostPlan {
+        current_boosted_xp: current_xp
+        target_xp
+        personal_available: personal_avail
+        teammate_available: team_avail
+        boosts_needed: needed
+        xp_per_boost: safe_step
+    }
+}
+
+/// STW Llama / Event / Weekly Gold Shop offer.
+@derive(Eq, Show, std.Json)
+pub struct ShopOffer {
+    pub offer_id: str
+    pub title: str
+    pub storefront: str
+    pub currency: str
+    pub price: u64
+    pub remaining: u64
+    pub rarity: Rarity = .Legendary
+    pub is_free: bool = false
+}
+
+/// Owned llama/card pack ready to batch-open.
+@derive(Eq, Show, std.Json)
+pub struct OwnedLlama {
+    pub template_id: str
+    pub name: str
+    pub count: u64
+    pub rarity: Rarity = .Legendary
+}
+
+/// Storm Shield Outpost 2D/isometric structure & trap report (for `ui.canvas` viewer).
+@derive(Copy, Eq, Show, std.Json)
+pub struct OutpostPiece {
+    pub x: i64
+    pub y: i64
+    pub z: i64
+    pub kind: OutpostPieceKind
+    pub tier: u8 = 3
+}
+
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum OutpostPieceKind {
+    Wall
+    Floor
+    Stair
+    Roof
+    Trap
+    Amplifier
+    Homebase
+}
+
+@derive(Eq, Show, std.Json)
+pub struct OutpostReport {
+    pub zone: ZoneId
+    pub build_count: u64 = 0
+    pub build_limit: u64 = 3000
+    pub trap_count: u64 = 0
+    pub amplifier_count: u64 = 0
+    pub endurance_wave_record: u64 = 0
+    pub pieces: Vec<OutpostPiece> = []
+}
+
+/// STW Timeline event (Ventures seasons, events, Trello bug tracker).
+@derive(Eq, Show, std.Json)
+pub struct TimelineEvent {
+    pub id: str
+    pub title: str
+    pub category: str
+    pub date_range: str
+    pub status: str
+    pub tone: Tone = .Neutral
+}
+
+/// PennyDB global leaderboard entry.
+@derive(Eq, Show, std.Json)
+pub struct LeaderboardEntry {
+    pub rank: u64
+    pub display_name: str
+    pub value: u64
+    pub category: str
+    pub secondary: str = ""
+}
+
+/// Local STW item Codex entry.
+@derive(Eq, Show, std.Json)
+pub struct CodexEntry {
+    pub template_id: str
+    pub name: str
+    pub kind: ItemKind
+    pub rarity: Rarity
+    pub description: str = ""
+}

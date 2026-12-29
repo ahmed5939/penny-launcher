@@ -1,0 +1,149 @@
+namespace penny.epic
+
+// ── STW & Storefront ───────────────────────────────────────────────────────
+
+pub fn fetch_world_info(access_token: str) -> str needs { http.Client } fails { Error } {
+    get_bearer(WORLD_INFO_URL, access_token)?
+}
+
+pub fn fetch_storefront_catalog(access_token: str) -> str needs { http.Client } fails { Error } {
+    get_bearer("$STOREFRONT_BASE/catalog", access_token)?
+}
+
+// ── Friends, Lookup & Party ────────────────────────────────────────────────
+
+pub fn fetch_friends_summary(access_token: str, account_id: str) -> str needs { http.Client } fails { Error } {
+    get_bearer("$FRIENDS_BASE/$account_id/summary?displayNames=true", access_token)?
+}
+
+pub fn add_friend(access_token: str, account_id: str, friend_id: str) -> str needs { http.Client } fails { Error } {
+    post_json_bearer("$FRIENDS_BASE/$account_id/friends/$friend_id", access_token, "{}")?
+}
+
+pub fn remove_friend(access_token: str, account_id: str, friend_id: str) needs { http.Client } fails { Error } {
+    let _ = delete_bearer("$FRIENDS_BASE/$account_id/friends/$friend_id", access_token)?
+}
+
+pub fn lookup_account_by_name(access_token: str, display_name: str) -> str needs { http.Client } fails { Error } {
+    get_bearer("$ACCOUNT_BASE/displayName/$display_name", access_token)?
+}
+
+pub fn search_users(access_token: str, account_id: str, prefix: str) -> str needs { http.Client } fails { Error } {
+    get_bearer("$USER_SEARCH_BASE/$account_id?prefix=$prefix&platform=epic", access_token)?
+}
+
+pub fn fetch_party(access_token: str, account_id: str) -> str needs { http.Client } fails { Error } {
+    get_bearer("$PARTY_BASE/user/$account_id", access_token)?
+}
+
+pub fn kick_party_member(access_token: str, party_id: str, member_id: str) needs { http.Client } fails { Error } {
+    let _ = delete_bearer("$PARTY_BASE/parties/$party_id/members/$member_id", access_token)?
+}
+
+// ── Account Services (Codes, EULA, Avatars, Bans, Locker, Relics, Presence) ─
+
+pub fn redeem_fulfillment_code(access_token: str, account_id: str, code: str) -> str needs { http.Client } fails { Error } {
+    post_json_bearer("$FULFILLMENT_BASE/accounts/$account_id/codes/$code", access_token, "{}")?
+}
+
+pub fn fetch_avatars(access_token: str, account_ids_csv: str) -> str needs { http.Client } fails { Error } {
+    get_bearer("$AVATAR_BASE/avatar/fortnite/ids?accountIds=$account_ids_csv", access_token)?
+}
+
+pub fn fetch_social_bans(access_token: str, account_id: str) -> str needs { http.Client } fails { Error } {
+    get_bearer("$SOCIAL_BAN_BASE/$account_id", access_token)?
+}
+
+@derive(Eq, Show)
+pub struct PresencePatchRequest {
+    pub access_token: str
+    pub deployment_id: str
+    pub account_id: str
+    pub connection_id: str
+    pub payload_json: str
+}
+
+pub fn patch_custom_presence(req: PresencePatchRequest) -> str needs { http.Client } fails { Error } {
+    let url = "$EOS_BASE/epic/presence/v1/${req.deployment_id}/${req.account_id}/presence/${req.connection_id}"
+    patch_json_bearer(url, req.access_token, req.payload_json)?
+}
+
+pub fn fetch_locker_items(eos_token: str, deployment_id: str, account_id: str) -> str needs { http.Client } fails { Error } {
+    get_bearer("$LOCKER_SVC_BASE/$deployment_id/account/$account_id/items", eos_token)?
+}
+
+pub fn fetch_relic_inventory(eos_token: str, deployment_id: str, account_id: str) -> str needs { http.Client } fails { Error } {
+    get_bearer("$MAGPIE_SVC_BASE/$deployment_id/account/$account_id/inventory", eos_token)?
+}
+
+// ── Stats, Ranked, Tournaments, Library, News, Islands, Status ─────────────
+
+pub fn fetch_br_stats(access_token: str, account_id: str) -> str needs { http.Client } fails { Error } {
+    get_bearer("$STATS_BASE/statsv2/account/$account_id", access_token)?
+}
+
+pub fn fetch_ranked_tracks(access_token: str, account_id: str) -> str needs { http.Client } fails { Error } {
+    get_bearer("$HABANERO_BASE/games/fortnite/trackprogress/$account_id", access_token)?
+}
+
+pub fn fetch_tournaments(access_token: str, account_id: str, server_region: str) -> str needs { http.Client } fails { Error } {
+    get_bearer("$EVENTS_BASE/events/Fortnite/download/$account_id?region=$server_region", access_token)?
+}
+
+pub fn fetch_matchmaking_session(access_token: str, account_id: str) -> str needs { http.Client } fails { Error } {
+    get_bearer("$MATCHMAKING_BASE/findPlayer/$account_id", access_token)?
+}
+
+pub fn fetch_lightswitch_status(access_token: str) -> str needs { http.Client } fails { Error } {
+    get_bearer("$LIGHTSWITCH_BASE/Fortnite/status", access_token)?
+}
+
+pub fn fetch_epic_statuspage() -> str needs { http.Client } fails { Error } {
+    get_public(STATUSPAGE_URL)?
+}
+
+pub fn fetch_fortnite_news() -> str needs { http.Client } fails { Error } {
+    get_public(CONTENT_CMS_BASE)?
+}
+
+pub fn fetch_ecosystem_islands() -> str needs { http.Client } fails { Error } {
+    get_public("$ECOSYSTEM_BASE/islands")?
+}
+
+// ── Third-Party Integrations (PennyDB, Fortnite-API, Trello, GitHub, Discord)
+
+pub fn fetch_pennydb_leaderboard(category: str) -> str needs { http.Client } fails { Error } {
+    get_public("$PENNYDB_BASE/leaderboard?category=$category")?
+}
+
+pub fn fetch_pennydb_stw_shop() -> str needs { http.Client } fails { Error } {
+    get_public("$PENNYDB_BASE/stw-shop")?
+}
+
+pub fn fetch_pennydb_profile(account_id: str) -> str needs { http.Client } fails { Error } {
+    get_public("$PENNYDB_BASE/profile/$account_id")?
+}
+
+pub fn fetch_cosmetics_catalog() -> str needs { http.Client } fails { Error } {
+    get_public("$FORTNITE_API_BASE/cosmetics/br")?
+}
+
+pub fn fetch_trello_list(list_id: str) -> str needs { http.Client } fails { Error } {
+    get_public("$TRELLO_BASE/$list_id/cards")?
+}
+
+pub fn fetch_latest_github_release() -> str needs { http.Client } fails { Error } {
+    get_public(GITHUB_RELEASES_URL)?
+}
+
+pub fn send_discord_webhook(webhook_url: str, payload_json: str) -> str needs { http.Client } fails { Error } {
+    let req = try {
+        http.ClientRequest.post(webhook_url)
+            .with_header("User-Agent", USER_AGENT)?
+            .with_header("Content-Type", "application/json")?
+            .with_json_body(payload_json)
+    } catch {
+        e => fail Error.InvalidHeader { detail: "$e" }
+    }
+    send_request(req)?
+}

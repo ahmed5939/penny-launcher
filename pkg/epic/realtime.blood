@@ -1,0 +1,114 @@
+namespace penny.epic
+
+pub const CONNECT_WS_URL: str = "wss://connect.epicgames.dev/"
+pub const XMPP_WS_URL: str = "wss://xmpp-service-prod.ol.epicgames.com"
+
+// ── Epic Connect STOMP Framing (Custom Presence) ───────────────────────────
+
+/// Builds a STOMP 1.2 `CONNECT` frame authenticated with an Epic EAS access token.
+pub fn stomp_connect_frame(access_token: str) -> str {
+    "CONNECT\naccept-version:1.2\nhost:connect.epicgames.dev\nheart-beat:30000,30000\nAuthorization:Bearer $access_token\n\n\0"
+}
+
+/// Builds a STOMP `SUBSCRIBE` frame for the launcher presence channel.
+pub fn stomp_subscribe_frame(sub_id: str, destination: str) -> str {
+    "SUBSCRIBE\nid:$sub_id\ndestination:$destination\n\n\0"
+}
+
+/// Extracts the `connection-id` header from a STOMP `CONNECTED` or `MESSAGE` frame.
+pub fn stomp_extract_connection_id(frame: str) -> Option<str> {
+    for raw in frame.lines() {
+        let line = raw.trim()
+        if line.starts_with("connection-id:") {
+            let val = line[14..].trim()
+            if !val.is_empty() { return .Some(val) }
+        }
+        if line.starts_with("X-Epic-Connection-Id:") {
+            let val = line[21..].trim()
+            if !val.is_empty() { return .Some(val) }
+        }
+    }
+    .None
+}
+
+// ── Epic XMPP Framing (Mission Watcher) ────────────────────────────────────
+
+/// Builds an XMPP WebSocket `<open>` frame for Epic's production domain.
+pub fn xmpp_open_frame() -> str {
+    "<open xmlns=\"urn:ietf:params:xml:ns:xmpp-framing\" to=\"prod.ol.epicgames.com\" version=\"1.0\"/>"
+}
+
+/// Detects whether an incoming XMPP stanza carries a Fortnite party / mission event.
+pub fn xmpp_is_party_event(stanza: str) -> bool {
+    stanza.contains("com.epicgames.social.party") || stanza.contains("xmpp-admin@prod.ol.epicgames.com")
+}
+
+// ── Discord Rich Presence Local IPC Framing ────────────────────────────────
+
+pub const DISCORD_OP_HANDSHAKE: u32 = 0
+pub const DISCORD_OP_FRAME: u32 = 1
+pub const DISCORD_OP_CLOSE: u32 = 2
+pub const DISCORD_OP_PING: u32 = 3
+pub const DISCORD_OP_PONG: u32 = 4
+
+/// Encodes a Discord local IPC packet (`op: u32_le`, `len: u32_le`, UTF-8 JSON bytes).
+pub fn encode_discord_ipc_frame(op: u32, payload_json: str) -> Vec<u8> {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8 + payload_json.len())
+    out.push_u32_le(op)
+    out.push_u32_le(payload_json.len().to_u32())
+    out.push_str(payload_json)
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Decodes the 8-byte Discord IPC header `(opcode, payload_length)`.
+pub fn decode_discord_ipc_header(bytes: [u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 8 { return .None }
+    let op = bytes[0].to_u32()
+        | (bytes[1].to_u32() << 8)
+        | (bytes[2].to_u32() << 16)
+        | (bytes[3].to_u32() << 24)
+    let len = bytes[4].to_u32()
+        | (bytes[5].to_u32() << 8)
+        | (bytes[6].to_u32() << 16)
+        | (bytes[7].to_u32() << 24)
+    .Some((op, len))
+}
+
+/// Detected live Fortnite game mode from tailing `FortniteGame.log` (zero injection!).
+@derive(Eq, Show)
+pub enum GameActivity {
+    InLauncher
+    SaveTheWorld { zone: str }
+    BattleRoyale
+    CreativeIsland { code: str }
+}
+
+pub fn GameActivity.describe(a: GameActivity) -> str {
+    match a {
+        .InLauncher => "In Penny Launcher"
+        .SaveTheWorld { zone } => if zone.is_empty() { "Playing Save the World" } else { "Save the World — $zone" }
+        .BattleRoyale => "Playing Battle Royale"
+        .CreativeIsland { code } => "Playing Island $code"
+    }
+}
+
+/// Parses a line from `FortniteGame.log` to detect STW, Battle Royale, or Creative activity.
+pub fn parse_fortnite_log_line(line: str) -> Option<GameActivity> {
+    if line.contains("Zone_Outpost_Stonewood") { return .Some(.SaveTheWorld { zone: "Stonewood" }) }
+    if line.contains("Zone_Outpost_Plankerton") { return .Some(.SaveTheWorld { zone: "Plankerton" }) }
+    if line.contains("Zone_Outpost_CannyValley") { return .Some(.SaveTheWorld { zone: "Canny Valley" }) }
+    if line.contains("Zone_Outpost_TwinePeaks") { return .Some(.SaveTheWorld { zone: "Twine Peaks" }) }
+    if line.contains("Fortnite_PVE") || line.contains("Campaign") { return .Some(.SaveTheWorld { zone: "" }) }
+    if line.contains("Athena_Terrain") || line.contains("Playlist_DefaultSolo") || line.contains("Playlist_DefaultSquad") {
+        return .Some(.BattleRoyale)
+    }
+    if (try line.find("Mnemonic=")) is .Ok(idx) {
+        let rest = line[idx + 9..]
+        let end = rest.find(" ") ?? rest.len()
+        let code = rest[..end].trim()
+        if !code.is_empty() {
+            return .Some(.CreativeIsland { code })
+        }
+    }
+    .None
+}

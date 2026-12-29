@@ -1,0 +1,186 @@
+namespace penny.epic
+
+/// OAuth access token response from Epic Games.
+@derive(Eq, Show, std.Json)
+pub struct OAuthToken {
+    pub access_token: str
+    pub expires_in: u64 = 0
+    pub expires_at: str = ""
+    pub token_type: str = "bearer"
+    pub account_id: str = ""
+    @std.Json(rename: "displayName")
+    pub display_name: str = ""
+    pub client_id: str = ""
+}
+
+/// Exchange code generated from an active access token.
+@derive(Eq, Show, std.Json)
+pub struct ExchangeCode {
+    pub code: str
+    @std.Json(rename: "expiresInSeconds")
+    pub expires_in_seconds: u64 = 300
+}
+
+/// Quick Login (Nintendo Switch device code grant) challenge payload.
+@derive(Eq, Show, std.Json)
+pub struct DeviceCodeChallenge {
+    pub device_code: str
+    pub user_code: str
+    pub verification_uri: str
+    pub verification_uri_complete: str = ""
+    pub expires_in: u64 = 600
+    pub interval: u64 = 10
+}
+
+/// Device Auth credential pair created on Epic's account service.
+@derive(Eq, Show, std.Json)
+pub struct CreatedDeviceAuth {
+    @std.Json(rename: "accountId")
+    pub account_id: str
+    @std.Json(rename: "deviceId")
+    pub device_id: str
+    pub secret: str
+}
+
+/// Decodes a JSON response payload into `T`, mapping parse errors into `Error.Decode`.
+pub fn decode_json<T: std.Json>(body: str) -> T fails { Error } {
+    try {
+        std.json.decode<T>(body)?
+    } catch {
+        e => fail Error.Decode { detail: "$e" }
+    }
+}
+
+/// Exchanges a web authorization code for an access token.
+pub fn token_from_auth_code(code: str) -> OAuthToken needs { http.Client } fails { Error } {
+    let client = android_client()
+    let body = post_form_basic(
+        "$OAUTH_BASE/token",
+        client.basic_auth,
+        "grant_type=authorization_code&code=${form_value(code)}",
+    )?
+    decode_json<OAuthToken>(body)?
+}
+
+/// Exchanges an Epic exchange code for an access token.
+pub fn token_from_exchange_code(code: str, client: OAuthClient) -> OAuthToken needs { http.Client } fails { Error } {
+    let body = post_form_basic(
+        "$OAUTH_BASE/token",
+        client.basic_auth,
+        "grant_type=exchange_code&exchange_code=${form_value(code)}",
+    )?
+    decode_json<OAuthToken>(body)?
+}
+
+/// Authenticates using saved Device Auth credentials (`account_id`, `device_id`, `secret`).
+pub fn token_from_device_auth(creds: penny.domain.DeviceCredentials) -> OAuthToken needs { http.Client } fails { Error } {
+    let client = android_client()
+    let form = "grant_type=device_auth&account_id=${form_value(creds.account_id)}&device_id=${form_value(creds.device_id)}&secret=${form_value(creds.secret)}&token_type=eg1"
+    let body = post_form_basic("$OAUTH_BASE/token", client.basic_auth, form)?
+    decode_json<OAuthToken>(body)?
+}
+
+/// Acquires a client-credentials bootstrap token (used for Quick Login & public endpoints).
+pub fn token_client_credentials(client: OAuthClient) -> OAuthToken needs { http.Client } fails { Error } {
+    let body = post_form_basic("$OAUTH_BASE/token", client.basic_auth, "grant_type=client_credentials")?
+    decode_json<OAuthToken>(body)?
+}
+
+/// Generates a one-time exchange code for launching Fortnite or opening Epic web settings.
+pub fn create_exchange_code(access_token: str) -> ExchangeCode needs { http.Client } fails { Error } {
+    let body = get_bearer("$OAUTH_BASE/exchange", access_token)?
+    decode_json<ExchangeCode>(body)?
+}
+
+/// Generates an exchange code from the Quick Login token, which only the prod03 host accepts.
+pub fn create_quick_login_exchange(access_token: str) -> ExchangeCode needs { http.Client } fails { Error } {
+    let body = get_bearer("$OAUTH_PROD03_BASE/exchange", access_token)?
+    decode_json<ExchangeCode>(body)?
+}
+
+/// Starts the Nintendo Switch device-code Quick Login flow on `prod03`.
+pub fn start_quick_login(bootstrap_token: str) -> DeviceCodeChallenge needs { http.Client } fails { Error } {
+    let body = post_form_bearer("$OAUTH_PROD03_BASE/deviceAuthorization", bootstrap_token, "")?
+    decode_json<DeviceCodeChallenge>(body)?
+}
+
+/// Polls a Quick Login device code until the user approves it in their browser.
+pub fn poll_quick_login(device_code: str) -> OAuthToken needs { http.Client } fails { Error } {
+    let sw = switch_quick_login_client()
+    let body = post_form_basic(
+        "$OAUTH_PROD03_BASE/token",
+        sw.basic_auth,
+        "grant_type=device_code&device_code=${form_value(device_code)}",
+    )?
+    decode_json<OAuthToken>(body)?
+}
+
+/// Creates persistent Device Auth credentials for an authenticated account.
+pub fn create_device_auth(access_token: str, account_id: str) -> CreatedDeviceAuth needs { http.Client } fails { Error } {
+    let body = post_json_bearer("$ACCOUNT_BASE/$account_id/deviceAuth", access_token, "{}")?
+    decode_json<CreatedDeviceAuth>(body)?
+}
+
+/// Verifies whether an access token is still active.
+pub fn verify_token(access_token: str) -> OAuthToken needs { http.Client } fails { Error } {
+    let body = get_bearer("$OAUTH_BASE/verify", access_token)?
+    decode_json<OAuthToken>(body)?
+}
+
+/// Revokes an active OAuth session token.
+pub fn kill_session(access_token: str) needs { http.Client } fails { Error } {
+    let _ = delete_bearer("$OAUTH_BASE/sessions/kill/$access_token", access_token)?
+}
+
+/// Cached OAuth token entry with expiry timestamp in epoch milliseconds.
+@derive(Eq, Show)
+pub struct CachedToken {
+    pub access_token: str
+    pub account_id: str
+    pub expires_at_ms: u64
+}
+
+/// In-memory OAuth token cache avoiding redundant auth roundtrips.
+pub struct TokenCache {
+    priv entries: Map<str, CachedToken>
+}
+
+pub fn TokenCache.new() -> TokenCache {
+    TokenCache { entries: Map.new() }
+}
+
+pub fn TokenCache.put(mut cache: TokenCache, move account_id: str, move access_token: str, expires_at_ms: u64) {
+    let key = account_id.clone()
+    cache.entries.insert(move key, CachedToken { access_token, account_id, expires_at_ms })
+}
+
+/// Returns a cached token if at least `skew_ms` remains before expiration.
+pub fn TokenCache.get_valid(cache: TokenCache, account_id: str, now_ms: u64, skew_ms: u64) -> Option<str> {
+    if cache.entries.get_view(account_id) is .Some(entry) {
+        if entry.expires_at_ms > now_ms + skew_ms {
+            return .Some(entry.access_token.clone())
+        }
+    }
+    .None
+}
+
+pub fn TokenCache.invalidate(mut cache: TokenCache, account_id: str) {
+    let _ = cache.entries.remove(account_id)
+}
+
+/// Percent-encodes `raw` for a form body, so a pasted code can never add a field of its own.
+pub fn form_value(raw: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(raw) {
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b == '~'
+        if plain {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex.byte((b >> 4).to_u64()))
+            out.push_byte(hex.byte((b & 15u8).to_u64()))
+        }
+    }
+    out.to_str() ?? ""
+}

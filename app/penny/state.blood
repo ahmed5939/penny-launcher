@@ -1,0 +1,1319 @@
+namespace penny
+
+/// Native window identifiers managed by `ui.app.Runner`.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum WinId {
+    Main
+    Overlay
+}
+
+/// Sub-tab selection inside the Account Hub screen.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum AccountHubTab {
+    Overview
+    Stats
+    Rewind
+}
+
+/// Every interactive message handled by Penny's native UI loop.
+@derive(Eq, Show)
+pub enum Msg {
+    // Navigation & shell
+    Navigate(penny.domain.Route)
+    SelectArea(penny.domain.Area)
+    ToggleSidebar
+    ToggleFriendsDrawer
+    ToggleOverlay
+    OpenPalette
+    ClosePalette
+    PaletteQuery(str)
+    RefreshCurrent
+    DismissToast
+    Quit
+
+    // Accounts & Sign-in forms
+    SelectAccount(str)
+    ToggleScopedAccount(str)
+    SelectAuthMethod(penny.domain.AuthMethod)
+    BringOverOldAccounts
+    SetAuthCodeInput(str)
+    SetExchangeCodeInput(str)
+    SetDeviceAccountIdInput(str)
+    SetDeviceIdInput(str)
+    SetDeviceSecretInput(str)
+    SetImportPathInput(str)
+    SetCustomNameInput(str)
+    ApplyCustomName
+    LinkAccountSubmit
+    /// Asks Epic whether the open Quick Login was approved.
+    CheckQuickLogin
+    ReopenSignInPage
+    CancelSignIn
+    /// Wakes the window so finished background work is picked up.
+    CheckInbox
+    ArmRemoveAccount
+    ConfirmRemoveAccount
+
+    // Missions & Home
+    SetAlertFilter(penny.domain.AlertFilterKind)
+    SetAlertZoneFilter(Option<penny.domain.ZoneId>)
+    SetAlertSearch(str)
+    ToggleHideCompleted
+    ToggleGroupOnly
+    ToggleMissionDone(str)
+    LaunchGame
+
+    // STW vaults, filters, pagination & actions
+    SetVaultSearch(str)
+    SetVaultRarity(Option<penny.domain.Rarity>)
+    ToggleVaultFavOnly
+    VaultPrevPage
+    VaultNextPage
+    SelectItem(str)
+    ArmRecycleItem
+    ConfirmRecycleItem
+    UpgradeSelectedItem
+    EvolveSelectedItem
+    TransferSelectedItem
+
+    // Survivor squads, loadouts, quests, sixth perks, codex, outpost, shop, llamas
+    SetAutoFillGoal(penny.domain.AutoFillGoal)
+    RunSquadAutoFill
+    SaveCurrentLineup
+    LoadSavedLineup(str)
+    SelectLoadout(u8)
+    RerollDailyQuest(str)
+    SetSixthPerkSearch(str)
+    SixthPerkPrevPage
+    SixthPerkNextPage
+    SetCodexSearch(str)
+    CodexPrevPage
+    CodexNextPage
+    SelectOutpostZone(penny.domain.ZoneId)
+    OutpostZoomIn
+    OutpostZoomOut
+    OutpostRotate
+    OutpostToggleIso
+    OutpostToggleLayer(u8)
+    SetOpenLlamaCeiling(penny.domain.RecycleCeiling)
+    OpenOwnedLlamas
+    ConsumeXpBoosts
+
+    // Automations
+    ToggleAutoExpeditions
+    ToggleAutoLlamas
+    SetAutoLlamaCeiling(penny.domain.RecycleCeiling)
+    ToggleDailyReroll
+    BumpMinVbucks
+    ToggleQuestPins
+    SetCustomPinInput(str)
+    AddCustomPin
+    ToggleMissionWatcher
+
+    // Account features
+    SetAccountHubTab(AccountHubTab)
+    NextRewindSlide
+    PrevRewindSlide
+    SetFriendsFilter(penny.domain.FriendRelation)
+    SetFriendsSearch(str)
+    SetAddFriendInput(str)
+    SendFriendRequest
+    ToggleCustomPresence
+    SetPresenceStatus(penny.domain.PresenceStatus)
+    SetPresenceMessage(str)
+    SetPresencePlaylist(str)
+    SetLockerSearch(str)
+    SetTerminalCodeInput(str)
+    SubmitTerminalCode(str)
+    SetRedeemCodeInput(str)
+    SubmitRedeemCode
+    AcceptPendingEula
+
+    // Tools & Settings
+    SetMatchmakingLookup(str)
+    AddMatchmakingTrack
+    SetIslandSearch(str)
+    ToggleIslandWatchlist(str)
+    SetInstallPathInput(str)
+    SetLaunchArgsInput(str)
+    SetIslandOverrideInput(str)
+    CycleResolutionPreset
+    SetRenderMode(penny.domain.RenderMode)
+    SetDisplayMode(penny.domain.DisplayMode)
+    CycleFpsLimit
+    ToggleVsync
+    SaveGameSettings
+    RestoreGameSettings
+    ToggleFileTweak(penny.domain.FileTweakKind)
+    ToggleAddon(str)
+    SetTheme(penny.domain.ThemeId)
+    SetColorMode(penny.domain.ColorMode)
+    SetLanguage(penny.domain.LanguageCode)
+    ToggleDiscordRpc
+    ToggleAnimate
+    /// One step of the embers on Home.
+    DriftEmbers
+    /// Looks for pictures the background workers have finished.
+    CheckArt
+    WindowFocus(bool)
+    ToggleMenuSection(u8)
+}
+
+/// Full reactive state of the Penny native desktop application.
+/// Where an account sign-in stands.
+@derive(Eq, Show)
+pub enum SignInStep {
+    Idle
+    /// Talking to Epic; nothing for the player to do.
+    Working
+    /// Waiting for approval in the browser.
+    WaitingForBrowser { login: penny.epic.QuickLogin }
+    Failed { reason: str }
+}
+
+/// Which parts of the account on screen have arrived from Epic.
+@derive(Copy, Eq, Show)
+pub struct LoadedParts {
+    pub stw: bool = false
+    pub wallet: bool = false
+    pub missions: bool = false
+    pub shop: bool = false
+    pub friends: bool = false
+    pub br_stats: bool = false
+}
+
+pub struct AppState {
+    /// Showing made-up data, where every button may play along.
+    pub sample: bool = false
+    // Background work
+    pub sign_in: SignInStep = .Idle
+    /// Jobs to hand to the worker after this update.
+    pub outbox: Vec<Job> = []
+    /// Jobs handed over and not answered yet.
+    pub jobs_open: u64 = 0
+    /// A Quick Login check is on its way, so the next tick must not send another.
+    pub checking_login: bool = false
+    pub syncing: bool = false
+    pub launching: bool = false
+    pub loaded: LoadedParts = LoadedParts {}
+    /// Parts Epic did not answer for in the sync now running.
+    pub missing_parts: Vec<str> = []
+    pub completed_alert_guids: Vec<str> = []
+    /// Accounts changed and must be written to disk.
+    pub accounts_dirty: bool = false
+
+    // Runtime environment & loaded static catalogs
+    pub data_dir: str = ""
+    pub assets_root: str = "assets"
+    pub game_settings_path: str = ""
+    pub survivor_curves: Map<str, Vec<(f64, f64)>> = Map.new()
+    pub legacy_perks: Set<str> = Set.new()
+    pub current_perks: Set<str> = Set.new()
+    pub collection_book_rewards: Vec<(u64, str)> = []
+    pub catalog_item_name_count: u64 = 0
+
+    pub window_w: f32 = 1360.0
+    pub window_h: f32 = 860.0
+
+    // Pictures already on the GPU
+    pub art: ArtBook = ArtBook {}
+    /// Goes up whenever anything on screen may have changed.
+    pub revision: u64 = 1
+    /// The revision the wanted pictures were last worked out for.
+    pub art_revision: u64 = 0
+
+    /// The embers' own clock. It stops with the window's focus, so they rest where they are.
+    pub ember_ms: u64 = 0
+    pub window_focused: bool = true
+    /// False until the first page change: the opening screen appears at once, later ones fade in.
+    pub moved_page: bool = false
+
+    // Navigation & chrome
+    pub route: penny.domain.Route = .Home
+    pub sidebar_open: bool = true
+    pub friends_drawer_open: bool = false
+    pub overlay_open: bool = false
+    pub palette_open: bool = false
+    pub palette_query: str = ""
+    pub toast_message: str = ""
+    pub toast_tone: penny.domain.Tone = .Accent
+    pub last_refresh_count: u64 = 0
+
+    // Settings, accounts & sign-in form inputs
+    pub settings: penny.domain.AppSettings = penny.domain.AppSettings {}
+    pub accounts: Vec<penny.domain.Account> = []
+    pub scope: penny.domain.AccountScope = penny.domain.AccountScope {}
+    pub auth_method: penny.domain.AuthMethod = .QuickLogin
+    /// Accounts in the Electron app that are not here yet.
+    pub old_accounts_waiting: u64 = 0
+    pub settings_dirty: bool = false
+    pub auth_code_input: str = ""
+    pub exchange_code_input: str = ""
+    pub device_account_id_input: str = ""
+    pub device_id_input: str = ""
+    pub device_secret_input: str = ""
+    pub import_path_input: str = ""
+    pub custom_name_input: str = ""
+    pub remove_account_armed: bool = false
+
+    // Home & Missions
+    pub alerts: Vec<penny.domain.MissionAlert> = []
+    pub alert_filter: penny.domain.AlertFilterKind = .All
+    pub alert_zone_filter: Option<penny.domain.ZoneId> = .None
+    pub alert_search: str = ""
+    pub hide_completed_alerts: bool = false
+    pub group_only_alerts: bool = false
+    pub news: Vec<penny.domain.NewsEntry> = []
+    pub launch_status: str = "Ready to launch"
+
+    // STW data & interactive vault state
+    pub commander: penny.domain.CommanderProfile = penny.domain.CommanderProfile {
+        account_id: "commander-1"
+        display_name: "PowerBASE_Penny"
+        commander_level: 310
+        power_level: 145.28
+        collection_book_level: 612
+        ventures_level: 50
+        founder_tier: "Ultimate Founder"
+        fort: penny.domain.Fort { fortitude: 3509, offense: 3512, resistance: 3504, tech: 3515 }
+        research: penny.domain.ResearchLevels { fortitude: 120, offense: 120, resistance: 120, tech: 120 }
+        active_hero_name: "Power B.A.S.E. Penny"
+        active_hero_rarity: .Legendary
+    }
+    pub items: Vec<penny.domain.StwItem> = []
+    pub vault_search: str = ""
+    pub vault_min_rarity: Option<penny.domain.Rarity> = .None
+    pub vault_fav_only: bool = false
+    pub vault_page: u64 = 0
+    pub selected_item_id: str = ""
+    pub recycle_armed: bool = false
+    pub survivors: Vec<penny.domain.Survivor> = []
+    pub auto_fill_goal: penny.domain.AutoFillGoal = .MaxPower
+    pub squad_assignments: Vec<penny.domain.SquadAssignment> = []
+    pub last_squad_diff: Option<penny.domain.SquadDiff> = .None
+    pub saved_lineups: Vec<penny.domain.SquadLineup> = []
+    pub loadouts: Vec<penny.domain.HeroLoadout> = []
+    pub quests: Vec<penny.domain.QuestEntry> = []
+    pub collection_book: penny.domain.CollectionBookSummary = penny.domain.CollectionBookSummary {
+        level: 612
+        total_slots: 1240
+        slotted_count: 982
+        slottable_duplicates: 14
+        next_reward_level: 620
+        next_reward_label: "Legendary Flux × 100"
+    }
+    pub slotted_templates: Set<str> = Set.new()
+    pub sixth_perks: Vec<penny.domain.SixthPerkEntry> = []
+    pub sixth_perk_search: str = ""
+    pub sixth_perk_page: u64 = 0
+    pub codex: Vec<penny.domain.CodexEntry> = []
+    pub codex_search: str = ""
+    pub codex_page: u64 = 0
+    pub ventures: penny.domain.VenturesProgress = penny.domain.VenturesProgress {
+        season_name: "Flannel Falls"
+        level: 44
+        max_level: 50
+        power_level: 124
+        xp_current: 1_840_000
+        xp_next: 2_320_000
+        next_reward: "Weapon Supercharger × 1"
+    }
+    pub xp_boost_plan: penny.domain.XpBoostPlan = penny.domain.calculate_xp_boosts(4_200_000, 12_000_000, 863_560, 142, 68)
+    pub outpost_zone: penny.domain.ZoneId = .TwinePeaks
+    pub outpost_camera: penny.domain.OutpostCamera = penny.domain.OutpostCamera {}
+    pub outpost_layers: penny.domain.OutpostLayers = penny.domain.OutpostLayers {}
+    pub shop_offers: Vec<penny.domain.ShopOffer> = []
+    pub owned_llamas: Vec<penny.domain.OwnedLlama> = []
+    pub open_llama_ceiling: penny.domain.RecycleCeiling = .Off
+    pub leaderboards: Vec<penny.domain.LeaderboardEntry> = []
+    pub timeline: Vec<penny.domain.TimelineEvent> = []
+
+    // Automations
+    pub expeditions: Vec<penny.domain.Expedition> = []
+    pub auto_expeditions: penny.domain.AutoExpeditionsConfig = penny.domain.AutoExpeditionsConfig {}
+    pub auto_llamas: penny.domain.AutoLlamasConfig = penny.domain.AutoLlamasConfig {}
+    pub daily_reroll: penny.domain.DailyRerollPolicy = penny.domain.DailyRerollPolicy {}
+    pub quest_pins: penny.domain.QuestPinsConfig = penny.domain.QuestPinsConfig {}
+    pub custom_pin_input: str = ""
+    pub mission_watcher: penny.domain.MissionWatcherConfig = penny.domain.MissionWatcherConfig { account_id: "" }
+    pub rewards_ledger: Vec<penny.domain.RewardLedgerEntry> = []
+
+    // Account features & form inputs
+    pub account_hub_tab: AccountHubTab = .Overview
+    pub rewind_slide_index: u64 = 0
+    pub friends: Vec<penny.domain.FriendEntry> = []
+    pub friends_filter: penny.domain.FriendRelation = .Friend
+    pub friends_search: str = ""
+    pub add_friend_input: str = ""
+    pub presence: penny.domain.CustomPresence = penny.domain.CustomPresence {
+        active: false
+        status: .Online
+        message: "Defending Homebase"
+        playlist: "Save the World"
+    }
+    pub locker_items: Vec<penny.domain.LockerItem> = []
+    pub locker_search: str = ""
+    pub terminal_codes: Vec<penny.domain.TerminalCode> = []
+    pub terminal_code_input: str = ""
+    pub terminal_results: Vec<penny.domain.TerminalCodeResult> = []
+    pub relics: Vec<penny.domain.RelicEntry> = []
+    pub library: Vec<penny.domain.LibraryTitle> = []
+    pub free_games: Vec<penny.domain.FreeGameOffer> = []
+    pub br_stats: penny.domain.BrStats = penny.domain.BrStats {
+        wins: 148
+        matches: 1_240
+        eliminations: 3_812
+        minutes_played: 42_600
+        win_rate_permille: 119
+    }
+    pub ranked: Vec<penny.domain.RankedDivision> = []
+    pub tournaments: Vec<penny.domain.TournamentEvent> = []
+    pub vbucks: penny.domain.VbucksSummary = penny.domain.VbucksSummary {
+        account_id: "commander-1"
+        total: 4_350
+        wallets: [
+            penny.domain.VbucksWallet { platform: .Shared, amount: 3_150 },
+            penny.domain.VbucksWallet { platform: .Pc, amount: 1_200 },
+        ]
+    }
+    pub gifts: penny.domain.GiftsSummary = penny.domain.GiftsSummary {
+        sent_total: 27
+        received_total: 14
+        remaining_today: 5
+        max_daily: 5
+        gifting_enabled: true
+    }
+    pub redeem_code_input: str = ""
+    pub redeem_results: Vec<penny.domain.RedeemResult> = []
+    pub eulas: Vec<penny.domain.EulaEntry> = []
+    pub history: Vec<penny.domain.HistoryEntry> = []
+
+    // Tools & Add-ons
+    pub matchmaking: Vec<penny.domain.MatchmakingTrackEntry> = []
+    pub matchmaking_lookup_input: str = ""
+    pub server_status: penny.domain.ServerStatusReport = penny.domain.ServerStatusReport {
+        overall: .Operational
+        lightswitch_up: true
+        message: "All Epic Games & Fortnite services operational"
+        updated_at: "Just now"
+        components: [
+            penny.domain.ServiceComponent { name: "Fortnite Game Services", state: .Operational },
+            penny.domain.ServiceComponent { name: "Login & OAuth", state: .Operational },
+            penny.domain.ServiceComponent { name: "Matchmaking", state: .Operational },
+            penny.domain.ServiceComponent { name: "Parties, Friends & Messaging", state: .Operational },
+            penny.domain.ServiceComponent { name: "Item Shop & MCP Profiles", state: .Operational },
+        ]
+    }
+    pub snapshots: Vec<penny.domain.WorldInfoSnapshot> = []
+    pub islands: Vec<penny.domain.CreativeIsland> = []
+    pub island_search: str = ""
+    pub game_settings: penny.domain.GameUserSettings = penny.domain.GameUserSettings {}
+    pub game_settings_backup: Option<penny.domain.GameUserSettings> = .None
+    pub file_tweaks: Vec<penny.domain.FileTweakEntry> = []
+    pub addons: Vec<penny.domain.AddonInfo> = []
+}
+
+/// Initializes a complete, ready-to-explore `AppState`.
+pub fn AppState.initial() -> AppState {
+    let s = AppState {}
+    s.sample = true
+    s.loaded = LoadedParts { stw: true, wallet: true, missions: true, shop: true, friends: true, br_stats: true }
+    s.accounts = [
+        penny.domain.Account {
+            id: "commander-1"
+            display_name: "PowerBASE_Penny"
+            custom_name: "Main Commander"
+            power_level: 145
+            vbucks: 4350
+            founder: true
+            tags: ["Founder", "Main"]
+            order: 0
+        },
+        penny.domain.Account {
+            id: "commander-2"
+            display_name: "Kyle_Constructor"
+            custom_name: "Endurance Alt"
+            power_level: 131
+            vbucks: 1850
+            founder: true
+            tags: ["Alt", "Endurance"]
+            order: 1
+        },
+    ]
+    s.scope.select_primary("commander-1")
+
+    s.alerts = [
+        penny.domain.MissionAlert {
+            alert_guid: "alert-vb-1"
+            mission_guid: "m-1"
+            zone: .TwinePeaks
+            power_level: 140
+            mission_type: "Ride the Lightning"
+            is_group: false
+            vbucks: 40
+            modifiers: ["Nature Storm", "Metal Corrosion", "Frenzied Deathburst"]
+            rewards: [
+                penny.domain.MissionReward { item_id: "Currency:mtxgiveaway", name: "V-Bucks", quantity: 40, rarity: .Mythic },
+            ]
+        },
+        penny.domain.MissionAlert {
+            alert_guid: "alert-vb-2"
+            mission_guid: "m-2"
+            zone: .CannyValley
+            power_level: 70
+            mission_type: "Retrieve the Data"
+            vbucks: 35
+            modifiers: ["Fire Storm", "Exploding Deathbomb"]
+            rewards: [
+                penny.domain.MissionReward { item_id: "Currency:mtxgiveaway", name: "V-Bucks", quantity: 35, rarity: .Mythic },
+            ]
+        },
+        penny.domain.MissionAlert {
+            alert_guid: "alert-mythic-1"
+            mission_guid: "m-3"
+            zone: .TwinePeaks
+            power_level: 160
+            mission_type: "Fight Category 4 Storm"
+            is_group: true
+            modifiers: ["Water Storm", "Wall Weakening", "Healing Deathburst"]
+            rewards: [
+                penny.domain.MissionReward { item_id: "Worker:managerdoctor_ur_t05", name: "Mythic EMT Lead", quantity: 1, rarity: .Mythic },
+                penny.domain.MissionReward { item_id: "reagent_alteration_upgrade_sr", name: "Legendary Perk-Up", quantity: 345, rarity: .Legendary },
+            ]
+        },
+        penny.domain.MissionAlert {
+            alert_guid: "alert-surv-1"
+            mission_guid: "m-4"
+            zone: .Plankerton
+            power_level: 40
+            mission_type: "Repair the Shelter"
+            modifiers: ["Quickened"]
+            rewards: [
+                penny.domain.MissionReward { item_id: "Worker:workerbasic_sr_t01", name: "Legendary Survivor", quantity: 1, rarity: .Legendary },
+            ]
+        },
+        penny.domain.MissionAlert {
+            alert_guid: "alert-vent-1"
+            mission_guid: "m-5"
+            zone: .Ventures
+            power_level: 140
+            mission_type: "Evacuate the Shelter"
+            is_group: true
+            modifiers: ["Ventures Supercharged", "Smoke Screens"]
+            rewards: [
+                penny.domain.MissionReward { item_id: "reagent_alteration_upgrade_sr", name: "Legendary Perk-Up", quantity: 260, rarity: .Legendary },
+            ]
+        },
+    ]
+
+    s.news = [
+        penny.domain.NewsEntry {
+            title: "Flannel Falls Ventures Season"
+            body: "Superchargers, weapon vouchers, and seasonal modifier rotations are active across all zones."
+            tag: "Save the World"
+        },
+    ]
+
+    s.items = [
+        penny.domain.StwItem {
+            id: "hero-1", template_id: "Hero:hid_constructor_penny_sr_t05", name: "Power B.A.S.E. Penny"
+            kind: .Hero, rarity: .Legendary, tier: 5, level: 50, power_level: 130, favourite: true
+        },
+        penny.domain.StwItem {
+            id: "hero-2", template_id: "Hero:hid_ninja_farrah_sr_t05", name: "Stoneheart Farrah"
+            kind: .Hero, rarity: .Legendary, tier: 5, level: 50, power_level: 144, favourite: true
+        },
+        penny.domain.StwItem {
+            id: "schem-1", template_id: "Schematic:sid_xenon_bow_sr_t05", name: "Xenon Bow"
+            kind: .Schematic, rarity: .Legendary, tier: 5, level: 50, power_level: 144, favourite: true, element: .Some(.Energy)
+            perks: [
+                penny.domain.PerkSlot { index: 0, name: "Crit Rating", rarity: .Legendary },
+                penny.domain.PerkSlot { index: 1, name: "Crit Damage", rarity: .Legendary },
+                penny.domain.PerkSlot { index: 2, name: "Fire Rate", rarity: .Legendary },
+                penny.domain.PerkSlot { index: 3, name: "Reload Speed", rarity: .Legendary },
+                penny.domain.PerkSlot { index: 4, name: "Affliction (6s)", rarity: .Legendary, is_sixth_perk: true },
+            ]
+        },
+        penny.domain.StwItem {
+            id: "schem-2", template_id: "Schematic:sid_plasmatic_discharger_sr_t04", name: "Plasmatic Discharger"
+            kind: .Schematic, rarity: .Legendary, tier: 4, level: 40, power_level: 106, favourite: false, element: .Some(.Energy)
+            perks: [
+                penny.domain.PerkSlot { index: 0, name: "Damage to Mist Monsters", rarity: .Epic },
+                penny.domain.PerkSlot { index: 1, name: "Damage to Slowed & Snared", rarity: .Legendary },
+            ]
+        },
+        penny.domain.StwItem {
+            id: "schem-3", template_id: "Schematic:sid_ceiling_electric_field_sr_t05", name: "Ceiling Electric Field"
+            kind: .Trap, rarity: .Legendary, tier: 5, level: 50, power_level: 144, favourite: true, element: .Some(.Energy)
+        },
+        penny.domain.StwItem {
+            id: "def-1", template_id: "Defender:did_sniper_sr_t05", name: "Val (Sniper Defender)"
+            kind: .Defender, rarity: .Legendary, tier: 5, level: 50, power_level: 130, favourite: true
+            perks: [
+                penny.domain.PerkSlot { index: 0, name: "Crit Rating +15%", rarity: .Legendary },
+                penny.domain.PerkSlot { index: 1, name: "Crit Damage +54%", rarity: .Legendary },
+                penny.domain.PerkSlot { index: 2, name: "Sniper Damage +15%", rarity: .Legendary },
+            ]
+        },
+        penny.domain.StwItem {
+            id: "bp-1", template_id: "Weapon:wid_gravedigger_legacy", name: "Grave Digger (Legacy)"
+            kind: .Weapon, rarity: .Legendary, tier: 5, level: 50, power_level: 130, in_storage: false, element: .Some(.Fire)
+            perks: [
+                penny.domain.PerkSlot { index: 0, name: "Fire Element", rarity: .Legendary, is_legacy: true },
+                penny.domain.PerkSlot { index: 1, name: "Water Element", rarity: .Legendary, is_legacy: true },
+            ]
+        },
+        penny.domain.StwItem {
+            id: "bp-2", template_id: "Resource:brightcore_ore", name: "Brightcore Ore"
+            kind: .Resource, rarity: .Legendary, tier: 5, level: 1, power_level: 130, quantity: 999, in_storage: true
+        },
+    ]
+    s.selected_item_id = "schem-2"
+
+    s.survivors = [
+        penny.domain.Survivor {
+            item_id: "surv-lead-1", name: "Dr. Kingsly", template_id: "Worker:managerdoctor_sr_kingsly_t05"
+            is_lead: true, rarity: .Mythic, tier: 5, level: 50, rating: 135, personality: "Analytical", synergy: "Homebase.Manager.IsDoctor"
+        },
+        penny.domain.Survivor {
+            item_id: "surv-lead-2", name: "Ramsie", template_id: "Worker:managersoldier_sr_ramsie_t05"
+            is_lead: true, rarity: .Mythic, tier: 5, level: 50, rating: 135, personality: "Competitive", synergy: "Homebase.Manager.IsSoldier"
+        },
+        penny.domain.Survivor {
+            item_id: "surv-sup-1", name: "Karolina", template_id: "Worker:worker_karolina_ur_t05"
+            is_lead: false, rarity: .Mythic, tier: 5, level: 50, rating: 138, personality: "Analytical", set_bonus: "Trap Durability"
+        },
+        penny.domain.Survivor {
+            item_id: "surv-sup-2", name: "Joel", template_id: "Worker:worker_joel_ur_t05"
+            is_lead: false, rarity: .Mythic, tier: 5, level: 50, rating: 138, personality: "Competitive", set_bonus: "Trap Durability"
+        },
+    ]
+    s.squad_assignments = penny.domain.auto_fill_squads_with_goal(s.survivors, .MaxPower)
+
+    s.loadouts = [
+        penny.domain.HeroLoadout {
+            index: 1, name: "AFK Endurance Constructor", commander: "Power B.A.S.E. Knox", team_perk: "Supercharged Traps"
+            support: ["B.A.S.E. Kyle", "Mega B.A.S.E. Kyle", "Machinist Harper", "Thunder Thora", "Electro-pulse Penny"]
+            gadgets: ["Banner", "Slow Field"], active: true
+        },
+        penny.domain.HeroLoadout {
+            index: 2, name: "Xenon Bow Farrah", commander: "Stoneheart Farrah", team_perk: "Totally Rockin' Out"
+            support: ["Rabbit Raider Jonesy", "Redline Ramirez", "Breakbeat Wildcat", "Main Stage Quinn", "Skull Ranger Ramirez"]
+            gadgets: ["Adrenaline Rush", "Hover Turret"], active: false
+        },
+    ]
+
+    s.quests = [
+        penny.domain.QuestEntry {
+            id: "dq-1", template_id: "Quest:daily_destroy_gnomes", title: "Daily Destroy (Garden Gnomes)"
+            category: "Daily", progress: 1, target: 3, vbucks_reward: 80, is_daily: true, pinned: true
+        },
+        penny.domain.QuestEntry {
+            id: "dq-2", template_id: "Quest:daily_mission_specialist_twine", title: "Mission Specialist (Twine Peaks)"
+            category: "Daily", progress: 2, target: 3, vbucks_reward: 130, is_daily: true, pinned: true
+        },
+        penny.domain.QuestEntry {
+            id: "wk-1", template_id: "Quest:weekly_160_supercharger", title: "Weekly 160 Alert (10 Missions)"
+            category: "Weekly", progress: 7, target: 10, vbucks_reward: 0, is_daily: false, pinned: true
+        },
+    ]
+
+    s.sixth_perks = [
+        penny.domain.SixthPerkEntry { weapon_name: "Xenon Bow", weapon_set: "Neon", perk_name: "Causes affliction damage for 6 seconds", owned: true },
+        penny.domain.SixthPerkEntry { weapon_name: "Vacuum Tube Bow", weapon_set: "Vacuum Tube", perk_name: "Eliminating chains lightning to 6 nearby enemies", owned: true },
+        penny.domain.SixthPerkEntry { weapon_name: "Potshot", weapon_set: "Spy", perk_name: "Standing in place grants +11% damage up to 5 stacks", owned: false, core_reperk_needed: true },
+    ]
+
+    s.codex = [
+        penny.domain.CodexEntry { template_id: "Schematic:sid_xenon_bow", name: "Xenon Bow", kind: .Schematic, rarity: .Legendary, description: "Pierces husks and shielders with energy arrows." },
+        penny.domain.CodexEntry { template_id: "Hero:hid_base_kyle", name: "B.A.S.E. Kyle", kind: .Hero, rarity: .Legendary, description: "Increases building health affected by B.A.S.E. by 84%." },
+        penny.domain.CodexEntry { template_id: "Trap:tid_broadside", name: "Broadside", kind: .Trap, rarity: .Legendary, description: "Fires bouncing cannonballs inside trap tunnels." },
+    ]
+
+    s.shop_offers = [
+        penny.domain.ShopOffer { offer_id: "llama-free", title: "Upgrade Llama (Free)", storefront: "CardPackStorePreroll", currency: "X-Ray Tickets", price: 0, remaining: 2, rarity: .Epic, is_free: true },
+        penny.domain.ShopOffer { offer_id: "gold-flux", title: "Legendary Flux × 50", storefront: "STWRotationalEventStorefront", currency: "Gold", price: 750, remaining: 1, rarity: .Legendary },
+        penny.domain.ShopOffer { offer_id: "gold-reperk", title: "RE-PERK! × 2,000", storefront: "STWRotationalEventStorefront", currency: "Gold", price: 1000, remaining: 1, rarity: .Rare },
+    ]
+
+    s.owned_llamas = [
+        penny.domain.OwnedLlama { template_id: "CardPack:mini_reward", name: "Mini Reward Llama", count: 48, rarity: .Rare },
+        penny.domain.OwnedLlama { template_id: "CardPack:upgrade", name: "Upgrade Llama", count: 6, rarity: .Legendary },
+    ]
+
+    s.leaderboards = [
+        penny.domain.LeaderboardEntry { rank: 1, display_name: "HomebaseLegend", value: 145, category: "Power Level", secondary: "CB 1,040" },
+        penny.domain.LeaderboardEntry { rank: 2, display_name: "PowerBASE_Penny", value: 145, category: "Power Level", secondary: "CB 612" },
+        penny.domain.LeaderboardEntry { rank: 3, display_name: "TrapTunnelPro", value: 144, category: "Power Level", secondary: "CB 890" },
+    ]
+
+    s.timeline = [
+        penny.domain.TimelineEvent { id: "tl-1", title: "Flannel Falls Ventures", category: "Ventures", date_range: "Current season", status: "Active", tone: .Success },
+        penny.domain.TimelineEvent { id: "tl-2", title: "Frostnite Winter Event", category: "Event", date_range: "Next rotation", status: "Upcoming", tone: .Accent },
+        penny.domain.TimelineEvent { id: "tl-3", title: "STW Trello: Outpost trap count sync", category: "Trello", date_range: "Tracked", status: "Investigating", tone: .Warning },
+    ]
+
+    s.expeditions = [
+        penny.domain.Expedition { id: "exp-1", name: "Warcraft (Red Toolbox)", vehicle: "Truck", required_power: 685, assigned_power: 685, duration_hours: 22, reward_type: "Crafting Supplies", status: .Completed },
+        penny.domain.Expedition { id: "exp-2", name: "Freight Raid", vehicle: "Helicopter", required_power: 475, assigned_power: 420, duration_hours: 16, reward_type: "Survivors & Manuals", status: .Available },
+    ]
+
+    s.rewards_ledger = [
+        penny.domain.RewardLedgerEntry { timestamp: "Today 00:02", account_id: "commander-1", source: "Auto-Llamas", item_name: "Legendary Survivor", rarity: .Legendary, quantity: 1, recycled: false },
+        penny.domain.RewardLedgerEntry { timestamp: "Today 00:02", account_id: "commander-1", source: "Auto-Llamas", item_name: "Rare Defender", rarity: .Rare, quantity: 2, recycled: true },
+    ]
+
+    s.friends = [
+        penny.domain.FriendEntry { account_id: "f1", display_name: "Ray_Homebase", relation: .Friend, online: true, status_text: "Twine Peaks · PL 140", mutual_count: 12 },
+        penny.domain.FriendEntry { account_id: "f2", display_name: "Lars_VanDriver", relation: .Friend, online: false, status_text: "Offline", mutual_count: 8 },
+        penny.domain.FriendEntry { account_id: "f3", display_name: "Clip_Armory", relation: .Incoming, online: true, status_text: "Sent friend request", mutual_count: 3 },
+    ]
+
+    s.locker_items = [
+        penny.domain.LockerItem { id: "cid-1", name: "Penny", category: "Outfit", rarity: .Epic, favourite: true },
+        penny.domain.LockerItem { id: "cid-2", name: "Lars", category: "Outfit", rarity: .Legendary, favourite: true },
+        penny.domain.LockerItem { id: "cid-3", name: "Kyle", category: "Outfit", rarity: .Rare, favourite: false },
+        penny.domain.LockerItem { id: "pick-1", name: "Axehammer", category: "Pickaxe", rarity: .Legendary, favourite: true },
+        penny.domain.LockerItem { id: "wrap-1", name: "Storm Salutation", category: "Wrap", rarity: .Mythic, favourite: true },
+    ]
+
+    s.terminal_codes = [
+        penny.domain.TerminalCode { code: "HOMEBASE-SUPPLY", title: "Homebase Supply Drop", reward_summary: "Campaign banner & supply crate" },
+        penny.domain.TerminalCode { code: "STORM-SHIELD-01", title: "Storm Shield Calibration", reward_summary: "Profile diagnostic token" },
+    ]
+
+    s.relics = [
+        penny.domain.RelicEntry { id: "rel-1", name: "Air Sprite", rarity: .Epic, season: "Ch6 S1", owned_accounts: ["Main Commander"] },
+        penny.domain.RelicEntry { id: "rel-2", name: "Water Sprite", rarity: .Rare, season: "Ch6 S1", owned_accounts: ["Main Commander", "Endurance Alt"], recoverable: true },
+    ]
+
+    s.library = [
+        penny.domain.LibraryTitle { catalog_id: "fn", title: "Fortnite", namespace_id: "fn", installed: true, playtime_minutes: 42_600, achievements_unlocked: 38, achievements_total: 46, has_cloud_saves: true },
+        penny.domain.LibraryTitle { catalog_id: "rl", title: "Rocket League", namespace_id: "Sugar", installed: false, playtime_minutes: 1_920, achievements_unlocked: 14, achievements_total: 36, has_cloud_saves: true },
+    ]
+
+    s.free_games = [
+        penny.domain.FreeGameOffer { title: "Weekly Mystery Vault", subtitle: "Free on Epic Games Store", ends_at: "Ends Thursday", owned: false, active_now: true },
+    ]
+
+    s.ranked = [
+        penny.domain.RankedDivision { track_name: "Battle Royale", rank_label: "Elite", progress_percent: 64, peak_label: "Champion" },
+        penny.domain.RankedDivision { track_name: "Zero Build", rank_label: "Diamond III", progress_percent: 42, peak_label: "Elite" },
+    ]
+
+    s.tournaments = [
+        penny.domain.TournamentEvent { event_id: "t1", title: "Victory Cash Cup", server_region: "EU", schedule: "Saturday 18:00 UTC", points: 112, rank_percent: 8 },
+    ]
+
+    s.eulas = [
+        penny.domain.EulaEntry { key: "fn", version: 42, accepted: true, locale: "en" },
+    ]
+
+    s.history = [
+        penny.domain.HistoryEntry { timestamp: "Today 19:40", title: "Ride the Lightning (PL 140)", detail: "Twine Peaks · 4-player", reward_summary: "40 V-Bucks", zone: .Some(.TwinePeaks) },
+        penny.domain.HistoryEntry { timestamp: "Yesterday", title: "Stonewood Endurance (Wave 30)", detail: "2h 24m · Full clear", reward_summary: "576 Legendary Perk-Up", zone: .Some(.Stonewood) },
+    ]
+
+    s.matchmaking = [
+        penny.domain.MatchmakingTrackEntry { account_id: "f1", display_name: "Ray_Homebase", in_session: true, session_id: "sess-9a42", playlist: "Zone_TwinePeaks_140", zone_label: "Twine Peaks", power_level: 140 },
+    ]
+
+    s.snapshots = [
+        penny.domain.WorldInfoSnapshot { filename: "world-info-2026-12-27.json", captured_at: "Today 00:05 UTC", alert_count: 142, size_bytes: 418_920 },
+    ]
+
+    s.islands = [
+        penny.domain.CreativeIsland { code: "1234-5678-9012", title: "Homebase Aim & Build Arena", creator: "PennyCommunity", category: "Practice", concurrent_players: 4_820, peak_24h: 7_310, watchlisted: true },
+        penny.domain.CreativeIsland { code: "4421-8890-3310", title: "Zone Wars Zero Delay", creator: "StormLab", category: "Zone Wars", concurrent_players: 12_400, peak_24h: 19_850, watchlisted: false },
+    ]
+
+    s.file_tweaks = [
+        penny.domain.FileTweakEntry { kind: .Airstrike, enabled: false, backed_up: false, status: "Not applied" },
+        penny.domain.FileTweakEntry { kind: .DevBuilds, enabled: false, backed_up: false, status: "Not applied" },
+        penny.domain.FileTweakEntry { kind: .DevStairs, enabled: false, backed_up: false, status: "Not applied" },
+        penny.domain.FileTweakEntry { kind: .TrapHeight, enabled: false, backed_up: false, status: "Not applied" },
+        penny.domain.FileTweakEntry { kind: .WorkerPower, enabled: false, backed_up: false, status: "Not applied" },
+    ]
+
+    s.addons = [
+        penny.domain.AddonInfo {
+            id: "scoped-quests"
+            name: "Scoped Quests"
+            version: "1.1.0"
+            author: "Penny Examples"
+            summary: "Shows daily and weekly quest progress across every account in your scope."
+            enabled: false
+            verified: true
+            permissions: ["accounts:read", "ui"]
+        },
+    ]
+
+    s
+}
+
+/// Returns the currently active primary account, if any.
+pub fn AppState.primary_account(s: AppState) -> Option<penny.domain.Account> {
+    if s.scope.primary_id is .Some(pid) {
+        for a in s.accounts {
+            if a.id == pid { return .Some(a.clone()) }
+        }
+    }
+    s.accounts.get_cloned(0)
+}
+
+/// Storm Shield outpost report for the selected zone.
+pub fn AppState.current_outpost(s: AppState) -> penny.domain.OutpostReport {
+    penny.domain.OutpostReport {
+        zone: s.outpost_zone
+        build_count: match s.outpost_zone {
+            .Stonewood => 1820
+            .Plankerton => 2140
+            .CannyValley => 2490
+            _ => 2785
+        }
+        build_limit: 3000
+        trap_count: match s.outpost_zone {
+            .Stonewood => 410
+            .Plankerton => 520
+            .CannyValley => 610
+            _ => 740
+        }
+        amplifier_count: match s.outpost_zone {
+            .Stonewood => 4
+            .Plankerton => 5
+            .CannyValley => 6
+            _ => 10
+        }
+        endurance_wave_record: 30
+        pieces: [
+            penny.domain.OutpostPiece { x: 0, y: 0, z: 0, kind: .Homebase },
+            penny.domain.OutpostPiece { x: -8, y: -4, z: 0, kind: .Amplifier },
+            penny.domain.OutpostPiece { x: 8, y: -3, z: 0, kind: .Amplifier },
+            penny.domain.OutpostPiece { x: -6, y: 5, z: 0, kind: .Amplifier },
+            penny.domain.OutpostPiece { x: 7, y: 6, z: 0, kind: .Amplifier },
+            penny.domain.OutpostPiece { x: -3, y: -2, z: 0, kind: .Wall },
+            penny.domain.OutpostPiece { x: 3, y: -2, z: 0, kind: .Wall },
+            penny.domain.OutpostPiece { x: -2, y: 0, z: 0, kind: .Floor },
+            penny.domain.OutpostPiece { x: 2, y: 0, z: 0, kind: .Stair },
+            penny.domain.OutpostPiece { x: 0, y: 2, z: 1, kind: .Roof },
+            penny.domain.OutpostPiece { x: -4, y: 2, z: 0, kind: .Trap },
+            penny.domain.OutpostPiece { x: 4, y: 2, z: 0, kind: .Trap },
+            penny.domain.OutpostPiece { x: 0, y: -5, z: 0, kind: .Trap },
+            penny.domain.OutpostPiece { x: 0, y: 5, z: 0, kind: .Trap },
+        ]
+    }
+}
+
+priv fn notify(mut s: AppState, tone: penny.domain.Tone, move message: str) {
+    s.toast_tone = tone
+    s.toast_message = move message
+}
+
+/// Buttons that would change the account, the game or an automation but do not reach Epic or the
+/// disk yet. Outside the sample data they must never claim to have done something.
+fn is_not_connected(msg: Msg) -> bool {
+    match msg {
+        .ArmRecycleItem | .ConfirmRecycleItem | .UpgradeSelectedItem | .EvolveSelectedItem | .TransferSelectedItem
+        | .SelectLoadout(_) | .RerollDailyQuest(_) | .OpenOwnedLlamas | .ConsumeXpBoosts
+        | .ToggleAutoExpeditions | .ToggleAutoLlamas | .ToggleDailyReroll | .ToggleQuestPins | .AddCustomPin | .ToggleMissionWatcher
+        | .SendFriendRequest | .ToggleCustomPresence | .SubmitTerminalCode(_) | .SubmitRedeemCode | .AcceptPendingEula
+        | .AddMatchmakingTrack | .SaveGameSettings | .RestoreGameSettings | .ToggleFileTweak(_) | .ToggleAddon(_) => true
+        _ => false
+    }
+}
+
+/// Pure deterministic UI state reducer invoked by Blood's native event loop.
+pub fn update(mut s: AppState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    if !(msg is .DriftEmbers) && !(msg is .CheckArt) { s.revision += 1 }
+    if !s.sample && is_not_connected(msg) {
+        notify(mut s, .Warning, "This does not work in the alpha yet. Nothing was changed.")
+        return
+    }
+    match move msg {
+        .Navigate(route) => {
+            s.route = route
+            s.moved_page = true
+            s.palette_open = false
+            s.recycle_armed = false
+            s.remove_account_armed = false
+            s.vault_page = 0
+        }
+        .SelectArea(area) => {
+            s.moved_page = true
+            s.route = penny.domain.area_landing(area, !s.accounts.is_empty())
+            s.recycle_armed = false
+            s.remove_account_armed = false
+            s.vault_page = 0
+        }
+        .ToggleSidebar => s.sidebar_open = !s.sidebar_open
+        .ToggleFriendsDrawer => s.friends_drawer_open = !s.friends_drawer_open
+        .ToggleOverlay => {
+            s.overlay_open = !s.overlay_open
+            notify(mut s, .Accent, if s.overlay_open { "Quest overlay shown (Ctrl+Shift+Q)" } else { "Quest overlay hidden" })
+        }
+        .OpenPalette => {
+            s.palette_open = true
+            s.palette_query = ""
+        }
+        .ClosePalette => s.palette_open = false
+        .PaletteQuery(q) => s.palette_query = move q
+        .RefreshCurrent => {
+            if s.primary_account().is_none() {
+                notify(mut s, .Accent, "Sign in to load your account")
+            } else if !s.syncing {
+                request_sync(mut s)
+            }
+        }
+        .DismissToast => s.toast_message = ""
+        .Quit => cmds.quit()
+
+        .SelectAccount(id) => {
+            if s.scope.primary_id == .Some(id.clone()) { return }
+            s.scope.select_primary(id)
+            s.recycle_armed = false
+            s.remove_account_armed = false
+            s.vault_page = 0
+            clear_account_data(mut s)
+            request_sync(mut s)
+        }
+        .ToggleScopedAccount(id) => {
+            s.scope.toggle_member(id)
+            notify(mut s, .Accent, "Scope updated (${s.scope.scoped_count()} selected)")
+        }
+        .SelectAuthMethod(m) => {
+            s.auth_method = m
+            if s.sign_in is .Failed { .. } { s.sign_in = .Idle }
+        }
+        .BringOverOldAccounts => {
+            s.route = .AddAccount
+            s.auth_method = .LegacyImport
+            submit_sign_in(mut s)
+        }
+        .SetAuthCodeInput(v) => s.auth_code_input = move v
+        .SetExchangeCodeInput(v) => s.exchange_code_input = move v
+        .SetDeviceAccountIdInput(v) => s.device_account_id_input = move v
+        .SetDeviceIdInput(v) => s.device_id_input = move v
+        .SetDeviceSecretInput(v) => s.device_secret_input = move v
+        .SetImportPathInput(v) => s.import_path_input = move v
+        .SetCustomNameInput(v) => s.custom_name_input = move v
+        .ApplyCustomName => {
+            let alias = s.custom_name_input.trim()
+            if s.scope.primary_id.clone() is .Some(pid) {
+                for a in mut s.accounts {
+                    if a.id == pid { a.custom_name = alias.clone() }
+                }
+                s.accounts_dirty = true
+                notify(mut s, .Success, if alias.is_empty() { "Cleared custom alias" } else { "Renamed account to '$alias'" })
+            }
+        }
+        .LinkAccountSubmit => submit_sign_in(mut s)
+        .CheckQuickLogin => {
+            if s.sign_in is .WaitingForBrowser { login } && !s.checking_login {
+                s.checking_login = true
+                s.outbox.push(.CheckQuickLogin { device_code: login.device_code.clone() })
+            }
+        }
+        .ReopenSignInPage => {
+            if s.sign_in is .WaitingForBrowser { login } { s.outbox.push(.OpenPage { url: login.url.clone() }) }
+        }
+        .CancelSignIn => s.sign_in = .Idle
+        .CheckInbox => {}
+        .ArmRemoveAccount => s.remove_account_armed = true
+        .ConfirmRemoveAccount => {
+            s.remove_account_armed = false
+            let pid_opt = s.scope.primary_id.clone()
+            if pid_opt is .Some(pid) {
+                let kept: Vec<penny.domain.Account> = []
+                for a in s.accounts {
+                    if a.id != pid { kept.push(a.clone()) }
+                }
+                s.accounts = move kept
+                s.scope.toggle_member(move pid)
+                s.accounts_dirty = true
+                clear_account_data(mut s)
+                if s.accounts.get_cloned(0) is .Some(next) {
+                    s.scope.select_primary(next.id)
+                    request_sync(mut s)
+                }
+                notify(mut s, .Accent, "Account removed from this computer")
+            }
+        }
+
+        .SetAlertFilter(f) => s.alert_filter = f
+        .SetAlertZoneFilter(z) => s.alert_zone_filter = z
+        .SetAlertSearch(q) => s.alert_search = move q
+        .ToggleHideCompleted => s.hide_completed_alerts = !s.hide_completed_alerts
+        .ToggleGroupOnly => s.group_only_alerts = !s.group_only_alerts
+        .ToggleMissionDone(guid) => {
+            for a in mut s.alerts {
+                if a.alert_guid == guid { a.completed = !a.completed }
+            }
+        }
+        .LaunchGame => {
+            if s.launching { return }
+            if s.primary_account() is .Some(account) {
+                s.launching = true
+                s.outbox.push(.Launch { account, launch: s.settings.launch.clone() })
+            } else {
+                s.route = .AddAccount
+            }
+        }
+
+        .SetVaultSearch(q) => { s.vault_search = move q; s.vault_page = 0 }
+        .SetVaultRarity(r) => { s.vault_min_rarity = r; s.vault_page = 0 }
+        .ToggleVaultFavOnly => { s.vault_fav_only = !s.vault_fav_only; s.vault_page = 0 }
+        .VaultPrevPage => { if s.vault_page > 0 { s.vault_page -= 1 } }
+        .VaultNextPage => s.vault_page += 1
+        .SelectItem(id) => {
+            s.selected_item_id = move id
+            s.recycle_armed = false
+        }
+        .ArmRecycleItem => s.recycle_armed = true
+        .ConfirmRecycleItem => {
+            s.recycle_armed = false
+            let target = s.selected_item_id.clone()
+            let kept: Vec<penny.domain.StwItem> = []
+            for it in s.items {
+                if it.id != target { kept.push(it.clone()) }
+            }
+            s.items = move kept
+            s.selected_item_id = ""
+            notify(mut s, .Warning, "Item recycled")
+        }
+        .UpgradeSelectedItem => {
+            let note = ""
+            let target_id = s.selected_item_id.clone()
+            for it in mut s.items {
+                if it.id == target_id {
+                    let elig = penny.domain.item_upgrade_eligibility(it)
+                    if elig.can_level_up {
+                        it.level += 1
+                        it.power_level += 2
+                        note = "Upgraded ${it.name} to Lv.${it.level}"
+                    }
+                }
+            }
+            if !note.is_empty() { notify(mut s, .Success, move note) }
+        }
+        .EvolveSelectedItem => {
+            let note = ""
+            let target_id = s.selected_item_id.clone()
+            for it in mut s.items {
+                if it.id == target_id {
+                    let elig = penny.domain.item_upgrade_eligibility(it)
+                    if elig.can_evolve {
+                        it.tier += 1
+                        it.power_level += 12
+                        note = "Evolved ${it.name} to Tier ${it.tier}"
+                    }
+                }
+            }
+            if !note.is_empty() { notify(mut s, .Success, move note) }
+        }
+        .TransferSelectedItem => {
+            let note = ""
+            let target_id = s.selected_item_id.clone()
+            for it in mut s.items {
+                if it.id == target_id {
+                    it.in_storage = !it.in_storage
+                    let dst = if it.in_storage { "Storm Shield Storage" } else { "Backpack" }
+                    note = "Transferred ${it.name} to $dst"
+                }
+            }
+            if !note.is_empty() { notify(mut s, .Success, move note) }
+        }
+
+        .SetAutoFillGoal(goal) => s.auto_fill_goal = goal
+        .RunSquadAutoFill => {
+            let proposed = penny.domain.auto_fill_squads_with_goal(s.survivors, s.auto_fill_goal)
+            let diff = penny.domain.diff_squad_assignments(s.squad_assignments, proposed)
+            s.squad_assignments = move proposed
+            s.last_squad_diff = .Some(diff)
+            let fort = penny.domain.evaluate_squad_fort(s.squad_assignments)
+            notify(mut s, .Success, "Planned ${s.squad_assignments.len()} survivors (+${fort.total()} F.O.R.T.). Set them in the game yourself.")
+        }
+        .SaveCurrentLineup => {
+            let idx = s.saved_lineups.len() + 1
+            let fort = penny.domain.evaluate_squad_fort(s.squad_assignments)
+            s.saved_lineups.push(penny.domain.SquadLineup {
+                id: "lineup-$idx"
+                name: "Lineup #$idx (${s.auto_fill_goal})"
+                assignments: s.squad_assignments.clone()
+                total_fort: fort
+            })
+            notify(mut s, .Success, "Saved Squad Lineup #$idx")
+        }
+        .LoadSavedLineup(lid) => {
+            let loaded_name = ""
+            for lp in s.saved_lineups {
+                if lp.id == lid {
+                    s.squad_assignments = lp.assignments.clone()
+                    loaded_name = lp.name.clone()
+                }
+            }
+            if !loaded_name.is_empty() { notify(mut s, .Accent, "Loaded $loaded_name") }
+        }
+        .SelectLoadout(idx) => {
+            for l in mut s.loadouts { l.active = l.index == idx }
+            notify(mut s, .Success, "Switched active Hero Loadout #$idx")
+        }
+        .RerollDailyQuest(qid) => {
+            let rerolled = false
+            for q in mut s.quests {
+                if q.id == qid {
+                    q.title = "Daily Eliminations (Husks)"
+                    q.vbucks_reward = 90
+                    rerolled = true
+                }
+            }
+            if rerolled { notify(mut s, .Success, "Rerolled daily quest (+90 V-Bucks)") }
+        }
+        .SetSixthPerkSearch(q) => { s.sixth_perk_search = move q; s.sixth_perk_page = 0 }
+        .SixthPerkPrevPage => { if s.sixth_perk_page > 0 { s.sixth_perk_page -= 1 } }
+        .SixthPerkNextPage => s.sixth_perk_page += 1
+        .SetCodexSearch(q) => { s.codex_search = move q; s.codex_page = 0 }
+        .CodexPrevPage => { if s.codex_page > 0 { s.codex_page -= 1 } }
+        .CodexNextPage => s.codex_page += 1
+
+        .SelectOutpostZone(z) => s.outpost_zone = z
+        .OutpostZoomIn => {
+            let next = s.outpost_camera.zoom * 1.25
+            s.outpost_camera.zoom = if next > 3.0 { 3.0 } else { next }
+        }
+        .OutpostZoomOut => {
+            let next = s.outpost_camera.zoom * 0.8
+            s.outpost_camera.zoom = if next < 0.4 { 0.4 } else { next }
+        }
+        .OutpostRotate => s.outpost_camera.yaw_quarter_turns = (s.outpost_camera.yaw_quarter_turns + 1) % 4
+        .OutpostToggleIso => s.outpost_camera.isometric = !s.outpost_camera.isometric
+        .OutpostToggleLayer(bit) => {
+            match bit {
+                0 => s.outpost_layers.walls = !s.outpost_layers.walls
+                1 => s.outpost_layers.floors = !s.outpost_layers.floors
+                2 => s.outpost_layers.stairs = !s.outpost_layers.stairs
+                3 => s.outpost_layers.roofs = !s.outpost_layers.roofs
+                4 => s.outpost_layers.traps = !s.outpost_layers.traps
+                _ => s.outpost_layers.amplifiers = !s.outpost_layers.amplifiers
+            }
+        }
+        .SetOpenLlamaCeiling(c) => s.open_llama_ceiling = c
+        .OpenOwnedLlamas => {
+            let opened: u64 = 0
+            for l in mut s.owned_llamas {
+                if l.count > 0 {
+                    l.count -= 1
+                    opened += 1
+                }
+            }
+            notify(mut s, .Success, "Opened $opened llama batch(es) (recycle: ${s.open_llama_ceiling.label()})")
+        }
+        .ConsumeXpBoosts => {
+            if s.xp_boost_plan.personal_available > 0 {
+                s.xp_boost_plan.personal_available -= 1
+                s.xp_boost_plan = penny.domain.calculate_xp_boosts(
+                    s.xp_boost_plan.current_boosted_xp + s.xp_boost_plan.xp_per_boost,
+                    s.xp_boost_plan.target_xp,
+                    s.xp_boost_plan.xp_per_boost,
+                    s.xp_boost_plan.personal_available,
+                    s.xp_boost_plan.teammate_available,
+                )
+                notify(mut s, .Success, "Activated 1 Personal XP Boost")
+            }
+        }
+
+        .ToggleAutoExpeditions => {
+            s.auto_expeditions.enabled = !s.auto_expeditions.enabled
+            notify(mut s, .Accent, if s.auto_expeditions.enabled { "Auto-Expeditions enabled" } else { "Auto-Expeditions paused" })
+        }
+        .ToggleAutoLlamas => {
+            s.auto_llamas.enabled = !s.auto_llamas.enabled
+            notify(mut s, .Accent, if s.auto_llamas.enabled { "Auto-Llamas enabled" } else { "Auto-Llamas paused" })
+        }
+        .SetAutoLlamaCeiling(c) => s.auto_llamas.recycle_ceiling = c
+        .ToggleDailyReroll => {
+            s.daily_reroll.enabled = !s.daily_reroll.enabled
+            notify(mut s, .Accent, if s.daily_reroll.enabled { "Auto daily reroll enabled" } else { "Auto daily reroll paused" })
+        }
+        .BumpMinVbucks => {
+            s.daily_reroll.min_vbucks = match s.daily_reroll.min_vbucks {
+                80 => 90
+                90 => 130
+                _ => 80
+            }
+        }
+        .ToggleQuestPins => s.quest_pins.enabled = !s.quest_pins.enabled
+        .SetCustomPinInput(v) => s.custom_pin_input = move v
+        .AddCustomPin => {
+            let trimmed = s.custom_pin_input.trim()
+            if !trimmed.is_empty() {
+                s.quest_pins.custom_quest_ids.push(trimmed.clone())
+                s.custom_pin_input = ""
+                notify(mut s, .Success, "Added custom quest pin '$trimmed'")
+            }
+        }
+        .ToggleMissionWatcher => {
+            s.mission_watcher.enabled = !s.mission_watcher.enabled
+            s.mission_watcher.status = if s.mission_watcher.enabled { .Watching } else { .Stopped }
+        }
+        .SetAccountHubTab(tab) => s.account_hub_tab = tab
+        .NextRewindSlide => s.rewind_slide_index = (s.rewind_slide_index + 1) % 4
+        .PrevRewindSlide => s.rewind_slide_index = if s.rewind_slide_index == 0 { 3 } else { s.rewind_slide_index - 1 }
+        .SetFriendsFilter(rel) => s.friends_filter = rel
+        .SetFriendsSearch(q) => s.friends_search = move q
+        .SetAddFriendInput(q) => s.add_friend_input = move q
+        .SendFriendRequest => {
+            let target = s.add_friend_input.trim()
+            if !target.is_empty() {
+                s.friends.push(penny.domain.FriendEntry {
+                    account_id: "out-${s.friends.len()}"
+                    display_name: target.clone()
+                    relation: .Outgoing
+                    online: false
+                    status_text: "Request sent"
+                })
+                s.add_friend_input = ""
+                notify(mut s, .Success, "Sent friend request to $target")
+            }
+        }
+        .ToggleCustomPresence => {
+            s.presence.active = !s.presence.active
+            notify(mut s, .Accent, if s.presence.active { "Custom Epic presence active" } else { "Custom Epic presence stopped" })
+        }
+        .SetPresenceStatus(st) => s.presence.status = st
+        .SetPresenceMessage(m) => s.presence.message = move m
+        .SetPresencePlaylist(pl) => s.presence.playlist = move pl
+        .SetLockerSearch(q) => s.locker_search = move q
+        .SetTerminalCodeInput(c) => s.terminal_code_input = move c
+        .SubmitTerminalCode(code) => {
+            let clean = code.trim()
+            if !clean.is_empty() {
+                s.terminal_results.push(penny.domain.TerminalCodeResult {
+                    code: clean.clone()
+                    succeeded: true
+                    detail: "Queued ExecuteTerminalCommand($clean)"
+                })
+                s.terminal_code_input = ""
+                notify(mut s, .Success, "Submitted terminal code $clean")
+            }
+        }
+        .SetRedeemCodeInput(c) => s.redeem_code_input = move c
+        .SubmitRedeemCode => {
+            let clean = s.redeem_code_input.trim()
+            if !clean.is_empty() {
+                s.redeem_results.push(penny.domain.RedeemResult {
+                    code: clean.clone()
+                    succeeded: true
+                    detail: "Queued for ${s.scope.scoped_count()} scoped account(s)"
+                })
+                s.redeem_code_input = ""
+                notify(mut s, .Success, "Submitted fulfillment code $clean")
+            }
+        }
+        .AcceptPendingEula => {
+            for e in mut s.eulas { e.accepted = true }
+            notify(mut s, .Success, "All pending EULAs accepted")
+        }
+
+        .SetMatchmakingLookup(q) => s.matchmaking_lookup_input = move q
+        .AddMatchmakingTrack => {
+            let player = s.matchmaking_lookup_input.trim()
+            if !player.is_empty() {
+                s.matchmaking.push(penny.domain.MatchmakingTrackEntry {
+                    account_id: "mm-${s.matchmaking.len()}"
+                    display_name: player.clone()
+                    in_session: false
+                    zone_label: "Scanning…"
+                })
+                s.matchmaking_lookup_input = ""
+                notify(mut s, .Accent, "Tracking $player in matchmaking")
+            }
+        }
+        .SetIslandSearch(q) => s.island_search = move q
+        .ToggleIslandWatchlist(code) => {
+            for isl in mut s.islands {
+                if isl.code == code { isl.watchlisted = !isl.watchlisted }
+            }
+        }
+        .SetInstallPathInput(p) => s.settings.launch.install_path = move p
+        .SetLaunchArgsInput(a) => s.settings.launch.extra_args = move a
+        .SetIslandOverrideInput(i) => s.settings.launch.island_code = move i
+        .CycleResolutionPreset => {
+            if s.game_settings.resolution_x == 1920 {
+                s.game_settings.resolution_x = 2560
+                s.game_settings.resolution_y = 1440
+            } else if s.game_settings.resolution_x == 2560 {
+                s.game_settings.resolution_x = 3840
+                s.game_settings.resolution_y = 2160
+            } else {
+                s.game_settings.resolution_x = 1920
+                s.game_settings.resolution_y = 1080
+            }
+        }
+        .SetRenderMode(m) => s.game_settings.render_mode = m
+        .SetDisplayMode(d) => s.game_settings.display_mode = d
+        .CycleFpsLimit => {
+            s.game_settings.frame_rate_limit = match s.game_settings.frame_rate_limit {
+                60 => 120
+                120 => 144
+                144 => 240
+                240 => 0
+                _ => 60
+            }
+        }
+        .ToggleVsync => s.game_settings.vsync = !s.game_settings.vsync
+        .SaveGameSettings => {
+            s.game_settings_backup = .Some(s.game_settings)
+            notify(mut s, .Success, "Backed up and saved GameUserSettings.ini")
+        }
+        .RestoreGameSettings => {
+            if s.game_settings_backup is .Some(bak) {
+                s.game_settings = bak
+                notify(mut s, .Success, "Restored GameUserSettings.ini backup")
+            } else {
+                notify(mut s, .Warning, "No backup saved yet")
+            }
+        }
+        .ToggleFileTweak(kind) => {
+            for t in mut s.file_tweaks {
+                if t.kind == kind {
+                    t.enabled = !t.enabled
+                    t.backed_up = true
+                    t.status = if t.enabled { "Applied (TOC hash refreshed)" } else { "Reverted" }
+                }
+            }
+        }
+        .ToggleAddon(id) => {
+            let note = ""
+            for a in mut s.addons {
+                if a.id == id {
+                    a.enabled = !a.enabled
+                    note = "${a.name} ${if a.enabled { "enabled" } else { "disabled" }}"
+                }
+            }
+            if !note.is_empty() { notify(mut s, .Accent, move note) }
+        }
+        .SetTheme(t) => {
+            s.settings.theme = t
+            notify(mut s, .Accent, "Theme set to ${t.label()}")
+        }
+        .SetColorMode(m) => s.settings.color_mode = m
+        .SetLanguage(l) => {
+            s.settings.language = l
+            notify(mut s, .Accent, "Language set to ${l.label()}")
+        }
+        .ToggleAnimate => s.settings.animate = !s.settings.animate
+        .DriftEmbers => s.ember_ms += EMBER_STEP_MS
+        .CheckArt => {}
+        .WindowFocus(focused) => s.window_focused = focused
+        .ToggleDiscordRpc => s.settings.discord_rpc = !s.settings.discord_rpc
+        .ToggleMenuSection(idx) => {
+            match idx {
+                0 => s.settings.menu.automate = !s.settings.menu.automate
+                1 => s.settings.menu.stw = !s.settings.menu.stw
+                2 => s.settings.menu.account = !s.settings.menu.account
+                3 => s.settings.menu.tools = !s.settings.menu.tools
+                _ => s.settings.menu.addons = !s.settings.menu.addons
+            }
+        }
+    }
+}

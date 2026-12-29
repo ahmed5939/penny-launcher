@@ -1,0 +1,996 @@
+namespace penny
+
+// ── Shared STW View Helpers ────────────────────────────────────────────────
+
+priv fn format_pl_exact(pl: f64) -> str {
+    let clamped = if pl < 0.0 { 0.0 } else { pl }
+    let hundredths = (clamped * 100.0 + 0.5).to_u64()
+    let whole = hundredths / 100
+    let frac = hundredths % 100
+    if frac < 10 {
+        "PL ${whole}.0${frac}"
+    } else {
+        "PL ${whole}.${frac}"
+    }
+}
+
+priv fn clamp_ratio(num: f32, den: f32) -> f32 {
+    if den <= 0.0 { return 0.0 }
+    let r = num / den
+    if r < 0.0 { 0.0 } else if r > 1.0 { 1.0 } else { r }
+}
+
+priv fn defender_weapon_class(item: penny.domain.StwItem) -> str {
+    let probe = penny.domain.to_ascii_lower("${item.template_id} ${item.name}")
+    if probe.contains("assault") {
+        "Assault"
+    } else if probe.contains("shotgun") {
+        "Shotgun"
+    } else if probe.contains("pistol") {
+        "Pistol"
+    } else if probe.contains("melee") || probe.contains("bruiser") {
+        "Melee"
+    } else {
+        "Sniper"
+    }
+}
+
+priv fn rare_flag_tone(flag: penny.domain.RareFlag) -> penny.domain.Tone {
+    match flag {
+        .ConfirmedModded => .Danger
+        .DoubleElement | .LegacyPerks => .Warning
+        .LowPowerCraft | .UniqueEvent => .Accent
+    }
+}
+
+// ── STW Overview ───────────────────────────────────────────────────────────
+
+pub fn draw_missions(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Missions", "Browse active Save the World mission alerts, modifiers, and rewards", penny.kit.HeaderBadges {}, p, .Some(.RefreshCurrent))
+
+    let q = penny.domain.AlertQuery {
+        kind: s.alert_filter
+        zone: s.alert_zone_filter
+        search: s.alert_search.clone()
+        hide_completed: s.hide_completed_alerts
+        group_only: s.group_only_alerts
+    }
+    let roomy = content_width(s, mut v) > 900.0
+    let summary = penny.domain.summarize_alerts(s.alerts)
+    let matched: Vec<penny.domain.MissionAlert> = []
+    for i in 0..s.alerts.len() {
+        let m = s.alerts[i].clone()
+        if penny.domain.matches_alert_query(m, q) {
+            matched.push(move m)
+        }
+    }
+
+    v.row("stats", ui.Box { gap: 10.0 }) { mut v =>
+        penny.kit.stat_tile(mut v, "vb", "V-Bucks", "${summary.total_vbucks}", true, p)
+        penny.kit.stat_tile(mut v, "tot", "Total alerts", "${summary.total_alerts}", false, p)
+        penny.kit.stat_tile(mut v, "my", "Mythics", "${summary.mythic_leads}", false, p)
+        penny.kit.stat_tile(mut v, "dn", "Completed", "${summary.completed_count}", false, p)
+    }
+
+    penny.kit.panel(mut v, "filters", p) { mut v =>
+        penny.kit.search_filter_bar(
+            mut v,
+            "search",
+            penny.kit.SearchFilterProps {
+                query: s.alert_search.clone()
+                placeholder_label: "Filter alerts by mission, zone, or reward…"
+                count_text: "${matched.len()} of ${s.alerts.len()}"
+            },
+            p,
+        ) { move txt =>
+            .SetAlertSearch(move txt)
+        }
+
+        v.row("kind_chips", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            penny.kit.chip(mut v, "f_all", "All", s.alert_filter is .All, p.primary, p, .SetAlertFilter(.All))
+            penny.kit.chip(mut v, "f_vb", "V-Bucks", s.alert_filter is .Vbucks, p.teal, p, .SetAlertFilter(.Vbucks))
+            penny.kit.chip(mut v, "f_my", "Mythics", s.alert_filter is .Mythics, penny.kit.rarity_color(.Mythic), p, .SetAlertFilter(.Mythics))
+            penny.kit.chip(mut v, "f_su", "Survivors", s.alert_filter is .Survivors, penny.kit.rarity_color(.Legendary), p, .SetAlertFilter(.Survivors))
+            penny.kit.chip(mut v, "f_pk", "Perk-Up", s.alert_filter is .PerkUp, penny.kit.rarity_color(.Epic), p, .SetAlertFilter(.PerkUp))
+            penny.kit.chip(mut v, "f_eg", "140+ Endgame", s.alert_filter is .Endgame, penny.kit.zone_color(.TwinePeaks), p, .SetAlertFilter(.Endgame))
+            penny.kit.chip(mut v, "f_ve", "Ventures", s.alert_filter is .Ventures, penny.kit.zone_color(.Ventures), p, .SetAlertFilter(.Ventures))
+        }
+
+        v.row("zone_row", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            penny.kit.chip(mut v, "z_all", "All zones", s.alert_zone_filter.is_none(), p.primary, p, .SetAlertZoneFilter(.None))
+            penny.kit.chip(mut v, "z_sw", "Stonewood", s.alert_zone_filter == .Some(.Stonewood), penny.kit.zone_color(.Stonewood), p, .SetAlertZoneFilter(.Some(.Stonewood)))
+            penny.kit.chip(mut v, "z_pk", "Plankerton", s.alert_zone_filter == .Some(.Plankerton), penny.kit.zone_color(.Plankerton), p, .SetAlertZoneFilter(.Some(.Plankerton)))
+            penny.kit.chip(mut v, "z_cv", "Canny Valley", s.alert_zone_filter == .Some(.CannyValley), penny.kit.zone_color(.CannyValley), p, .SetAlertZoneFilter(.Some(.CannyValley)))
+            penny.kit.chip(mut v, "z_tp", "Twine Peaks", s.alert_zone_filter == .Some(.TwinePeaks), penny.kit.zone_color(.TwinePeaks), p, .SetAlertZoneFilter(.Some(.TwinePeaks)))
+            penny.kit.chip(mut v, "z_ve", "Ventures", s.alert_zone_filter == .Some(.Ventures), penny.kit.zone_color(.Ventures), p, .SetAlertZoneFilter(.Some(.Ventures)))
+            if roomy {
+                v.space()
+                draw_alert_switches(s, mut v, p)
+            }
+        }
+        if !roomy {
+            v.row("switches", ui.Box { align: .Center, gap: 18.0 }) { mut v => draw_alert_switches(s, mut v, p) }
+        }
+    }
+
+    if matched.is_empty() {
+        penny.kit.panel(mut v, "list", p) { mut v =>
+            penny.kit.empty_state(mut v, "empty", "No missions match your filter", "Try clearing your search, zone, or 4-player and hide-done switches.", p)
+        }
+    } else {
+        draw_poster_grid(s, mut v, "posters", best_alerts(matched), 288.0, 8, p)
+    }
+}
+
+pub fn draw_commander_profile(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Commander profile", "Your power, F.O.R.T. and research", penny.kit.HeaderBadges { read_only: true }, p, .Some(.RefreshCurrent))
+
+    penny.kit.account_gate(mut v, "gate", has_linked_account(s), "your Commander profile", p, .Navigate(.AddAccount)) { mut v =>
+        let exact_res = penny.domain.research_fort(s.commander.research)
+        let pl_display = format_pl_exact(s.commander.power_level)
+
+        v.row("top", ui.Box { gap: 18.0 }) { mut v =>
+            draw_commander(s, mut v, p, false)
+            penny.kit.panel(mut v, "facts", p) { mut v =>
+                penny.kit.panel_header(mut v, "ph", "Progress", s.commander.founder_tier, p)
+                penny.kit.key_value(mut v, "pl", "Exact power", pl_display, p)
+                penny.kit.key_value(mut v, "cb", "Collection Book", "Level ${s.commander.collection_book_level}", p)
+                penny.kit.key_value(mut v, "vn", "Ventures", "Level ${s.commander.ventures_level}", p)
+                penny.kit.key_value(mut v, "rb", "From research", "+${penny.domain.format_commas(exact_res.total().to_u64())}", p)
+            }
+        }
+        penny.kit.panel(mut v, "fort", p) { mut v =>
+            penny.kit.panel_header(mut v, "ph", "F.O.R.T.", "${penny.domain.format_signed_commas(s.commander.fort.total())} total", p)
+            let f = s.commander.fort
+            let rs = s.commander.research
+            let top = std.num.max<i64>(std.num.max<i64>(f.fortitude, f.offense), std.num.max<i64>(std.num.max<i64>(f.resistance, f.tech), 1))
+            draw_fort_line(mut v, "f", "Fortitude", f.fortitude, top, rs.fortitude, penny.kit.fort_color(.Fortitude), p)
+            draw_fort_line(mut v, "o", "Offense", f.offense, top, rs.offense, penny.kit.fort_color(.Offense), p)
+            draw_fort_line(mut v, "r", "Resistance", f.resistance, top, rs.resistance, penny.kit.fort_color(.Resistance), p)
+            draw_fort_line(mut v, "t", "Tech", f.tech, top, rs.tech, penny.kit.fort_color(.Tech), p)
+        }
+    }
+}
+
+// ── STW Roster & Armory Vaults ─────────────────────────────────────────────
+
+pub fn draw_vault_screen(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    p: penny.kit.Palette,
+    kind: penny.domain.ItemKind,
+    title: str,
+    subtitle: str,
+) {
+    penny.kit.page_header(mut v, "hdr", title, subtitle, penny.kit.HeaderBadges {}, p, .Some(.RefreshCurrent))
+
+    penny.kit.account_gate(mut v, "gate", has_linked_account(s), title, p, .Navigate(.AddAccount)) { mut v =>
+        let category_items: Vec<penny.domain.StwItem> = []
+        let selected_opt: Option<penny.domain.StwItem> = .None
+        for i in 0..s.items.len() {
+            let it = s.items[i].clone()
+            let match_kind = if kind is .Schematic {
+                it.kind is .Schematic | .Trap
+            } else {
+                it.kind == kind
+            }
+            if !match_kind { continue }
+            if it.id == s.selected_item_id {
+                selected_opt = .Some(it.clone())
+            }
+            category_items.push(move it)
+        }
+
+        let filtered = penny.domain.filter_items(category_items, s.vault_search, s.vault_min_rarity, s.vault_fav_only)
+        let (start, end, total_pages) = penny.domain.paginate_bounds(filtered.len(), s.vault_page, 18)
+
+        penny.kit.panel(mut v, "filters", p) { mut v =>
+            penny.kit.search_filter_bar(
+                mut v,
+                "search",
+                penny.kit.SearchFilterProps {
+                    query: s.vault_search.clone()
+                    placeholder_label: "Filter by name or perk…"
+                    count_text: "${filtered.len()} of ${category_items.len()}"
+                },
+                p,
+            ) { move txt =>
+                .SetVaultSearch(move txt)
+            }
+            v.row("rar_row", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                penny.kit.chip(mut v, "r_all", "All rarities", s.vault_min_rarity.is_none(), p.primary, p, .SetVaultRarity(.None))
+                penny.kit.chip(mut v, "r_rare", "Rare+", s.vault_min_rarity == .Some(.Rare), p.primary, p, .SetVaultRarity(.Some(.Rare)))
+                penny.kit.chip(mut v, "r_epic", "Epic+", s.vault_min_rarity == .Some(.Epic), p.primary, p, .SetVaultRarity(.Some(.Epic)))
+                penny.kit.chip(mut v, "r_leg", "Legendary+", s.vault_min_rarity == .Some(.Legendary), p.primary, p, .SetVaultRarity(.Some(.Legendary)))
+                penny.kit.chip(mut v, "r_myth", "Mythic", s.vault_min_rarity == .Some(.Mythic), p.primary, p, .SetVaultRarity(.Some(.Mythic)))
+                v.space()
+                penny.kit.toggle(mut v, "fav", "Favourites only", s.vault_fav_only, p, .ToggleVaultFavOnly)
+            }
+        }
+
+        if filtered.is_empty() {
+            penny.kit.panel(mut v, "list", p) { mut v =>
+                penny.kit.empty_state(mut v, "empty", "Nothing matches", "Try a different search or rarity.", p)
+            }
+        } else {
+            let (cols, w) = tile_columns(s, mut v, 176.0, 0.0)
+            tile_grid(mut v, "items", end - start, cols) { mut v, i =>
+                draw_item_tile(s, mut v, "it_$i", filtered[start + i].clone(), w)
+            }
+        }
+
+        if total_pages > 1 {
+            penny.kit.pager(
+            mut v,
+            "pager",
+            penny.kit.PagerProps { page: s.vault_page, total_pages, total_items: filtered.len() },
+            p,
+            .VaultPrevPage,
+            .VaultNextPage,
+            )
+        }
+
+        if selected_opt is .Some(sel) {
+            let elig = penny.domain.item_upgrade_eligibility(sel)
+            penny.kit.panel(mut v, "detail", p) { mut v =>
+                penny.kit.panel_header(mut v, "dh", sel.name, "PL ${sel.power_level} · Tier ${sel.tier} Lv.${sel.level}", p)
+                v.row("badges", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    penny.kit.pill(mut v, "rar", sel.rarity.label(), penny.kit.rarity_color(sel.rarity), p)
+                    penny.kit.pill(mut v, "kind", sel.kind.label(), p.teal, p)
+                    if sel.element is .Some(el) {
+                        penny.kit.pill(mut v, "elem", el.label(), p.primary, p)
+                    }
+                    if sel.favourite {
+                        penny.kit.pill(mut v, "fav", "Favourite", p.warning, p)
+                    }
+                }
+
+                if !sel.perks.is_empty() {
+                    penny.kit.panel_header(mut v, "pkh", "Perk slots", "${sel.perks.len()} slots", p)
+                    for pi in 0..sel.perks.len() {
+                        let pk = sel.perks[pi].clone()
+                        penny.kit.perk_slot_row(mut v, "pk_$pi", pk, p)
+                    }
+                }
+
+                v.row("actions", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    if elig.can_level_up {
+                        penny.kit.button(mut v, "lvl", "Level +1", .Primary, .Sm, p, .UpgradeSelectedItem)
+                    }
+                    if elig.can_evolve {
+                        penny.kit.button(mut v, "evo", "Evolve to Tier ${sel.tier + 1}", .Primary, .Sm, p, .EvolveSelectedItem)
+                    }
+                    if elig.can_recycle {
+                        penny.kit.confirm_button(mut v, "recycle", "Recycle", "Confirm — recycles item", s.recycle_armed, p, .ArmRecycleItem, .ConfirmRecycleItem)
+                    }
+                    if !elig.can_level_up && !elig.can_evolve && !elig.can_recycle {
+                        penny.kit.pill(mut v, "prot", "Max tier / protected", p.muted, p)
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_defenders(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Defenders", "Grade defender perk rolls and match them with your schematics", penny.kit.HeaderBadges {}, p, .Some(.RefreshCurrent))
+
+    penny.kit.account_gate(mut v, "gate", has_linked_account(s), "your Defenders", p, .Navigate(.AddAccount)) { mut v =>
+        let count: u64 = 0
+        for i in 0..s.items.len() {
+            let it = s.items[i].clone()
+            if !(it.kind is .Defender) { continue }
+            let place = count
+            count += 1
+            if place < s.vault_page * DEFENDER_PAGE || place >= (s.vault_page + 1) * DEFENDER_PAGE { continue }
+            let wclass = defender_weapon_class(it)
+            let eval = penny.domain.evaluate_defender(it, wclass)
+            let score_tint = if eval.score >= 80 { p.success } else if eval.score >= 60 { p.warning } else { p.muted }
+            penny.kit.panel(mut v, "def_$i", p) { mut v =>
+                v.row("top", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    penny.kit.panel_header(mut v, "ph", "${eval.name} (${eval.weapon_class})", "PL ${eval.power_level}", p)
+                    penny.kit.pill(mut v, "sc", "Score ${eval.score}/100", score_tint, p)
+                    penny.kit.pill(mut v, "vd", eval.verdict, penny.kit.rarity_color(eval.rarity), p)
+                }
+                penny.kit.key_value(mut v, "mix", "Perk balance", "${eval.offense_perks} offense · ${eval.defense_perks} defense", p)
+                for pi in 0..it.perks.len() {
+                    let pk = it.perks[pi].clone()
+                    penny.kit.perk_slot_row(mut v, "pk_$pi", pk, p)
+                }
+            }
+        }
+        let (_, _, pages) = penny.domain.paginate_bounds(count, s.vault_page, DEFENDER_PAGE)
+        if pages > 1 {
+            penny.kit.pager(mut v, "pager", penny.kit.PagerProps { page: s.vault_page, total_pages: pages, total_items: count }, p, .VaultPrevPage, .VaultNextPage)
+        }
+        if count == 0 {
+            penny.kit.panel(mut v, "empty_wrap", p) { mut v =>
+                penny.kit.empty_state(mut v, "empty", "No defenders in armory", "Refresh your Campaign profile to grade defender rolls.", p)
+            }
+        }
+    }
+}
+
+pub fn draw_squads(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Survivor squads", "Optimise all eight survivor squads with goal-aware Auto-Fill and saved lineups", penny.kit.HeaderBadges {}, p, .Some(.RefreshCurrent))
+
+    penny.kit.account_gate(mut v, "gate", has_linked_account(s), "your Survivor squads", p, .Navigate(.AddAccount)) { mut v =>
+        let fort = penny.domain.evaluate_squad_fort(s.squad_assignments)
+        let exact_fort = penny.domain.exact_squad_fort(s.survivors, s.survivor_curves)
+        let exact_display = if exact_fort.total() > 0.0 {
+            "+${penny.domain.format_commas(exact_fort.total().to_u64())}"
+        } else {
+            "+${penny.domain.format_signed_commas(fort.total())}"
+        }
+
+        v.row("stats", ui.Box { gap: 10.0 }) { mut v =>
+            penny.kit.stat_tile(mut v, "ft", "Squad F.O.R.T.", "+${penny.domain.format_signed_commas(fort.total())}", true, p)
+            penny.kit.stat_tile(mut v, "sl", "Assigned slots", "${s.squad_assignments.len()}/64", false, p)
+            penny.kit.stat_tile(mut v, "ex", "Exact F.O.R.T.", exact_display, false, p)
+            penny.kit.stat_tile(mut v, "ln", "Saved lineups", "${s.saved_lineups.len()}", false, p)
+        }
+
+        let goal_label = match s.auto_fill_goal {
+            .MaxPower => "Max Power"
+            .TrapDurability => "Trap Durability"
+            .Balanced => "Balanced"
+        }
+
+        penny.kit.panel(mut v, "ctrl", p) { mut v =>
+            penny.kit.panel_header(mut v, "ph", "Auto-Fill optimizer", "Goal: $goal_label", p)
+            v.row("goals", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                penny.kit.chip(mut v, "g_max", "Max Power", s.auto_fill_goal is .MaxPower, p.primary, p, .SetAutoFillGoal(.MaxPower))
+                penny.kit.chip(mut v, "g_td", "Trap Durability", s.auto_fill_goal is .TrapDurability, p.primary, p, .SetAutoFillGoal(.TrapDurability))
+                penny.kit.chip(mut v, "g_bal", "Balanced", s.auto_fill_goal is .Balanced, p.primary, p, .SetAutoFillGoal(.Balanced))
+                v.space()
+                penny.kit.pill(mut v, "pf", "F +${fort.fortitude}", penny.kit.fort_color(.Fortitude), p)
+                penny.kit.pill(mut v, "po", "O +${fort.offense}", penny.kit.fort_color(.Offense), p)
+                penny.kit.pill(mut v, "pr", "R +${fort.resistance}", penny.kit.fort_color(.Resistance), p)
+                penny.kit.pill(mut v, "pt", "T +${fort.tech}", penny.kit.fort_color(.Tech), p)
+            }
+            v.row("acts", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                penny.kit.button(mut v, "autofill", "Run Auto-Fill", .Primary, .Md, p, .RunSquadAutoFill)
+                penny.kit.button(mut v, "save", "Save Lineup", .Secondary, .Md, p, .SaveCurrentLineup)
+                v.space()
+                if s.last_squad_diff is .Some(d) {
+                    let delta_str = if d.fort_delta >= 0 {
+                        "+${penny.domain.format_signed_commas(d.fort_delta)}"
+                    } else {
+                        penny.domain.format_signed_commas(d.fort_delta)
+                    }
+                    let diff_tint = if d.fort_delta > 0 { p.success } else if d.fort_delta < 0 { p.warning } else { p.teal }
+                    penny.kit.pill(mut v, "diff", "${delta_str} F.O.R.T. · +${d.added} new · ${d.moved} moved · ${d.unchanged} kept", diff_tint, p)
+                }
+            }
+        }
+
+        let all_sq = penny.domain.SquadId.all()
+        let (cols, card_w) = tile_columns(s, mut v, 178.0, 0.0)
+        // Two or four across, so the eight squads always fill their rows.
+        let across: u64 = if cols >= 4 { 4 } else { 2 }
+        let w = if across == 4 && cols == 4 { card_w } else { (content_width(s, mut v) - PAGE_PAD * 2.0 - TILE_GAP * (across - 1).to_f32()) / across.to_f32() }
+        tile_grid(mut v, "squads", 8, across) { mut v, ix =>
+                    let sq = all_sq[ix]
+                    let count: u64 = 0
+                    let total: i64 = 0
+                    let has_lead = false
+                    let lead_pic = s.art.image(squad_lead_path(sq)).id
+                    let lead_matched = false
+                    for a in s.squad_assignments {
+                        if a.squad != sq { continue }
+                        count += 1
+                        total += a.effective_rating
+                        if a.slot == 0 {
+                            for sv in s.survivors {
+                                if sv.item_id == a.item_id { lead_pic = s.art.image(survivor_art_path(sv.template_id)).id }
+                            }
+                            has_lead = true
+                            if a.job_matched { lead_matched = true }
+                        }
+                    }
+                    penny.kit.squad_poster(
+                        mut v,
+                        "sq_$ix",
+                        sq,
+                        penny.kit.SquadPosterProps { count, fort: total, has_lead, lead_matched },
+                        lead_pic,
+                        s.art.image(squad_badge_path(sq)).id,
+                        w,
+                        p,
+                    )
+        }
+
+        penny.kit.panel(mut v, "lineups", p) { mut v =>
+            penny.kit.panel_header(mut v, "lph", "Saved lineups", "${s.saved_lineups.len()} saved", p)
+            if s.saved_lineups.is_empty() {
+                penny.kit.empty_state(mut v, "empty", "No saved lineups yet", "Click Save Lineup after running Auto-Fill to snapshot your squads.", p)
+            } else {
+                for i in 0..s.saved_lineups.len() {
+                    let lp = s.saved_lineups[i].clone()
+                    v.row_ix(i, ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                        penny.kit.key_value(mut v, "kv", lp.name, "${lp.assignments.len()} slots · +${penny.domain.format_signed_commas(lp.total_fort.total())} F.O.R.T.", p)
+                        penny.kit.button(mut v, "load", "Load", .Secondary, .Sm, p, .LoadSavedLineup(lp.id))
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_loadouts(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Hero loadouts", "Switch active Commander, Team Perk, Support team, and Gadgets", penny.kit.HeaderBadges {}, p, .Some(.RefreshCurrent))
+
+    penny.kit.account_gate(mut v, "gate", has_linked_account(s), "your Hero loadouts", p, .Navigate(.AddAccount)) { mut v =>
+        if s.loadouts.is_empty() {
+            penny.kit.panel(mut v, "empty_wrap", p) { mut v =>
+                penny.kit.empty_state(mut v, "empty", "No hero loadouts loaded", "Refresh to load your loadouts.", p)
+            }
+        } else {
+            v.row("switcher", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                for i in 0..s.loadouts.len() {
+                    let l = s.loadouts[i].clone()
+                    penny.kit.chip(mut v, "sw_$i", "#${l.index} ${l.name}", l.active, p.primary, p, .SelectLoadout(l.index))
+                }
+            }
+            for i in 0..s.loadouts.len() {
+                let l = s.loadouts[i].clone()
+                penny.kit.panel(mut v, "lo_$i", p) { mut v =>
+                    v.row("top", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                        penny.kit.panel_header(mut v, "ph", "#${l.index} · ${l.name}", l.team_perk, p)
+                        penny.kit.pill(mut v, "rar", l.commander_rarity.label(), penny.kit.rarity_color(l.commander_rarity), p)
+                        if l.active {
+                            penny.kit.pill(mut v, "act", "Active", p.success, p)
+                        } else {
+                            penny.kit.button(mut v, "use", "Set active", .Secondary, .Sm, p, .SelectLoadout(l.index))
+                        }
+                    }
+                    penny.kit.key_value(mut v, "cmd", "Commander", l.commander, p)
+                    penny.kit.key_value(mut v, "sup", "Support team", std.text.join(l.support, ", "), p)
+                    penny.kit.key_value(mut v, "gad", "Gadgets", std.text.join(l.gadgets, ", "), p)
+                }
+            }
+        }
+    }
+}
+
+// ── STW Inventory Tools ────────────────────────────────────────────────────
+
+pub fn draw_backpack_storage(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Backpack & storage", "Inspect backpack and Storm Shield storage and transfer stacks", penny.kit.HeaderBadges { beta: true }, p, .Some(.RefreshCurrent))
+
+    penny.kit.account_gate(mut v, "gate", has_linked_account(s), "Backpack & Storm Shield Storage", p, .Navigate(.AddAccount)) { mut v =>
+        let bp_items: Vec<penny.domain.StwItem> = []
+        let st_items: Vec<penny.domain.StwItem> = []
+        let selected_opt: Option<penny.domain.StwItem> = .None
+        for i in 0..s.items.len() {
+            let it = s.items[i].clone()
+            if !(it.kind is .Weapon | .Resource) { continue }
+            if it.id == s.selected_item_id {
+                selected_opt = .Some(it.clone())
+            }
+            if it.in_storage {
+                st_items.push(move it)
+            } else {
+                bp_items.push(move it)
+            }
+        }
+
+        v.row("stats", ui.Box { gap: 10.0 }) { mut v =>
+            penny.kit.stat_tile(mut v, "bp", "Backpack stacks", "${bp_items.len()}", true, p)
+            penny.kit.stat_tile(mut v, "st", "Storage stacks", "${st_items.len()}", false, p)
+            penny.kit.stat_tile(mut v, "tot", "Total stacks", "${bp_items.len() + st_items.len()}", false, p)
+        }
+
+        penny.kit.panel(mut v, "bp_panel", p) { mut v =>
+            penny.kit.panel_header(mut v, "ph", "Backpack", if bp_items.len() == 1 { "1 stack" } else { "${bp_items.len()} stacks" }, p)
+            if bp_items.is_empty() {
+                penny.kit.empty_state(mut v, "empty", "Nothing here", "Pick a storage item below to move it here.", p)
+            } else {
+                let (cols, w) = tile_columns(s, mut v, 176.0, 40.0)
+                tile_grid(mut v, "tiles", bp_items.len(), cols) { mut v, i =>
+                    draw_item_tile(s, mut v, "bp_$i", bp_items[i].clone(), w)
+                }
+            }
+        }
+
+        penny.kit.panel(mut v, "st_panel", p) { mut v =>
+            penny.kit.panel_header(mut v, "ph", "Storm Shield storage", if st_items.len() == 1 { "1 stack" } else { "${st_items.len()} stacks" }, p)
+            if st_items.is_empty() {
+                penny.kit.empty_state(mut v, "empty", "Nothing here", "Pick a backpack item above to move it here.", p)
+            } else {
+                let (cols, w) = tile_columns(s, mut v, 176.0, 40.0)
+                tile_grid(mut v, "tiles", st_items.len(), cols) { mut v, i =>
+                    draw_item_tile(s, mut v, "st_$i", st_items[i].clone(), w)
+                }
+            }
+        }
+
+        if selected_opt is .Some(sel) {
+            let cur_loc = if sel.in_storage { "Storm Shield Storage" } else { "Backpack" }
+            let btn_lbl = if sel.in_storage { "Transfer to Backpack" } else { "Transfer to Storm Shield Storage" }
+            penny.kit.panel(mut v, "transfer", p) { mut v =>
+                penny.kit.panel_header(mut v, "th", "${sel.name} × ${penny.domain.format_commas(sel.quantity)}", "Location: ${cur_loc} · PL ${sel.power_level}", p)
+                for pi in 0..sel.perks.len() {
+                    let pk = sel.perks[pi].clone()
+                    penny.kit.perk_slot_row(mut v, "pk_$pi", pk, p)
+                }
+                v.row("act", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    penny.kit.button(mut v, "xfer", btn_lbl, .Primary, .Md, p, .TransferSelectedItem)
+                    penny.kit.pill(mut v, "loc", cur_loc, p.teal, p)
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_collection_book(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Collection Book", "Track book level, slottable duplicates, estimated XP gain, and reward milestones", penny.kit.HeaderBadges { beta: true }, p, .Some(.RefreshCurrent))
+
+    penny.kit.account_gate(mut v, "gate", has_linked_account(s), "your Collection Book", p, .Navigate(.AddAccount)) { mut v =>
+        let cb = s.collection_book
+        let dupes = penny.domain.find_slottable_duplicates(s.items, s.slotted_templates)
+
+        v.row("stats", ui.Box { gap: 10.0 }) { mut v =>
+            penny.kit.stat_tile(mut v, "lv", "Book level", "${cb.level}", true, p)
+            penny.kit.stat_tile(mut v, "sl", "Slotted", "${cb.slotted_count}/${cb.total_slots}", false, p)
+            penny.kit.stat_tile(mut v, "du", "Slottable spares", "${dupes.slottable.len()}", false, p)
+            penny.kit.stat_tile(mut v, "xp", "Est. XP gain", "+${penny.domain.format_commas(dupes.estimated_xp_gain)}", false, p)
+        }
+
+        penny.kit.panel(mut v, "prog", p) { mut v =>
+            penny.kit.panel_header(mut v, "ph", "Completion progress", "Next milestone Lv.${cb.next_reward_level} · ${cb.next_reward_label}", p)
+            let ratio = clamp_ratio(cb.slotted_count.to_f32(), cb.total_slots.to_f32())
+            penny.kit.progress_bar(mut v, "bar", ratio, p.primary, p)
+        }
+
+        penny.kit.panel(mut v, "dupes", p) { mut v =>
+            penny.kit.panel_header(mut v, "dh", "Slottable duplicates", "${dupes.slottable.len()} spares · +${penny.domain.format_commas(dupes.estimated_xp_gain)} XP", p)
+            if dupes.slottable.is_empty() {
+                penny.kit.empty_state(mut v, "empty", "No unslotted duplicate spares", "Non-favourite duplicate heroes, schematics, and traps eligible for slotting will appear here.", p)
+            } else {
+                for i in 0..dupes.slottable.len() {
+                    let it = dupes.slottable[i].clone()
+                    penny.kit.key_value(mut v, "dup_$i", "${it.name} (${it.kind.label()})", "${it.rarity.label()} · T${it.tier} Lv.${it.level}", p)
+                }
+            }
+        }
+
+        penny.kit.panel(mut v, "rewards", p) { mut v =>
+            penny.kit.panel_header(mut v, "rh", "Next rewards", "By book level", p)
+            let shown: u64 = 0
+            for i in 0..s.collection_book_rewards.len() {
+                if shown >= 8 { break }
+                let lvl = s.collection_book_rewards[i].0
+                if lvl > cb.level {
+                    let lbl = s.collection_book_rewards[i].1.clone()
+                    let lvl_st = v.style(ui.Style { color: .Some(p.text), font: penny.kit.display_font(24.0) })
+                    penny.kit.art_row(mut v, "rw_$i", s.art.image(reward_label_art(lbl)), lbl, "", p) { mut v =>
+                        v.text("lvl", "$lvl", lvl_st)
+                    }
+                    shown += 1
+                }
+            }
+            if shown == 0 {
+                penny.kit.key_value(mut v, "next_fallback", "Level ${cb.next_reward_level}", cb.next_reward_label, p)
+            }
+        }
+    }
+}
+
+pub fn draw_rare_item_finder(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Rare item finder", "Scan inventories against loaded legacy & current perk catalogs for double-element and modded rolls", penny.kit.HeaderBadges { beta: true, read_only: true }, p, .Some(.RefreshCurrent))
+
+    penny.kit.account_gate(mut v, "gate", has_linked_account(s), "your inventory audit", p, .Navigate(.AddAccount)) { mut v =>
+        let findings = penny.domain.audit_inventory_with_catalog(s.items, s.legacy_perks, s.current_perks)
+
+        v.row("stats", ui.Box { gap: 10.0 }) { mut v =>
+            penny.kit.stat_tile(mut v, "fl", "Flagged items", "${findings.len()}", true, p)
+            penny.kit.stat_tile(mut v, "sc", "Scanned items", "${s.items.len()}", false, p)
+            penny.kit.stat_tile(mut v, "lg", "Legacy perk catalog", penny.domain.format_commas(s.legacy_perks.len()), false, p)
+            penny.kit.stat_tile(mut v, "cu", "Current perk catalog", penny.domain.format_commas(s.current_perks.len()), false, p)
+        }
+
+        penny.kit.panel(mut v, "scan", p) { mut v =>
+            penny.kit.panel_header(mut v, "ph", "Catalog audit findings", "${findings.len()} anomalies", p)
+            if findings.is_empty() {
+                penny.kit.empty_state(mut v, "empty", "No rare or legacy perk anomalies found", "All scanned weapons, traps, defenders, and schematics match standard perk tables.", p)
+            } else {
+                for i in 0..findings.len() {
+                    let f = findings[i].clone()
+                    let tone = rare_flag_tone(f.flag)
+                    penny.kit.callout(mut v, "f_$i", tone, "${f.name} (PL ${f.power_level}) — ${f.flag.label()}", f.reason, p)
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_sixth_perks(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Sixth perks", "Browse weapon 6th-perk rolls and plan completion across your armory", penny.kit.HeaderBadges { beta: true }, p, .Some(.RefreshCurrent))
+
+    let cov = penny.domain.summarize_sixth_perks(s.sixth_perks)
+    let needle = penny.domain.to_ascii_lower(s.sixth_perk_search.trim())
+    let filtered: Vec<penny.domain.SixthPerkEntry> = []
+    for i in 0..s.sixth_perks.len() {
+        let sp = s.sixth_perks[i].clone()
+        let ok = needle.is_empty()
+            || penny.domain.to_ascii_lower(sp.weapon_name).contains(needle)
+            || penny.domain.to_ascii_lower(sp.weapon_set).contains(needle)
+            || penny.domain.to_ascii_lower(sp.perk_name).contains(needle)
+        if ok {
+            filtered.push(move sp)
+        }
+    }
+    let (start, end, total_pages) = penny.domain.paginate_bounds(filtered.len(), s.sixth_perk_page, 10)
+
+    v.row("stats", ui.Box { gap: 10.0 }) { mut v =>
+        penny.kit.stat_tile(mut v, "pct", "Completion", "${cov.completion_percent}%", true, p)
+        penny.kit.stat_tile(mut v, "own", "Owned", penny.domain.format_commas(cov.owned_count), false, p)
+        penny.kit.stat_tile(mut v, "tot", "Catalog entries", penny.domain.format_commas(cov.total_weapons), false, p)
+        penny.kit.stat_tile(mut v, "crp", "Needs Core RE-PERK!", penny.domain.format_commas(cov.core_reperk_needed), false, p)
+    }
+
+    penny.kit.panel(mut v, "prog", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Sixth-perk collection progress", "${penny.domain.format_commas(cov.owned_count)} / ${penny.domain.format_commas(cov.total_weapons)} owned", p)
+        penny.kit.progress_bar(mut v, "bar", clamp_ratio(cov.completion_percent.to_f32(), 100.0), p.primary, p)
+    }
+
+    penny.kit.search_filter_bar(
+        mut v,
+        "search",
+        penny.kit.SearchFilterProps {
+            query: s.sixth_perk_search.clone()
+            placeholder_label: "Filter by weapon, set, or 6th perk…"
+            count_text: "${penny.domain.format_commas(filtered.len())} matches"
+        },
+        p,
+    ) { move txt =>
+        .SetSixthPerkSearch(move txt)
+    }
+
+    penny.kit.panel(mut v, "list", p) { mut v =>
+        if filtered.is_empty() {
+            penny.kit.empty_state(mut v, "empty", "No sixth-perk entries match", "Clear your search filter to browse the full catalog.", p)
+        } else {
+            for i in start..end {
+                let sp = filtered[i].clone()
+                let status_txt = if sp.owned { "Owned" } else if sp.core_reperk_needed { "Core RE-PERK!" } else { "Missing" }
+                let status_tint = if sp.owned { p.success } else if sp.core_reperk_needed { p.warning } else { p.muted }
+                v.row_ix(i, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    penny.kit.key_value(mut v, "kv", "${sp.weapon_name} (${sp.weapon_set})", sp.perk_name, p)
+                    penny.kit.pill(mut v, "st", status_txt, status_tint, p)
+                }
+            }
+        }
+    }
+
+    penny.kit.pager(
+        mut v,
+        "pager",
+        penny.kit.PagerProps { page: s.sixth_perk_page, total_pages, total_items: filtered.len() },
+        p,
+        .SixthPerkPrevPage,
+        .SixthPerkNextPage,
+    )
+}
+
+pub fn draw_codex(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Codex", "Every hero, schematic, trap and material", penny.kit.HeaderBadges { read_only: true }, p, .None)
+
+    let filtered = codex_matches(s)
+    let (start, end, total_pages) = penny.domain.paginate_bounds(filtered.len(), s.codex_page, CODEX_PAGE)
+
+    penny.kit.search_filter_bar(
+        mut v,
+        "search",
+        penny.kit.SearchFilterProps {
+            query: s.codex_search.clone()
+            placeholder_label: "Search STW items, heroes and schematics…"
+            count_text: "${penny.domain.format_commas(filtered.len())} of ${penny.domain.format_commas(s.codex.len())}"
+        },
+        p,
+    ) { move txt =>
+        .SetCodexSearch(move txt)
+    }
+
+    if filtered.is_empty() {
+        penny.kit.panel(mut v, "list", p) { mut v =>
+            penny.kit.empty_state(mut v, "empty", "Nothing matches", "Try a broader name or category.", p)
+        }
+    } else {
+        let (cols, w) = tile_columns(s, mut v, 176.0, 0.0)
+        tile_grid(mut v, "tiles", end - start, cols) { mut v, i =>
+            let c = filtered[start + i].clone()
+            let props = penny.kit.TileProps { title: c.name.clone(), sub: c.kind.label(), tint: penny.kit.rarity_color(c.rarity) }
+            penny.kit.art_tile(mut v, "cx_$i", s.art.image(item_art_path(c.template_id, c.name)), props, w, 176.0, .None)
+        }
+    }
+
+    penny.kit.pager(
+        mut v,
+        "pager",
+        penny.kit.PagerProps { page: s.codex_page, total_pages, total_items: filtered.len() },
+        p,
+        .CodexPrevPage,
+        .CodexNextPage,
+    )
+}
+
+// ── STW Activity ───────────────────────────────────────────────────────────
+
+pub fn draw_quests(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Quests", "Track active quests, reroll dailies, and inspect campaign progress", penny.kit.HeaderBadges {}, p, .Some(.RefreshCurrent))
+
+    penny.kit.account_gate(mut v, "gate", has_linked_account(s), "your active quests", p, .Navigate(.AddAccount)) { mut v =>
+        penny.kit.panel(mut v, "list", p) { mut v =>
+            penny.kit.panel_header(mut v, "ph", "Active quests", "${s.quests.len()} tracked", p)
+            if s.quests.is_empty() {
+                penny.kit.empty_state(mut v, "empty", "No active quests loaded", "Refresh your Campaign profile to sync daily and weekly quests.", p)
+            } else {
+                for i in 0..s.quests.len() {
+                    let q = s.quests[i].clone()
+                    let reward = if q.vbucks_reward > 0 {
+                        "${q.vbucks_reward} V-Bucks"
+                    } else if q.xray_tickets_reward > 0 {
+                        "${q.xray_tickets_reward} X-Ray Tickets"
+                    } else {
+                        q.category.clone()
+                    }
+                    let rew_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(penny.kit.SIZE_UI, penny.kit.FACE_SEMIBOLD) })
+                    penny.kit.progress_row(mut v, "q_$i", s.art.image(ART_DAILY), q.title, q.progress, q.target, p) { mut v =>
+                        v.row("rew", ui.Box { w: .Fixed { pt: 92.0 }, align: .Center, gap: 7.0 }) { mut v =>
+                            if q.vbucks_reward > 0 {
+                                v.image("vb", ui.Size { w: 26.0, h: 26.0 }, s.art.image(ART_VBUCKS).id)
+                                v.text("n", "${q.vbucks_reward}", rew_st)
+                            } else {
+                                v.text("n", reward, rew_st)
+                            }
+                        }
+                        v.row("act", ui.Box { w: .Fixed { pt: 74.0 }, justify: .End }) { mut v =>
+                            if q.is_daily { penny.kit.button(mut v, "rr", "Reroll", .Secondary, .Sm, p, .RerollDailyQuest(q.id.clone())) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_ventures(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Ventures", "Current Ventures season level, power rating, and milestone rewards", penny.kit.HeaderBadges { beta: true, read_only: true }, p, .Some(.RefreshCurrent))
+
+    penny.kit.account_gate(mut v, "gate", has_linked_account(s), "Ventures progress", p, .Navigate(.AddAccount)) { mut v =>
+        let vn = s.ventures
+        v.row("stats", ui.Box { gap: 10.0 }) { mut v =>
+            penny.kit.stat_tile(mut v, "lv", "Ventures level", "Lv.${vn.level}/${vn.max_level}", true, p)
+            penny.kit.stat_tile(mut v, "pl", "Ventures PL", "PL ${vn.power_level}", false, p)
+            penny.kit.stat_tile(mut v, "xp", "Season XP", penny.domain.format_commas(vn.xp_current), false, p)
+            penny.kit.stat_tile(mut v, "sn", "Season", vn.season_name, false, p)
+        }
+        penny.kit.panel(mut v, "prog", p) { mut v =>
+            penny.kit.panel_header(mut v, "ph", "Next reward", vn.next_reward, p)
+            let ratio = if vn.xp_next == 0 { 1.0 } else { clamp_ratio(vn.xp_current.to_f32(), vn.xp_next.to_f32()) }
+            penny.kit.progress_bar(mut v, "bar", ratio, p.primary, p)
+        }
+    }
+}
+
+pub fn draw_xp_boosts(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "XP boosts", "Calculate and consume personal or teammate XP boosts in bulk", penny.kit.HeaderBadges {}, p, .Some(.RefreshCurrent))
+
+    penny.kit.account_gate(mut v, "gate", has_linked_account(s), "your XP boosts", p, .Navigate(.AddAccount)) { mut v =>
+        let xp = s.xp_boost_plan
+        v.row("stats", ui.Box { gap: 10.0 }) { mut v =>
+            penny.kit.stat_tile(mut v, "nd", "Boosts needed", "${xp.boosts_needed}", true, p)
+            penny.kit.stat_tile(mut v, "ps", "Personal boosts", "${xp.personal_available}", false, p)
+            penny.kit.stat_tile(mut v, "tm", "Teammate boosts", "${xp.teammate_available}", false, p)
+            penny.kit.stat_tile(mut v, "cu", "Boosted XP", penny.domain.format_commas(xp.current_boosted_xp), false, p)
+        }
+        penny.kit.panel(mut v, "act", p) { mut v =>
+            penny.kit.panel_header(mut v, "ph", "Target boosted XP", "${penny.domain.format_commas(xp.current_boosted_xp)} / ${penny.domain.format_commas(xp.target_xp)}", p)
+            penny.kit.progress_bar(mut v, "bar", clamp_ratio(xp.current_boosted_xp.to_f32(), xp.target_xp.to_f32()), p.primary, p)
+            v.row("btns", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                penny.kit.button_opt(mut v, "use", "Activate 1 Personal XP Boost", .Primary, .Md, xp.personal_available == 0, p, .ConsumeXpBoosts)
+                penny.kit.pill(mut v, "step", "+${penny.domain.format_commas(xp.xp_per_boost)} XP / boost", p.teal, p)
+            }
+        }
+    }
+}
+
+pub fn draw_outpost(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Storm Shield outpost", "Interactive camera-projected outpost structure, trap, and amplifier viewer", penny.kit.HeaderBadges { beta: true, read_only: true }, p, .Some(.RefreshCurrent))
+
+    penny.kit.account_gate(mut v, "gate", has_linked_account(s), "your Storm Shield outposts", p, .Navigate(.AddAccount)) { mut v =>
+        let report = s.current_outpost()
+        let counts = penny.domain.count_outpost_structures(report)
+
+        v.row("zones", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            penny.kit.chip(mut v, "sw", "Stonewood", s.outpost_zone is .Stonewood, penny.kit.zone_color(.Stonewood), p, .SelectOutpostZone(.Stonewood))
+            penny.kit.chip(mut v, "pk", "Plankerton", s.outpost_zone is .Plankerton, penny.kit.zone_color(.Plankerton), p, .SelectOutpostZone(.Plankerton))
+            penny.kit.chip(mut v, "cv", "Canny Valley", s.outpost_zone is .CannyValley, penny.kit.zone_color(.CannyValley), p, .SelectOutpostZone(.CannyValley))
+            penny.kit.chip(mut v, "tp", "Twine Peaks", s.outpost_zone is .TwinePeaks, penny.kit.zone_color(.TwinePeaks), p, .SelectOutpostZone(.TwinePeaks))
+        }
+
+        v.row("stats", ui.Box { gap: 10.0 }) { mut v =>
+            penny.kit.stat_tile(mut v, "bc", "Structures", "${report.build_count}/${report.build_limit}", true, p)
+            penny.kit.stat_tile(mut v, "tr", "Traps", "${report.trap_count}", false, p)
+            penny.kit.stat_tile(mut v, "am", "Amplifiers", "${report.amplifier_count}", false, p)
+            penny.kit.stat_tile(mut v, "wv", "Endurance record", "Wave ${report.endurance_wave_record}", false, p)
+        }
+
+        let zc = penny.kit.zone_color(report.zone)
+        penny.kit.panel(mut v, "controls", p) { mut v =>
+            v.row("toolbar", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                penny.kit.button(mut v, "zout", "Zoom −", .Secondary, .Sm, p, .OutpostZoomOut)
+                penny.kit.button(mut v, "zin", "Zoom +", .Secondary, .Sm, p, .OutpostZoomIn)
+                penny.kit.button(mut v, "rot", "Rotate 90°", .Secondary, .Sm, p, .OutpostRotate)
+                penny.kit.chip(mut v, "iso", if s.outpost_camera.isometric { "Isometric" } else { "Top-down" }, true, p.primary, p, .OutpostToggleIso)
+                v.space()
+                penny.kit.chip(mut v, "l0", "Walls", s.outpost_layers.walls, zc, p, .OutpostToggleLayer(0u8))
+                penny.kit.chip(mut v, "l1", "Floors", s.outpost_layers.floors, zc, p, .OutpostToggleLayer(1u8))
+                penny.kit.chip(mut v, "l2", "Stairs", s.outpost_layers.stairs, zc, p, .OutpostToggleLayer(2u8))
+                penny.kit.chip(mut v, "l3", "Roofs", s.outpost_layers.roofs, zc, p, .OutpostToggleLayer(3u8))
+                penny.kit.chip(mut v, "l4", "Traps", s.outpost_layers.traps, p.warning, p, .OutpostToggleLayer(4u8))
+                penny.kit.chip(mut v, "l5", "Amplifiers", s.outpost_layers.amplifiers, p.teal, p, .OutpostToggleLayer(5u8))
+            }
+        }
+
+        penny.kit.outpost_canvas_camera(mut v, "canvas", report, s.outpost_camera, s.outpost_layers, p)
+
+        penny.kit.panel(mut v, "breakdown", p) { mut v =>
+            penny.kit.panel_header(mut v, "ph", "Structure breakdown", "${counts.total_builds} mapped pieces", p)
+            penny.kit.key_value(mut v, "w", "Walls", "${counts.walls}", p)
+            penny.kit.key_value(mut v, "fl", "Floors", "${counts.floors}", p)
+            penny.kit.key_value(mut v, "st", "Stairs", "${counts.stairs}", p)
+            penny.kit.key_value(mut v, "rf", "Roofs", "${counts.roofs}", p)
+            penny.kit.key_value(mut v, "tr", "Traps", "${counts.traps}", p)
+            penny.kit.key_value(mut v, "am", "Amplifiers", "${counts.amplifiers}", p)
+        }
+    }
+}
+
+pub fn draw_shop(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Llama & gold shop", "Browse daily llamas, event offers, and weekly gold items", penny.kit.HeaderBadges {}, p, .Some(.RefreshCurrent))
+
+    penny.kit.account_gate(mut v, "gate", has_linked_account(s), "the Llama & gold shop", p, .Navigate(.AddAccount)) { mut v =>
+        if s.shop_offers.is_empty() {
+            penny.kit.panel(mut v, "offers", p) { mut v =>
+                penny.kit.empty_state(mut v, "empty", "No offers yet", "Refresh to load today's shop.", p)
+            }
+        } else {
+            let (cols, w) = tile_columns(s, mut v, 236.0, 0.0)
+            tile_grid(mut v, "offers", s.shop_offers.len(), cols) { mut v, i =>
+                let o = s.shop_offers[i].clone()
+                let props = penny.kit.TileProps {
+                    title: o.title.clone()
+                    sub: "${o.remaining} left"
+                    figure: if o.is_free { "Free" } else { "${penny.domain.format_commas(o.price)} ${o.currency}" }
+                    tint: penny.kit.rarity_color(o.rarity)
+                }
+                penny.kit.art_tile(mut v, "of_$i", s.art.image(reward_label_art(o.title)), props, w, 264.0, .None)
+            }
+        }
+    }
+}
+
+pub fn draw_open_llamas(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Open llamas", "Batch-open owned card packs with an optional recycle ceiling", penny.kit.HeaderBadges { beta: true }, p, .Some(.RefreshCurrent))
+
+    penny.kit.account_gate(mut v, "gate", has_linked_account(s), "your owned llamas", p, .Navigate(.AddAccount)) { mut v =>
+        if s.owned_llamas.is_empty() {
+            penny.kit.panel(mut v, "none", p) { mut v =>
+                penny.kit.empty_state(mut v, "empty", "No unopened llamas", "Llamas you earn show up here.", p)
+            }
+        } else {
+            let (cols, w) = tile_columns(s, mut v, 280.0, 0.0)
+            tile_grid(mut v, "llamas", s.owned_llamas.len(), cols) { mut v, i =>
+                let l = s.owned_llamas[i].clone()
+                let props = penny.kit.TileProps { title: l.name.clone(), sub: "Unopened", figure: "${l.count}", tint: penny.kit.rarity_color(l.rarity) }
+                penny.kit.art_tile(mut v, "ll_$i", s.art.image(reward_label_art(l.name)), props, w, 320.0, .None)
+            }
+        }
+        penny.kit.panel(mut v, "packs", p) { mut v =>
+            penny.kit.panel_header(mut v, "ph", "Open llamas", "Recycle: ${s.open_llama_ceiling.label()}", p)
+            v.row("acts", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                penny.kit.chip(mut v, "c_off", "Recycle: Off", s.open_llama_ceiling is .Off, p.primary, p, .SetOpenLlamaCeiling(.Off))
+                penny.kit.chip(mut v, "c_rare", "Rare & below", s.open_llama_ceiling is .Rare, p.primary, p, .SetOpenLlamaCeiling(.Rare))
+                penny.kit.chip(mut v, "c_epic", "Epic & below", s.open_llama_ceiling is .Epic, p.primary, p, .SetOpenLlamaCeiling(.Epic))
+                v.space()
+                penny.kit.button(mut v, "open", "Open 1 batch", .Primary, .Md, p, .OpenOwnedLlamas)
+            }
+        }
+    }
+}
+
+pub fn draw_leaderboards(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Leaderboards", "Global Save the World rankings from PennyDB", penny.kit.HeaderBadges { beta: true, read_only: true }, p, .Some(.RefreshCurrent))
+    penny.kit.panel(mut v, "lb", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Top commanders", "${s.leaderboards.len()} ranked", p)
+        if s.leaderboards.is_empty() {
+            penny.kit.empty_state(mut v, "empty", "No leaderboard entries loaded", "Refresh to pull the latest PennyDB rankings.", p)
+        } else {
+            for i in 0..s.leaderboards.len() {
+                let e = s.leaderboards[i].clone()
+                let rank_st = v.style(ui.Style { color: .Some(if e.rank == 1 { penny.kit.rarity_color(.Mythic) } else { penny.kit.soft_text(p) }), font: penny.kit.display_font(34.0) })
+                let pow_st = v.style(ui.Style { color: .Some(p.text), font: penny.kit.display_font(30.0) })
+                v.row("lb_$i", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                    v.row("rk", ui.Box { w: .Fixed { pt: 46.0 }, justify: .Center }) { mut v => v.text("n", "${e.rank}", rank_st) }
+                    penny.kit.art_row(mut v, "who", penny.kit.Pic.none(), e.display_name, e.secondary, p) { mut v =>
+                        v.text("pl", "${e.value}", pow_st)
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_timeline(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Timeline", "Seasons, events and known issues", penny.kit.HeaderBadges { read_only: true }, p, .Some(.RefreshCurrent))
+    if s.timeline.is_empty() {
+        penny.kit.panel(mut v, "tl", p) { mut v =>
+            penny.kit.empty_state(mut v, "empty", "Nothing scheduled", "Refresh to load the season calendar.", p)
+        }
+    }
+    let w = content_width(s, mut v) - PAGE_PAD * 2.0
+    for i in 0..s.timeline.len() {
+        let e = s.timeline[i].clone()
+        penny.kit.art_banner(mut v, "ev_$i", s.art.image("${timeline_art_path(e)}#banner"), e.title, e.status, e.date_range, w, 168.0)
+    }
+}
+
+const SURVIVOR_PAGE: u64 = 24
+const DEFENDER_PAGE: u64 = 8
+
+/// Every survivor with their own portrait, leads first.
+pub fn draw_survivors(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Survivors", "Leads and supporters, by personality and set bonus", penny.kit.HeaderBadges {}, p, .Some(.RefreshCurrent))
+    penny.kit.account_gate(mut v, "gate", has_linked_account(s), "Survivors", p, .Navigate(.AddAccount)) { mut v =>
+        let order: Vec<u64> = []
+        for i in 0..s.survivors.len() { if s.survivors[i].is_lead { order.push(i) } }
+        for i in 0..s.survivors.len() { if !s.survivors[i].is_lead { order.push(i) } }
+        if order.is_empty() {
+            penny.kit.panel(mut v, "none", p) { mut v =>
+                penny.kit.empty_state(mut v, "empty", "No survivors yet", "Refresh to load your survivors.", p)
+            }
+        }
+        let (start, end, pages) = penny.domain.paginate_bounds(order.len(), s.vault_page, SURVIVOR_PAGE)
+        let (cols, w) = tile_columns(s, mut v, 196.0, 0.0)
+        tile_grid(mut v, "tiles", end - start, cols) { mut v, i =>
+            let sv = s.survivors[order[start + i]].clone()
+            let props = penny.kit.TileProps {
+                title: sv.name.clone()
+                sub: if sv.is_lead { "Lead · ${sv.personality}" } else { sv.personality.clone() }
+                figure: "${sv.rating}"
+                tint: penny.kit.rarity_color(sv.rarity)
+            }
+            penny.kit.art_tile(mut v, "sv_$i", s.art.image(survivor_art_path(sv.template_id)), props, w, 232.0, .None)
+        }
+        if pages > 1 {
+            penny.kit.pager(mut v, "pager", penny.kit.PagerProps { page: s.vault_page, total_pages: pages, total_items: order.len() }, p, .VaultPrevPage, .VaultNextPage)
+        }
+    }
+}
+
+/// One F.O.R.T. stat: name, bar against the best of the four, value, research level.
+priv fn draw_fort_line(mut v: ui.View<Msg>, key: str, label: str, value: i64, top: i64, research: u64, tint: ui.Color, p: penny.kit.Palette) {
+    let l_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(penny.kit.SIZE_UI, penny.kit.FACE_SEMIBOLD) })
+    let r_st = v.style(ui.Style { color: .Some(penny.kit.soft_text(p)), font: ui.Font.sized(penny.kit.SIZE_XS, penny.kit.FACE_REGULAR) })
+    let n_st = v.style(ui.Style { color: .Some(tint), font: penny.kit.figure_font(24.0) })
+    v.row(key, ui.Box { align: .Center, gap: 18.0 }) { mut v =>
+        v.col("name", ui.Box { w: .Fixed { pt: 118.0 } }) { mut v =>
+            v.text("l", label, l_st)
+            v.text("r", "Research $research", r_st)
+        }
+        v.col("bar_wrap", ui.Box { w: .Fill }) { mut v =>
+            penny.kit.progress_bar(mut v, "bar", std.num.max<i64>(value, 0).to_f32() / top.to_f32(), tint, p)
+        }
+        v.row("num", ui.Box { w: .Fixed { pt: 64.0 }, justify: .End }) { mut v =>
+            v.text("n", penny.domain.format_signed_commas(value), n_st)
+        }
+    }
+}
+
+priv fn draw_alert_switches(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.toggle(mut v, "grp", "4-player only", s.group_only_alerts, p, .ToggleGroupOnly)
+    penny.kit.toggle(mut v, "hide", "Hide done", s.hide_completed_alerts, p, .ToggleHideCompleted)
+}

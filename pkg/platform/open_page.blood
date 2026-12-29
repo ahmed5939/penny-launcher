@@ -1,0 +1,13 @@
+namespace penny.platform
+
+/// Opens `url` in the player's browser. The caller has already checked it is a page Penny trusts.
+pub fn open_page(url: str) -> bool needs { std.sys.Process, std.sys.Env } {
+    // Each opener takes the address as one argument, so nothing in it reaches a shell.
+    let (program, args): (str, Vec<str>) = match std.os.target() {
+        .Windows => ("rundll32.exe", ["url.dll,FileProtocolHandler", url.clone()])
+        .MacOs => ("open", [url.clone()])
+        _ => ("xdg-open", [url.clone()])
+    }
+    // Not waited for: on some desktops the opener lives as long as the browser does.
+    (try spawn_detached(program, move args, "")) is .Ok(_)
+}

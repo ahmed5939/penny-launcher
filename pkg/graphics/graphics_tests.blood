@@ -1,0 +1,32 @@
+namespace penny.graphics
+
+priv fn card(vendor: str, has_screen: bool) -> Card { Card { vendor: vendor.clone(), has_screen } }
+
+test "a laptop screen on Intel or AMD skips the idle NVIDIA card" {
+    assert pick_drivers([card("0x10de", false), card("0x8086", true)]) == .Some(INTEL_DRIVERS)
+    assert pick_drivers([card("0x1002", true), card("0x10de", false)]) == .Some(AMD_DRIVERS)
+}
+
+test "a screen on NVIDIA keeps every driver" {
+    assert pick_drivers([card("0x10de", true), card("0x8086", false)]).is_none()
+    assert pick_drivers([card("0x8086", true), card("0x10de", true)]).is_none()
+}
+
+test "one card, no screens, or no NVIDIA keeps every driver" {
+    assert pick_drivers([card("0x10de", true)]).is_none()
+    assert pick_drivers([card("0x8086", true)]).is_none()
+    assert pick_drivers([card("0x10de", false), card("0x8086", false)]).is_none()
+    assert pick_drivers([]).is_none()
+}
+
+test "a driver choice made after start never reaches programs Penny opens" {
+    provide { std.sys.Env.Snapshot, Setting } {
+        assert std.sys.Env.var("PENNY_TEST_DRIVER").is_none()
+        assert Setting.set(c"PENNY_TEST_DRIVER", c"intel_icd*", 0) == 0
+        let live = provide { std.sys.SystemEnv } { std.sys.Env.var("PENNY_TEST_DRIVER") }
+        assert live == .Some("intel_icd*")
+        let entries = child_env() ?? []
+        for line in entries { assert !line.starts_with("PENNY_TEST_DRIVER=") }
+        assert !(std.os.target() is .Linux) || !entries.is_empty()
+    }
+}

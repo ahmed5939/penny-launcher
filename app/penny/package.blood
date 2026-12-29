@@ -1,0 +1,27 @@
+Package {
+    name: "penny"
+    version: "2.0.0"
+    entry: "penny.main"
+    windows: Windows {
+        icon: "icon.ico"
+        product: "Penny"
+        description: "Native Fortnite Save the World companion and account launcher"
+        company: "Ahmed (ahmed5939)"
+    }
+    // Started from Explorer, Penny must not open a console beside its window.
+    ffi: .Some { value: Ffi { windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } } }
+    deps: [
+        Dep { name: "penny.domain", source: .Path { path: "../../pkg/domain" }, caps: [] }
+        Dep { name: "penny.epic", source: .Path { path: "../../pkg/epic" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "penny.platform", source: .Path { path: "../../pkg/platform" }, caps: [.Clock, .Env, .Fs, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "penny.secrets", source: .Path { path: "../../pkg/secrets" }, caps: [.Fs, .Random], allow_ffi: true }
+        Dep { name: "penny.graphics", source: .Path { path: "../../pkg/graphics" }, caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "penny.kit", source: .Path { path: "../../pkg/kit" }, caps: [] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "fuzzy", source: .Blood }
+    ]
+}

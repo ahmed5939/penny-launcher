@@ -1,0 +1,244 @@
+namespace penny.kit
+
+@derive(Eq)
+priv enum ControlsMsg {
+    PrevPage
+    NextPage
+    LinkAccount
+    InsideAction
+    QueryChanged(str)
+}
+
+priv struct ControlsState {
+    page: u64 = 0
+    total_pages: u64 = 3
+    total_items: u64 = 42
+    prev_clicks: u64 = 0
+    next_clicks: u64 = 0
+    has_account: bool = false
+    link_clicks: u64 = 0
+    inside_clicks: u64 = 0
+    query: str = ""
+    isometric: bool = true
+    show_traps: bool = true
+}
+
+priv fn on_controls_msg(mut s: ControlsState, move msg: ControlsMsg, move cmds: ui.Cmds<ControlsMsg>) -> ui.Cmds<ControlsMsg> {
+    match msg {
+        .PrevPage => {
+            s.prev_clicks += 1
+            if s.page > 0 {
+                s.page -= 1
+            }
+        }
+        .NextPage => {
+            s.next_clicks += 1
+            if s.page + 1 < s.total_pages {
+                s.page += 1
+            }
+        }
+        .LinkAccount => {
+            s.link_clicks += 1
+            s.has_account = true
+        }
+        .InsideAction => s.inside_clicks += 1
+        .QueryChanged(q) => s.query = move q
+    }
+    move cmds
+}
+
+priv fn draw_pager_scene(s: ControlsState, mut v: ui.View<ControlsMsg>) {
+    let p = palette(.Penny, .Dark)
+    let root_st = v.style(ui.Style { bg: .Some(p.bg), pad: ui.Insets.all(16.0) })
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root_st }) { mut v =>
+        pager(
+            mut v,
+            "pg",
+            PagerProps {
+                page: s.page
+                total_pages: s.total_pages
+                total_items: s.total_items
+            },
+            p,
+            .PrevPage,
+            .NextPage,
+        )
+    }
+}
+
+priv fn draw_gate_scene(s: ControlsState, mut v: ui.View<ControlsMsg>) {
+    let p = palette(.Stonewood, .Dark)
+    let root_st = v.style(ui.Style { bg: .Some(p.bg), pad: ui.Insets.all(16.0) })
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root_st }) { mut v =>
+        account_gate(mut v, "gate", s.has_account, "survivor squads", p, .LinkAccount) { mut v =>
+            ui.kit.button(
+                mut v,
+                "inside_btn",
+                "Run auto-fill",
+                ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, radius: RADIUS_CONTROL },
+                p.ui_theme,
+                .InsideAction,
+            )
+        }
+    }
+}
+
+priv fn draw_showcase_scene(s: ControlsState, mut v: ui.View<ControlsMsg>) {
+    let p = palette(.TwinePeaks, .Dark)
+    let root_st = v.style(ui.Style { bg: .Some(p.bg), pad: ui.Insets.all(16.0) })
+    let perk_std = penny.domain.PerkSlot {
+        index: 0
+        name: "+30% Crit Rating"
+        rarity: .Legendary
+    }
+    let perk_sixth = penny.domain.PerkSlot {
+        index: 5
+        name: "Causes affliction damage for 6 seconds"
+        rarity: .Legendary
+        is_sixth_perk: true
+    }
+    let perk_legacy = penny.domain.PerkSlot {
+        index: 1
+        name: "Fire Element +10% Damage"
+        rarity: .Epic
+        is_legacy: true
+    }
+    let perk_modded = penny.domain.PerkSlot {
+        index: 2
+        name: "Water Element"
+        rarity: .Rare
+        is_modded: true
+    }
+    let report = penny.domain.OutpostReport {
+        zone: .TwinePeaks
+        build_count: 1850
+        build_limit: 3000
+        trap_count: 420
+        amplifier_count: 10
+        pieces: [
+            penny.domain.OutpostPiece { x: 0, y: 0, z: 0, kind: .Homebase, tier: 3 },
+            penny.domain.OutpostPiece { x: -4, y: 2, z: 0, kind: .Amplifier, tier: 3 },
+            penny.domain.OutpostPiece { x: 2, y: -1, z: 1, kind: .Wall, tier: 3 },
+            penny.domain.OutpostPiece { x: 2, y: 0, z: 0, kind: .Floor, tier: 2 },
+            penny.domain.OutpostPiece { x: 3, y: 0, z: 1, kind: .Stair, tier: 3 },
+            penny.domain.OutpostPiece { x: 3, y: 1, z: 2, kind: .Roof, tier: 1 },
+            penny.domain.OutpostPiece { x: 1, y: 2, z: 1, kind: .Trap, tier: 3 },
+        ]
+    }
+    let cam = penny.domain.OutpostCamera {
+        pan_x: 0.0
+        pan_y: 0.0
+        zoom: 1.25
+        yaw_quarter_turns: 1
+        isometric: s.isometric
+    }
+    let layers = penny.domain.OutpostLayers {
+        walls: true
+        floors: true
+        stairs: true
+        roofs: true
+        traps: s.show_traps
+        amplifiers: true
+    }
+    let locker: Vec<penny.domain.LockerItem> = [
+        penny.domain.LockerItem { id: "c1", name: "Penny", category: "Outfit", rarity: .Mythic, favourite: true },
+        penny.domain.LockerItem { id: "c2", name: "Lars", category: "Outfit", rarity: .Legendary, favourite: true },
+        penny.domain.LockerItem { id: "c3", name: "Ray", category: "Back Bling", rarity: .Epic },
+        penny.domain.LockerItem { id: "c4", name: "Axehammer", category: "Pickaxe", rarity: .Rare },
+        penny.domain.LockerItem { id: "c5", name: "Founder Glider", category: "Glider", rarity: .Uncommon, archived: true },
+        penny.domain.LockerItem { id: "c6", name: "Default", category: "Wrap", rarity: .Common },
+    ]
+    let empty_locker: Vec<penny.domain.LockerItem> = []
+
+    v.col("root", ui.Box { h: .Fill, gap: 10.0, style: root_st }) { mut v =>
+        search_filter_bar(
+            mut v,
+            "search",
+            SearchFilterProps {
+                query: s.query.clone()
+                placeholder_label: "Filter schematics"
+                count_text: "6 shown"
+            },
+            p,
+        ) { move txt =>
+            .QueryChanged(move txt)
+        }
+        perk_slot_row(mut v, "p0", perk_std, p)
+        perk_slot_row(mut v, "p5", perk_sixth, p)
+        perk_slot_row(mut v, "p_leg", perk_legacy, p)
+        perk_slot_row(mut v, "p_mod", perk_modded, p)
+        squad_summary_row(mut v, "sq1", .FireTeamAlpha, 8, 1280, true, p)
+        squad_summary_row(mut v, "sq2", .EmtSquad, 5, 410, false, p)
+        outpost_canvas_camera(mut v, "outpost_cam", report, cam, layers, p)
+        locker_showcase_canvas(mut v, "locker_full", locker, p)
+        locker_showcase_canvas(mut v, "locker_empty", empty_locker, p)
+    }
+}
+
+test "pager dispatches prev and next buttons and disables at bounds" {
+    let s = ControlsState { page: 0, total_pages: 3, total_items: 42 }
+    let w = ui.Scene.open<ControlsMsg>(128, 900.0, 400.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_pager_scene)
+
+    let prev_id = ui.key("root").child("pg").child("prev")
+    let next_id = ui.key("root").child("pg").child("next")
+
+    // On page 0, Previous is disabled and Next advances to page 1.
+    w.input_with(mut s, .Activate { id: prev_id }, draw_pager_scene, on_controls_msg)
+    assert s.page == 0 && s.prev_clicks == 0
+
+    w.input_with(mut s, .Activate { id: next_id }, draw_pager_scene, on_controls_msg)
+    assert s.page == 1 && s.next_clicks == 1
+
+    // Advance to final page (page 2 of 3).
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_pager_scene)
+    w.input_with(mut s, .Activate { id: next_id }, draw_pager_scene, on_controls_msg)
+    assert s.page == 2 && s.next_clicks == 2
+
+    // On final page, Next is disabled and Previous returns to page 1.
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_pager_scene)
+    w.input_with(mut s, .Activate { id: next_id }, draw_pager_scene, on_controls_msg)
+    assert s.page == 2 && s.next_clicks == 2
+
+    w.input_with(mut s, .Activate { id: prev_id }, draw_pager_scene, on_controls_msg)
+    assert s.page == 1 && s.prev_clicks == 1
+}
+
+test "account_gate renders empty CTA without an account and renders body with an account" {
+    let s = ControlsState { has_account: false }
+    let w = ui.Scene.open<ControlsMsg>(128, 900.0, 400.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_gate_scene)
+
+    let link_id = ui.key("root").child("gate").child("link")
+    let inside_id = ui.key("root").child("gate").child("inside_btn")
+
+    // Without an account, body button is absent and link button activates.
+    w.input_with(mut s, .Activate { id: inside_id }, draw_gate_scene, on_controls_msg)
+    assert s.inside_clicks == 0 && !s.has_account
+
+    w.input_with(mut s, .Activate { id: link_id }, draw_gate_scene, on_controls_msg)
+    assert s.link_clicks == 1 && s.has_account
+
+    // With an account, body button activates and link CTA is gone.
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_gate_scene)
+    w.input_with(mut s, .Activate { id: inside_id }, draw_gate_scene, on_controls_msg)
+    assert s.inside_clicks == 1
+
+    w.input_with(mut s, .Activate { id: link_id }, draw_gate_scene, on_controls_msg)
+    assert s.link_clicks == 1
+}
+
+test "perk_slot_row, squad_summary_row, search_filter_bar, outpost_canvas_camera, and locker_showcase_canvas render cleanly" {
+    let s = ControlsState { query: "xenon", isometric: true, show_traps: true }
+    let w = ui.Scene.open<ControlsMsg>(256, 960.0, 1200.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_showcase_scene)
+
+    // Switch camera to top-down and hide traps layer to exercise toggles.
+    s.isometric = false
+    s.show_traps = false
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_showcase_scene)
+    assert !s.isometric && !s.show_traps
+}

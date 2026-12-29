@@ -1,0 +1,260 @@
+namespace penny.domain
+
+/// Relationship status in the Epic Friends list.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum FriendRelation {
+    Friend
+    Incoming
+    Outgoing
+    Blocked
+}
+
+pub fn FriendRelation.label(r: FriendRelation) -> str {
+    match r {
+        .Friend => "Friends"
+        .Incoming => "Incoming requests"
+        .Outgoing => "Outgoing requests"
+        .Blocked => "Blocked"
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FriendEntry {
+    pub account_id: str
+    pub display_name: str
+    pub alias: str = ""
+    pub relation: FriendRelation = .Friend
+    pub online: bool = false
+    pub status_text: str = ""
+    pub mutual_count: u64 = 0
+}
+
+/// Custom Epic Online Services presence state.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum PresenceStatus {
+    Online
+    Away
+    DoNotDisturb
+    Offline
+}
+
+pub fn PresenceStatus.label(s: PresenceStatus) -> str {
+    match s {
+        .Online => "Online"
+        .Away => "Away"
+        .DoNotDisturb => "Do not disturb"
+        .Offline => "Appear offline"
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CustomPresence {
+    pub active: bool = false
+    pub status: PresenceStatus = .Online
+    pub message: str = ""
+    pub playlist: str = ""
+    pub party_size: u8 = 1
+    pub party_max: u8 = 4
+}
+
+/// Battle Royale locker cosmetic entry.
+@derive(Eq, Show, std.Json)
+pub struct LockerItem {
+    pub id: str
+    pub name: str
+    pub category: str
+    pub rarity: Rarity = .Epic
+    pub favourite: bool = false
+    pub archived: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LockerLoadout {
+    pub index: u8
+    pub name: str
+    pub outfit: str
+    pub back_bling: str = ""
+    pub pickaxe: str = ""
+    pub glider: str = ""
+    pub active: bool = false
+}
+
+/// Battle Royale Relic / Sprite entry (cleaned up from `sprites`).
+@derive(Eq, Show, std.Json)
+pub struct RelicEntry {
+    pub id: str
+    pub name: str
+    pub rarity: Rarity
+    pub season: str
+    pub owned_accounts: Vec<str> = []
+    pub recoverable: bool = false
+}
+
+/// Remote MCP `ExecuteTerminalCommand` code entry (cleaned up from `lobby-hacks`).
+@derive(Eq, Show, std.Json)
+pub struct TerminalCode {
+    pub code: str
+    pub title: str
+    pub reward_summary: str
+    pub category: str = "Campaign"
+    pub active: bool = true
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TerminalCodeResult {
+    pub code: str
+    pub succeeded: bool
+    pub detail: str
+}
+
+/// Epic Games Library title, free game offer, cloud save, and playtime.
+@derive(Eq, Show, std.Json)
+pub struct LibraryTitle {
+    pub catalog_id: str
+    pub title: str
+    pub namespace_id: str
+    pub installed: bool = false
+    pub playtime_minutes: u64 = 0
+    pub achievements_unlocked: u64 = 0
+    pub achievements_total: u64 = 0
+    pub has_cloud_saves: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FreeGameOffer {
+    pub title: str
+    pub subtitle: str
+    pub ends_at: str
+    pub owned: bool = false
+    pub active_now: bool = true
+}
+
+/// Battle Royale career stats, Ranked (Habanero), and Competitive Tournaments.
+@derive(Copy, Eq, Show, std.Json)
+pub struct BrStats {
+    pub wins: u64 = 0
+    pub matches: u64 = 0
+    pub eliminations: u64 = 0
+    pub minutes_played: u64 = 0
+    pub win_rate_permille: u64 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct RankedDivision {
+    pub track_name: str
+    pub rank_label: str
+    pub progress_percent: u8 = 0
+    pub peak_label: str = ""
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TournamentEvent {
+    pub event_id: str
+    pub title: str
+    pub server_region: str
+    pub schedule: str
+    pub points: u64 = 0
+    pub rank_percent: u8 = 0
+}
+
+/// Penny Rewind — year-in-review story slide.
+@derive(Eq, Show, std.Json)
+pub struct RewindSlide {
+    pub eyebrow: str
+    pub headline_figure: str
+    pub caption: str
+    pub footnote: str = ""
+    pub accent_theme: ThemeId = .Penny
+}
+
+/// Builds the Penny Rewind slide deck from real account metrics.
+pub fn build_rewind_slides(
+    account_name: str,
+    power_level: u64,
+    vbucks_earned: u64,
+    missions_done: u64,
+    br_wins: u64,
+    playtime_hours: u64,
+) -> Vec<RewindSlide> {
+    [
+        RewindSlide {
+            eyebrow: "Penny Rewind"
+            headline_figure: account_name.clone()
+            caption: "Your Save the World & Battle Royale year at a glance"
+            footnote: "Computed locally from your synced profiles"
+            accent_theme: .Penny
+        },
+        RewindSlide {
+            eyebrow: "Homebase Power"
+            headline_figure: "PL ${power_level}"
+            caption: "Commander strength across all eight survivor squads"
+            footnote: "Pre-v39 Homebase rating curve"
+            accent_theme: .TwinePeaks
+        },
+        RewindSlide {
+            eyebrow: "Mission Alerts"
+            headline_figure: format_commas(missions_done)
+            caption: "Tracked Save the World missions completed"
+            footnote: "${format_commas(vbucks_earned)} V-Bucks earned from alerts & dailies"
+            accent_theme: .Stonewood
+        },
+        RewindSlide {
+            eyebrow: "Battle Royale & Playtime"
+            headline_figure: "${format_commas(playtime_hours)}h"
+            caption: "Total hours played across Fortnite modes"
+            footnote: "${format_commas(br_wins)} Victory Royales recorded"
+            accent_theme: .Ventures
+        },
+    ]
+}
+
+/// V-Bucks balance split across platforms.
+@derive(Copy, Eq, Show, std.Json)
+pub struct VbucksWallet {
+    pub platform: PlatformKind
+    pub amount: u64 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct VbucksSummary {
+    pub account_id: str
+    pub total: u64 = 0
+    pub wallets: Vec<VbucksWallet> = []
+}
+
+/// Gifts sent, received, and daily remaining quota (max 5/day).
+@derive(Copy, Eq, Show, std.Json)
+pub struct GiftsSummary {
+    pub sent_total: u64 = 0
+    pub received_total: u64 = 0
+    pub remaining_today: u8 = 5
+    pub max_daily: u8 = 5
+    pub gifting_enabled: bool = true
+}
+
+/// Code redemption result entry.
+@derive(Eq, Show, std.Json)
+pub struct RedeemResult {
+    pub code: str
+    pub succeeded: bool
+    pub detail: str
+}
+
+/// Pending Epic Games EULA entry.
+@derive(Eq, Show, std.Json)
+pub struct EulaEntry {
+    pub key: str
+    pub version: u64
+    pub accepted: bool = false
+    pub locale: str = "en"
+}
+
+/// Account mission / quest history record.
+@derive(Eq, Show, std.Json)
+pub struct HistoryEntry {
+    pub timestamp: str
+    pub title: str
+    pub detail: str
+    pub reward_summary: str = ""
+    pub zone: Option<ZoneId> = .None
+}

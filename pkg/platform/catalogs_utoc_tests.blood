@@ -1,0 +1,277 @@
+namespace penny.platform
+
+priv fn write_u32_le(mut buf: Vec<u8>, offset: u64, value: u64) {
+    buf[offset] = (value & 0xffu64).to_u8()
+    buf[offset + 1] = ((value >> 8) & 0xffu64).to_u8()
+    buf[offset + 2] = ((value >> 16) & 0xffu64).to_u8()
+    buf[offset + 3] = ((value >> 24) & 0xffu64).to_u8()
+}
+
+priv fn write_u40_be(mut buf: Vec<u8>, offset: u64, value: u64) {
+    buf[offset] = ((value >> 32) & 0xffu64).to_u8()
+    buf[offset + 1] = ((value >> 24) & 0xffu64).to_u8()
+    buf[offset + 2] = ((value >> 16) & 0xffu64).to_u8()
+    buf[offset + 3] = ((value >> 8) & 0xffu64).to_u8()
+    buf[offset + 4] = (value & 0xffu64).to_u8()
+}
+
+priv fn write_u64_le(mut buf: Vec<u8>, offset: u64, value: u64) {
+    for i in 0..8 {
+        buf[offset + i] = ((value >> (i * 8)) & 0xffu64).to_u8()
+    }
+}
+
+priv fn read_u64_le_test(buf: [u8], offset: u64) -> u64 {
+    buf[offset].to_u64()
+        | (buf[offset + 1].to_u64() << 8)
+        | (buf[offset + 2].to_u64() << 16)
+        | (buf[offset + 3].to_u64() << 24)
+        | (buf[offset + 4].to_u64() << 32)
+        | (buf[offset + 5].to_u64() << 40)
+        | (buf[offset + 6].to_u64() << 48)
+        | (buf[offset + 7].to_u64() << 56)
+}
+
+/// Builds a synthetic single-chunk unencrypted UE5 IoStore `.utoc` buffer for tests.
+priv fn build_synthetic_utoc(version: u8, chunk_offset: u64, chunk_len: u64, chunk_bytes: [u8]) -> Vec<u8> {
+    let header_size: u64 = 144
+    let sha1 = version >= 8
+    let meta_entry_size: u64 = if sha1 { 24 } else { 9 }
+    // Layout: 144 header + 12 chunk_id + 10 chunk_offset_len + 12 block + meta_entry_size
+    let total_size = header_size + 12 + 10 + 12 + meta_entry_size
+    let toc: Vec<u8> = Vec.with_capacity(total_size)
+    for _ in 0..total_size { toc.push(0u8) }
+
+    let magic = "-==--==--==--==-"
+    for i in 0..16 { toc[i] = magic.byte(i) }
+    toc[16] = version
+    write_u32_le(mut toc, 20, header_size)
+    write_u32_le(mut toc, 24, 1)
+    write_u32_le(mut toc, 28, 1)
+    write_u32_le(mut toc, 36, 0)
+    write_u32_le(mut toc, 40, 0)
+    write_u32_le(mut toc, 48, 0)
+    toc[80] = 0
+    toc[81] = 0
+    write_u32_le(mut toc, 84, 0)
+    write_u32_le(mut toc, 96, 0)
+
+    // Chunk offset/length at header_size + 12 (10 bytes: 40-bit BE offset, 40-bit BE len).
+    let off_pos = header_size + 12
+    write_u40_be(mut toc, off_pos, chunk_offset)
+    write_u40_be(mut toc, off_pos + 5, chunk_len)
+
+    // Uncompressed block entry (method_index = 0) at off_pos + 10 (12 bytes).
+    let blk_pos = off_pos + 10
+    let packed = (chunk_offset & 0xffffffffffu64) | ((chunk_len & 0xffffffu64) << 40)
+    write_u64_le(mut toc, blk_pos, packed)
+    write_u32_le(mut toc, blk_pos + 8, chunk_len & 0xffffffu64)
+
+    // Initial chunk metadata hash at blk_pos + 12.
+    let meta_pos = blk_pos + 12
+    if sha1 {
+        assert chunk_bytes.len() < (1u64 << 61)
+        let digest = std.crypto.sha1(chunk_bytes)
+        for i in 0..20 { toc[meta_pos + i] = digest[i] }
+    } else {
+        let h = city_hash_64(chunk_bytes)
+        write_u64_le(mut toc, meta_pos, h)
+    }
+    toc
+}
+
+test "city_hash_64 matches Google CityHash64 bit-for-bit across all length tiers" {
+    assert city_hash_64("") == 0x9ae16a3b2f90404fu64
+    assert city_hash_64("a") == 0xb3454265b6df75e3u64
+    assert city_hash_64("abc") == 0x24a5b3a074e7f369u64
+    assert city_hash_64("Penny") == 0x8bf8cc68d4f87326u64
+    assert city_hash_64("FortniteSTW") == 0x1aac781e5b2ea6acu64
+    assert city_hash_64("PBWA_BG_ArchwayLargeSu") == 0xebed554a8ffc5dc1u64
+    assert city_hash_64("The quick brown fox jumps over the lazy dog!") == 0x1db43418a260312fu64
+
+    let big: Vec<u8> = Vec.with_capacity(100)
+    for i in 0..100 { big.push(i.to_u8()) }
+    assert city_hash_64(big) == 0xa47fe83e60b34cc6u64
+}
+
+test "utoc parsing, needle scan, CityHash64 patch and revert roundtrip under MemFs" {
+    provide { std.sys.MemFs } {
+        let paks = "/game/FortniteGame/Content/Paks"
+        std.sys.Fs.make_dir_all(paks)?
+
+        let spec = tweak_spec(.DevBuilds)
+        assert spec.supported
+        assert spec.chunk_file == "pakchunk10-WindowsClient.ucas"
+
+        // Build a synthetic .ucas with 16 padding bytes + chunk containing the DevBuilds needle.
+        let ucas: Vec<u8> = []
+        for _ in 0..16 { ucas.push(0xaa) }
+        let chunk_start = ucas.len()
+        for _ in 0..8 { ucas.push(0x11) }
+        let needle_pos = ucas.len()
+        for b in spec.original_needle { ucas.push(b) }
+        for _ in 0..12 { ucas.push(0x22) }
+        let chunk_len = ucas.len() - chunk_start
+
+        assert find_byte_needle(ucas, spec.original_needle) == .Some(needle_pos)
+        assert find_byte_needle(ucas, spec.patched_needle).is_none()
+
+        let orig_chunk_hash = city_hash_64(ucas[chunk_start..chunk_start + chunk_len])
+        let utoc = build_synthetic_utoc(5, chunk_start, chunk_len, ucas[chunk_start..chunk_start + chunk_len])
+
+        let layout = parse_utoc_bytes(utoc)?
+        assert layout.version == 5
+        assert !layout.sha1_chunks
+        assert layout.chunks.len() == 1
+        assert layout.chunks[0].offset == chunk_start
+        assert layout.chunks[0].length == chunk_len
+        assert layout.blocks.len() == 1
+        assert layout.blocks[0].method_index == 0
+        assert read_u64_le_test(utoc, layout.meta_offset_for(0)) == orig_chunk_hash
+
+        let ucas_path = std.path.join(paks, spec.chunk_file)
+        let utoc_path = std.path.join(paks, "pakchunk10-WindowsClient.utoc")
+        std.sys.Fs.write(ucas_path, ucas)?
+        std.sys.Fs.write(utoc_path, utoc)?
+
+        let before = detect_tweak_state(paks, .DevBuilds)
+        assert !before.enabled && before.backed_up
+
+        // Activate tweak and verify .utoc CityHash64 was refreshed to the patched chunk hash.
+        let applied = toggle_tweak_file(paks, .DevBuilds)?
+        assert applied.enabled
+        assert applied.status.contains("CityHash64")
+
+        let ucas_after = std.sys.Fs.read(ucas_path)?
+        let utoc_after = std.sys.Fs.read(utoc_path)?
+        assert find_byte_needle(ucas_after, spec.patched_needle) == .Some(needle_pos)
+        let patched_hash = city_hash_64(ucas_after[chunk_start..chunk_start + chunk_len])
+        assert patched_hash != orig_chunk_hash
+        assert read_u64_le_test(utoc_after, layout.meta_offset_for(0)) == patched_hash
+
+        // Revert tweak and verify original bytes and original CityHash64 are restored.
+        let reverted = toggle_tweak_file(paks, .DevBuilds)?
+        assert !reverted.enabled
+        let ucas_restored = std.sys.Fs.read(ucas_path)?
+        let utoc_restored = std.sys.Fs.read(utoc_path)?
+        assert find_byte_needle(ucas_restored, spec.original_needle) == .Some(needle_pos)
+        assert read_u64_le_test(utoc_restored, layout.meta_offset_for(0)) == orig_chunk_hash
+    }
+}
+
+test "utoc SHA-1 TOC v8 patch refreshes 20-byte digest under MemFs" {
+    provide { std.sys.MemFs } {
+        let paks = "/game_v8/Paks"
+        std.sys.Fs.make_dir_all(paks)?
+
+        let spec = tweak_spec(.Airstrike)
+        let ucas: Vec<u8> = []
+        for _ in 0..4 { ucas.push(0x00) }
+        for b in spec.original_needle { ucas.push(b) }
+        for _ in 0..4 { ucas.push(0xff) }
+        let chunk_len = ucas.len()
+
+        let utoc = build_synthetic_utoc(8, 0, chunk_len, ucas)
+        let layout = parse_utoc_bytes(utoc)?
+        assert layout.sha1_chunks
+        assert layout.meta_entry_size == 24
+
+        let ucas_path = std.path.join(paks, spec.chunk_file)
+        let utoc_path = std.path.join(paks, "pakchunk30-WindowsClient.utoc")
+        std.sys.Fs.write(ucas_path, ucas)?
+        std.sys.Fs.write(utoc_path, utoc)?
+
+        let applied = toggle_tweak_file(paks, .Airstrike)?
+        assert applied.enabled
+        assert applied.status.contains("SHA-1")
+
+        let ucas_after = std.sys.Fs.read(ucas_path)?
+        let utoc_after = std.sys.Fs.read(utoc_path)?
+        assert ucas_after.len() < (1u64 << 61)
+        let expected_sha1 = std.crypto.sha1(ucas_after)
+        let meta_off = layout.meta_offset_for(0)
+        for i in 0..20 {
+            assert utoc_after[meta_off + i] == expected_sha1[i]
+        }
+    }
+}
+
+test "parse_egl_manifest, scan_fortnite_install, and import_legacy_accounts_json work cleanly" {
+    let manifest_json = "{\"AppName\":\"Fortnite\",\"DisplayName\":\"Fortnite\",\"InstallLocation\":\"C:/Program Files/Epic Games/Fortnite\",\"AppVersionString\":\"++Fortnite+Release-42.20-CL-58011042-Windows\",\"CatalogNamespace\":\"fn\",\"CatalogItemId\":\"4fe75bbc5a674f4f9b356b5c90567da5\"}"
+    let parsed = parse_egl_manifest(manifest_json)
+    assert parsed is .Some(m) && m.app_name == "Fortnite" && m.display_name == "Fortnite" && m.install_location == "C:/Program Files/Epic Games/Fortnite" && m.app_version.contains("42.20")
+
+    let other_game = "{\"AppName\":\"RocketLeague\",\"DisplayName\":\"Rocket League\",\"InstallLocation\":\"C:/Games/RL\",\"CatalogNamespace\":\"sugar\"}"
+    assert parse_egl_manifest(other_game).is_none()
+
+    provide { std.sys.MemFs } {
+        let manifests = "/ProgramData/Epic/EpicGamesLauncher/Data/Manifests"
+        std.sys.Fs.make_dir_all(manifests)?
+        std.sys.write_text(std.path.join(manifests, "other.item"), other_game)?
+        std.sys.write_text(std.path.join(manifests, "fortnite.item"), manifest_json)?
+        let scanned = scan_fortnite_install(manifests)
+        assert scanned is .Some(found) && found.app_name == "Fortnite"
+    }
+
+    let legacy_array = "[{\"accountId\":\"acc-100\",\"displayName\":\"CommanderOne\",\"customDisplayName\":\"Main\",\"deviceId\":\"dev-1\",\"secret\":\"sec-abc\"},{\"accountId\":\"acc-100\",\"displayName\":\"DuplicateSkipped\",\"deviceId\":\"dev-2\",\"secret\":\"sec-dup\"},{\"accountId\":\"acc-200\",\"displayName\":\"AltTwo\",\"deviceId\":\"dev-3\",\"secret\":\"sec-xyz\",\"powerLevel\":130,\"vbucks\":1500,\"founder\":true}]"
+    let imported = import_legacy_accounts_json(legacy_array)?
+    assert imported.len() == 2
+    assert imported[0].id == "acc-100"
+    assert imported[0].display_name == "CommanderOne"
+    assert imported[0].custom_name == "Main"
+    assert imported[0].device_id == "dev-1"
+    assert imported[0].encrypted_secret == "sec-abc"
+    assert imported[1].id == "acc-200"
+    assert imported[1].power_level == 130
+    assert imported[1].vbucks == 1500
+    assert imported[1].founder
+
+    let wrapped = "{\"accounts\":[{\"id\":\"acc-300\",\"display_name\":\"WrappedCmdr\",\"tags\":[\"Founder\",\"Daily\"]}]}"
+    let from_wrapped = import_legacy_accounts_json(wrapped)?
+    assert from_wrapped.len() == 1
+    assert from_wrapped[0].display_name == "WrappedCmdr"
+    assert from_wrapped[0].tags.len() == 2
+
+    provide { std.sys.Process.Test, std.sys.Env.Snapshot } {
+        let empty_plan = LaunchPlan { binary_path: "", args: [] }
+        assert (try spawn_fortnite(empty_plan)).is_err()
+    }
+}
+
+priv fn locate_real_assets_root() -> str needs { std.sys.Fs } {
+    let candidates: [str; 2] = [
+        "assets",
+        "../../assets",
+    ]
+    for path in candidates {
+        let probe = std.path.join(std.path.join(path, "data"), "daily_quests.json")
+        if (std.sys.Fs.exists(probe) ?? false) {
+            return path.clone()
+        }
+    }
+    "assets"
+}
+
+test "load_catalogs and load_outpost_zone_bounds load real Penny assets" {
+    provide { std.sys.Host } {
+        let root = locate_real_assets_root()
+        let catalogs = load_catalogs(root)
+
+        assert catalogs.survivor_curves.len() >= 60
+        assert catalogs.item_names.len() >= 9000
+        assert catalogs.legacy_perks.len() >= 100
+        assert catalogs.current_perks.len() >= 250
+        assert catalogs.daily_quest_targets.len() >= 30
+        assert catalogs.terminal_codes.len() >= 40
+        assert catalogs.relics.len() >= 30
+        assert catalogs.codex_entries.len() >= 300
+        assert catalogs.sixth_perk_entries.len() >= 500
+        assert catalogs.collection_book_rewards.len() >= 1000
+
+        assert load_outpost_zone_bounds(root, .Stonewood) == .Some((-46, 16, -35, 26))
+        assert load_outpost_zone_bounds(root, .Plankerton) == .Some((-30, 30, -30, 30))
+        assert load_outpost_zone_bounds(root, .CannyValley) == .Some((-42, 27, -24, 54))
+        assert load_outpost_zone_bounds(root, .TwinePeaks) == .Some((-56, 38, -49, 61))
+        assert load_outpost_zone_bounds(root, .Ventures).is_none()
+    }
+}

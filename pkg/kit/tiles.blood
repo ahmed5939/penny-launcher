@@ -1,0 +1,190 @@
+namespace penny.kit
+
+/// A picture on the GPU and its pixel size, so it can be fitted without stretching.
+@derive(Copy)
+pub struct Pic {
+    pub id: ui.ImageId
+    pub w: f32
+    pub h: f32
+}
+
+pub fn Pic.none() -> Pic { Pic { id: ui.ImageId.none(), w: 1.0, h: 1.0 } }
+
+/// The size `pic` takes when it fits inside `w` by `h`.
+priv fn fit_inside(pic: Pic, w: f32, h: f32) -> ui.Size {
+    let k = std.num.min<f32>(w / pic.w, h / pic.h)
+    ui.Size { w: pic.w * k, h: pic.h * k }
+}
+
+priv fn initial(name: str) -> str {
+    let out = ""
+    for ch in name.chars() {
+        std.text.push_char(mut out, ch)
+        break
+    }
+    out
+}
+
+/// What an art tile says under its picture.
+pub struct TileProps {
+    pub title: str
+    pub sub: str = ""
+    /// The big number in the corner: a power level, a price, a count.
+    pub figure: str = ""
+    pub tint: ui.Color
+    pub selected: bool = false
+    /// Something the player does not have: the picture is kept as a shadow.
+    pub faded: bool = false
+}
+
+/// An item standing in its rarity colour. Without a picture, its initial stands in.
+pub fn art_tile<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    pic: Pic,
+    props: TileProps,
+    w: f32,
+    h: f32,
+    move msg: Option<Msg>,
+) {
+    let ink = ui.Color.from_rgb(0x0c080b, 1.0)
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let deep = ui.Color.over_srgb(ink, props.tint, 0.14)
+    let lifted = v.hover_within(v.scope_id().child(key)) && msg.is_some()
+    let glow = ui.Color.over_srgb(ink, props.tint, if props.faded { 0.26 } else if lifted { 0.80 } else { 0.64 })
+    let st = v.style(ui.Style {
+        bg: .Some(deep)
+        gradient: .Some(ui.Gradient { from: glow, to: deep, vertical: true })
+        border: if props.selected { .Some(white) } else { .None }
+        border_w: if props.selected { 2.0 } else { 0.0 }
+        radius: 10.0
+        clip_children: true
+    })
+    let pic_st = v.style(ui.Style { opacity: if props.faded { 0.34 } else { 1.0 } })
+    let mono_st = v.style(ui.Style { color: .Some(ui.Color.with_alpha(white, if props.faded { 0.16 } else { 0.30 })), font: display_font(h * 0.46) })
+    let fig_st = v.style(ui.Style { color: .Some(white), font: display_font(28.0) })
+    let title_st = v.style(ui.Style { color: .Some(ui.Color.with_alpha(white, if props.faded { 0.72 } else { 1.0 })), font: ui.Font.sized(SIZE_UI, FACE_BOLD) })
+    let sub_st = v.style(ui.Style { color: .Some(ui.Color.with_alpha(white, 0.74)), font: ui.Font.sized(SIZE_CAPTION, FACE_MEDIUM) })
+    let room = h - 58.0
+
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: st }) { mut v =>
+        if move msg is .Some(m) { v.on_click(move m) }
+        v.row("art", ui.Box { w: .Fill, h: .Fixed { pt: room + 8.0 }, align: .Center, justify: .Center }) { mut v =>
+            if pic.id.is_none() {
+                v.text("mono", initial(props.title), mono_st)
+            } else {
+                v.image_styled("pic", fit_inside(pic, w - 28.0, room - 18.0), pic.id, pic_st)
+            }
+        }
+        v.col("copy", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(12.0, 9.0) }) { mut v =>
+            if !props.figure.is_empty() { v.text("fig", props.figure, fig_st) }
+            v.spacer("push", .Fill, .Fill)
+            v.text("title", props.title, title_st)
+            if !props.sub.is_empty() { v.text("sub", props.sub, sub_st) }
+        }
+    }
+}
+
+/// A list row led by a picture, with controls or a figure at the end.
+pub fn art_row<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    pic: Pic,
+    title: str,
+    sub: str,
+    p: Palette,
+    tail: (mut ui.View<Msg>) -> (),
+) {
+    let st = v.style(ui.Style { bg: .Some(row_fill(p)), radius: 8.0, pad: ui.Insets.xy(14.0, 9.0) })
+    let title_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(SIZE_UI, FACE_SEMIBOLD) })
+    let sub_st = v.style(ui.Style { color: .Some(soft_text(p)), font: ui.Font.sized(SIZE_XS, FACE_REGULAR) })
+    v.row(key, ui.Box { align: .Center, gap: 14.0, style: st }) { mut v =>
+        if !pic.id.is_none() {
+            v.row("slot", ui.Box { w: .Fixed { pt: 42.0 }, h: .Fixed { pt: 42.0 }, align: .Center, justify: .Center }) { mut v =>
+                v.image("pic", fit_inside(pic, 42.0, 42.0), pic.id)
+            }
+        }
+        v.col("info", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            v.text("t", title, title_st)
+            if !sub.is_empty() { v.text("s", sub, sub_st) }
+        }
+        tail(mut v)
+    }
+}
+
+/// Quest-style row: picture, name, progress bar and count.
+pub fn progress_row<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    pic: Pic,
+    title: str,
+    done: u64,
+    total: u64,
+    p: Palette,
+    tail: (mut ui.View<Msg>) -> (),
+) {
+    let st = v.style(ui.Style { bg: .Some(row_fill(p)), radius: 8.0, pad: ui.Insets.xy(16.0, 13.0) })
+    let title_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(SIZE_TITLE, FACE_SEMIBOLD) })
+    let num_st = v.style(ui.Style { color: .Some(p.text), font: figure_font(20.0) })
+    let ratio = if total == 0 { 0.0 } else { done.to_f32() / total.to_f32() }
+    v.row(key, ui.Box { align: .Center, gap: 16.0, style: st }) { mut v =>
+        v.image("pic", fit_inside(pic, 50.0, 50.0), pic.id)
+        v.col("info", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            v.row("top", ui.Box { align: .Center }) { mut v =>
+                v.text("t", title, title_st)
+                v.space()
+                v.text("n", "$done/$total", num_st)
+            }
+            progress_bar(mut v, "bar", ratio, if done >= total { p.success } else { p.primary }, p)
+        }
+        tail(mut v)
+    }
+}
+
+/// A wide strip of key art with a title on it.
+pub fn art_banner<Msg>(mut v: ui.View<Msg>, key: str, pic: Pic, title: str, sub: str, tag: str, w: f32, h: f32) {
+    let ink = ui.Color.from_rgb(0x0a0609, 1.0)
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let st = v.style(ui.Style { bg: .Some(ink), radius: 12.0, clip_children: true })
+    let shade_st = v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.with_alpha(ink, 0.90), to: ui.Color.with_alpha(ink, 0.0), vertical: false }) })
+    let title_st = v.style(ui.Style { color: .Some(white), font: display_font(36.0) })
+    let sub_st = v.style(ui.Style { color: .Some(ui.Color.with_alpha(white, 0.88)), font: ui.Font.sized(SIZE_UI, FACE_MEDIUM) })
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: st }) { mut v =>
+        v.image("art", ui.Size { w, h: std.num.max<f32>(w * pic.h / pic.w, h) }, pic.id)
+        v.rect("shade", ui.Box { w: .Fixed { pt: w * 0.8 }, h: .Fill, style: shade_st })
+        v.col("copy", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets.xy(22.0, 16.0) }) { mut v =>
+            v.text("tag", tag, sub_st)
+            v.text("title", title, title_st)
+            v.text("sub", sub, sub_st)
+        }
+    }
+}
+
+/// A round avatar with the name's initial, ringed when the person is online.
+pub fn avatar<Msg>(mut v: ui.View<Msg>, key: str, name: str, online: bool, p: Palette) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.over_srgb(p.card, if online { p.primary } else { p.muted }, if online { 0.55 } else { 0.25 }))
+        border: if online { .Some(p.success) } else { .None }
+        border_w: if online { 2.0 } else { 0.0 }
+        corners: ui.CornerShape.Circle
+        radius: 99.0
+    })
+    let txt = v.style(ui.Style { color: .Some(p.text), font: display_font(20.0) })
+    v.row(key, ui.Box { w: .Fixed { pt: 42.0 }, h: .Fixed { pt: 42.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.text("i", initial(name), txt)
+    }
+}
+
+/// Fill of a row inside a panel: a step lighter than the panel in either colour mode.
+/// Mixed in sRGB first, because the renderer blends alpha in linear light, where a thin white
+/// film reads as pale grey.
+pub fn row_fill(p: Palette) -> ui.Color { ui.Color.with_alpha(ui.Color.over_srgb(p.card, p.text, 0.055), 0.86) }
+
+/// Secondary text that stays readable over key art.
+pub fn soft_text(p: Palette) -> ui.Color { dim_text(p, 0.72) }
+
+/// Text at `strength` of full contrast. Alpha blends in linear light, which washes dark ink out on
+/// a light page, so light mode mixes the ink in sRGB instead.
+pub fn dim_text(p: Palette, strength: f32) -> ui.Color {
+    if p.dark { ui.Color.with_alpha(p.text, strength) } else { ui.Color.over_srgb(p.bg, p.text, strength) }
+}

@@ -1,0 +1,7 @@
+/// Keeps a laptop's second graphics card asleep. Linux only; elsewhere it does nothing.
+Package {
+    name: "penny.graphics"
+    version: "2.0.0"
+    caps: [.Env, .Fs]
+    ffi: .Some { value: Ffi { symbols: ["setenv"] } }
+}

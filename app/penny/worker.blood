@@ -1,0 +1,418 @@
+namespace penny
+
+/// Work that talks to Epic, the keyring or the browser. It runs off the window's thread, and
+/// tokens never leave it: replies carry only what the screens show.
+pub enum Job {
+    StartQuickLogin
+    CheckQuickLogin { device_code: str }
+    LinkWithCode { method: penny.domain.AuthMethod, code: str }
+    LinkWithDevice { account_id: str, device_id: str, secret: str }
+    /// Opens the Electron app's accounts, except those in `known`. `settings` asks for its settings too.
+    BringOver { known: Vec<str>, settings: Option<penny.domain.AppSettings> }
+    Sync { account: penny.domain.Account }
+    OpenPage { url: str }
+    /// Starts Fortnite signed in as `account`.
+    Launch { account: penny.domain.Account, launch: penny.domain.LaunchSettings }
+}
+
+/// One part of a sync, sent as soon as it arrives. A part Epic did not answer for is named in
+/// `missing`, so old data is never passed off as fresh.
+pub struct AccountData {
+    pub account_id: str
+    pub campaign: Option<penny.epic.ParsedCampaign> = .None
+    pub common_core: Option<penny.epic.ParsedCommonCore> = .None
+    pub alerts: Option<Vec<penny.domain.MissionAlert>> = .None
+    pub offers: Option<Vec<penny.domain.ShopOffer>> = .None
+    pub friends: Option<Vec<penny.domain.FriendEntry>> = .None
+    pub br_stats: Option<penny.domain.BrStats> = .None
+    pub ranked: Option<Vec<penny.domain.RankedDivision>> = .None
+    pub missing: Vec<str> = []
+}
+
+pub enum Reply {
+    QuickLoginOpen { login: penny.epic.QuickLogin }
+    QuickLoginWaiting { slow_down: bool }
+    QuickLoginExpired
+    /// Signed in, sealed and ready to save.
+    Linked { account: penny.domain.Account }
+    /// What came over from the Electron app. `locked` counts the accounts that did not open.
+    BroughtOver { accounts: Vec<penny.domain.Account>, locked: u64, settings: Option<penny.domain.AppSettings> }
+    SignInFailed { reason: str }
+    Loaded { data: AccountData }
+    /// Every part has arrived or failed.
+    Synced { account_id: str }
+    SyncFailed { account_id: str, reason: str, sign_in_again: bool }
+    Launched { name: str }
+    LaunchFailed { reason: str }
+    /// Fortnite is not where Penny looked.
+    GameNotFound
+    Done
+}
+
+/// False for the parts sent while their job is still running.
+pub fn Reply.ends_job(r: Reply) -> bool { !(r is .Loaded { .. }) }
+
+/// Runs jobs until the queue closes.
+pub fn run_worker(
+    jobs: std.sync.Channel<Job>,
+    replies: std.sync.Channel<Reply>,
+    names: penny.epic.ItemCatalog,
+) needs { http.Client, penny.secrets.Store, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs, std.tasks.Tasks } {
+    let tokens = penny.epic.TokenCache.new()
+    loop {
+        match try jobs.recv() {
+            .Ok(job) => {
+                let _ = replies.try_send(run_job(move job, mut tokens, names, replies))
+            }
+            .Err(_) => break
+        }
+    }
+}
+
+pub fn run_job(move job: Job, mut tokens: penny.epic.TokenCache, names: penny.epic.ItemCatalog, replies: std.sync.Channel<Reply>) -> Reply needs { http.Client, penny.secrets.Store, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs, std.tasks.Tasks } {
+    match move job {
+        .StartQuickLogin => {
+            // Ask the keyring first: no point sending someone to a browser if the result cannot be kept.
+            if (try penny.secrets.master_key()) is .Err(e) { return .SignInFailed { reason: e.describe() } }
+            match try penny.epic.begin_quick_login() {
+                .Ok(login) => {
+                    let _ = penny.platform.open_page(login.url)
+                    .QuickLoginOpen { login }
+                }
+                .Err(e) => .SignInFailed { reason: e.describe() }
+            }
+        }
+        .CheckQuickLogin { device_code } => match try penny.epic.check_quick_login(device_code) {
+            .Ok(.Waiting) => .QuickLoginWaiting { slow_down: false }
+            .Ok(.SlowDown) => .QuickLoginWaiting { slow_down: true }
+            .Ok(.Expired) => .QuickLoginExpired
+            .Ok(.Approved { token }) => keep(try penny.epic.finish_quick_login(token), mut tokens)
+            .Err(e) => .SignInFailed { reason: e.describe() }
+        }
+        .LinkWithCode { method, code } => {
+            // A code works once: make sure the result can be kept before spending it.
+            if (try penny.secrets.master_key()) is .Err(e) { return .SignInFailed { reason: e.describe() } }
+            if method is .ExchangeCode {
+                keep(try penny.epic.link_with_exchange_code(code), mut tokens)
+            } else {
+                keep(try penny.epic.link_with_authorization_code(code), mut tokens)
+            }
+        }
+        .LinkWithDevice { account_id, device_id, secret } => {
+            keep(try penny.epic.link_with_device_auth(penny.domain.DeviceCredentials { account_id, device_id, secret }), mut tokens)
+        }
+        .BringOver { known, settings } => bring_over(known, move settings)
+        .Sync { account } => sync_account(account, mut tokens, names, replies)
+        .Launch { account, launch } => launch_game(account, launch, mut tokens)
+        .OpenPage { url } => {
+            let _ = penny.platform.open_page(url)
+            .Done
+        }
+    }
+}
+
+/// Opens each of the old app's sign-ins and seals it again with Penny's own key. Its files are only read.
+priv fn bring_over(known: Vec<str>, move settings: Option<penny.domain.AppSettings>) -> Reply
+    needs { penny.secrets.Store, std.sys.Random, std.sys.Env, std.sys.Fs }
+{
+    let .Some(old) = penny.platform.old_app() else { return .SignInFailed { reason: "The old Penny was not found on this computer." } }
+    let found = penny.platform.old_accounts(old)
+    found.retain { a => !known.contains(a.id) }
+    if found.is_empty() { return .SignInFailed { reason: "There is nothing left to bring over." } }
+    let key = match try penny.secrets.master_key() {
+        .Ok(k) => move k
+        .Err(e) => return .SignInFailed { reason: e.describe() }
+    }
+    let old_key: Vec<u8> = []
+    if found.any({ a => penny.platform.needs_old_key(a.encrypted_secret) || penny.platform.needs_old_key(a.device_id) }) {
+        old_key = penny.secrets.Store.old_key(old.profile) ?? []
+    }
+    let accounts: Vec<penny.domain.Account> = []
+    let locked: u64 = 0
+    for a in found {
+        let opened = penny.platform.open_old_value(a.encrypted_secret, old_key)
+        let device = penny.platform.open_old_value(a.device_id, old_key)
+        if opened is .Some(secret) && device is .Some(device_id) {
+            if (try penny.platform.seal_secret(key, a.id, secret)) is .Ok(sealed) {
+                accounts.push(penny.domain.Account { device_id: device_id.clone(), encrypted_secret: sealed, ..a.clone() })
+                continue
+            }
+        }
+        locked += 1
+    }
+    let next: Option<penny.domain.AppSettings> = match move settings {
+        .Some(now) => .Some(penny.platform.old_settings(old, move now))
+        .None => .None
+    }
+    .BroughtOver { accounts, locked, settings: next }
+}
+
+/// Seals a new sign-in. If it cannot be sealed it is dropped, never kept in the clear.
+priv fn keep(
+    move outcome: Result<penny.epic.LinkedAccount, penny.epic.Error>,
+    mut tokens: penny.epic.TokenCache,
+) -> Reply needs { penny.secrets.Store, std.sys.Random, std.sys.Clock } {
+    let linked = match move outcome {
+        .Ok(l) => move l
+        .Err(e) => return .SignInFailed { reason: e.describe() }
+    }
+    let key = match try penny.secrets.master_key() {
+        .Ok(k) => move k
+        .Err(e) => return .SignInFailed { reason: e.describe() }
+    }
+    let sealed = match try penny.platform.seal_secret(key, linked.account_id, linked.secret) {
+        .Ok(text) => move text
+        .Err(e) => return .SignInFailed { reason: e.describe() }
+    }
+    tokens.put(linked.account_id.clone(), linked.access_token.clone(), now_ms() + linked.expires_in * 1000)
+    .Linked {
+        account: penny.domain.Account {
+            id: linked.account_id.clone()
+            display_name: linked.display_name.clone()
+            device_id: linked.device_id.clone()
+            encrypted_secret: sealed
+        }
+    }
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+/// A token renews five minutes before Epic would drop it.
+const TOKEN_MARGIN_MS: u64 = 300_000
+
+priv fn access_token(account: penny.domain.Account, mut tokens: penny.epic.TokenCache) -> str
+    needs { http.Client, penny.secrets.Store, std.sys.Random, std.sys.Clock }
+    fails { SyncProblem }
+{
+    if tokens.get_valid(account.id, now_ms(), TOKEN_MARGIN_MS) is .Some(token) { return token }
+    let key = try { penny.secrets.master_key()? } catch { e => fail SyncProblem { reason: e.describe(), sign_in_again: false } }
+    let .Some(secret) = penny.platform.open_secret(key, account.id, account.encrypted_secret) else {
+        fail SyncProblem { reason: "This saved sign-in cannot be opened here. Sign in again.", sign_in_again: true }
+    }
+    let token = try {
+        penny.epic.token_from_device_auth(penny.domain.DeviceCredentials {
+            account_id: account.id.clone()
+            device_id: account.device_id.clone()
+            secret
+        })?
+    } catch {
+        e => fail SyncProblem { reason: e.describe(), sign_in_again: e.code().ends_with("invalid_account_credentials") }
+    }
+    tokens.put(account.id.clone(), token.access_token.clone(), now_ms() + token.expires_in * 1000)
+    token.access_token
+}
+
+/// Finds the game first, so a code is never made for nothing, then signs in the way Epic's own
+/// launcher does and hands over.
+priv fn launch_game(account: penny.domain.Account, launch: penny.domain.LaunchSettings, mut tokens: penny.epic.TokenCache) -> Reply
+    needs { http.Client, penny.secrets.Store, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs }
+{
+    let .Some(exe) = penny.platform.find_fortnite(launch.install_path) else { return .GameNotFound }
+    for _ in 0..2u64 {
+        let token = match try access_token(account, mut tokens) {
+            .Ok(t) => move t
+            .Err(e) => return .LaunchFailed { reason: e.reason }
+        }
+        match try penny.epic.two_hop_launch_exchange(token) {
+            .Ok(code) => {
+                let plan = penny.platform.prepare_launch_plan(exe, account, code.code, launch)
+                // The error is not shown as is: it could repeat the command, which holds the code.
+                return if (try penny.platform.spawn_fortnite(plan)) is .Ok(_) {
+                    .Launched { name: account.visible_name() }
+                } else {
+                    .LaunchFailed { reason: "Fortnite could not be started. Check the game folder in Game settings." }
+                }
+            }
+            .Err(e) => {
+                if !(e is .Unauthorized { .. }) { return .LaunchFailed { reason: e.describe() } }
+                tokens.invalidate(account.id)
+            }
+        }
+    }
+    .LaunchFailed { reason: "Epic did not accept this sign-in. Sign in again." }
+}
+
+@derive(Eq, Show)
+pub struct SyncProblem {
+    pub reason: str
+    pub sign_in_again: bool
+}
+
+priv fn sync_account(account: penny.domain.Account, mut tokens: penny.epic.TokenCache, names: penny.epic.ItemCatalog, replies: std.sync.Channel<Reply>) -> Reply
+    needs { http.Client, penny.secrets.Store, std.sys.Random, std.sys.Clock, std.tasks.Tasks }
+{
+    // A token revoked elsewhere still looks valid here, so a refusal gets one fresh try.
+    for _ in 0..2u64 {
+        let token = match try access_token(account, mut tokens) {
+            .Ok(t) => move t
+            .Err(e) => return .SyncFailed { account_id: account.id.clone(), reason: e.reason, sign_in_again: e.sign_in_again }
+        }
+        if load_parts(account, token, names, replies) { return .Synced { account_id: account.id.clone() } }
+        tokens.invalidate(account.id)
+    }
+    .SyncFailed { account_id: account.id.clone(), reason: "Epic did not accept this sign-in.", sign_in_again: true }
+}
+
+/// Loads every part at once and sends each on as it lands. False when Epic refused the token.
+priv fn load_parts(account: penny.domain.Account, token: str, names: penny.epic.ItemCatalog, replies: std.sync.Channel<Reply>) -> bool
+    needs { http.Client, std.tasks.Tasks }
+{
+    let id = account.id
+    scope {
+        let stw = fork {
+            let part = AccountData { account_id: id.clone() }
+            let accepted = true
+            match try load_campaign(account, token, names) {
+                .Ok(got) => part.campaign = .Some(move got)
+                .Err(e) => {
+                    if e is .Unauthorized { .. } { accepted = false } else { part.missing.push("Save the World") }
+                }
+            }
+            if accepted { let _ = replies.try_send(.Loaded { data: part }) }
+            accepted
+        }
+        let wallet = fork {
+            let part = AccountData { account_id: id.clone() }
+            match try load_common_core(id, token) {
+                .Ok(got) => part.common_core = .Some(move got)
+                .Err(_) => part.missing.push("V-Bucks")
+            }
+            let _ = replies.try_send(.Loaded { data: part })
+        }
+        let missions = fork {
+            let part = AccountData { account_id: id.clone() }
+            match try load_missions(token, names) {
+                .Ok(got) => part.alerts = .Some(move got)
+                .Err(_) => part.missing.push("missions")
+            }
+            let _ = replies.try_send(.Loaded { data: part })
+        }
+        let shop = fork {
+            let part = AccountData { account_id: id.clone() }
+            match try load_shop(token) {
+                .Ok(got) => part.offers = .Some(move got)
+                .Err(_) => part.missing.push("the shop")
+            }
+            let _ = replies.try_send(.Loaded { data: part })
+        }
+        let friends = fork {
+            let part = AccountData { account_id: id.clone() }
+            match try load_friends(token, id) {
+                .Ok(got) => part.friends = .Some(move got)
+                .Err(_) => part.missing.push("friends")
+            }
+            let _ = replies.try_send(.Loaded { data: part })
+        }
+        let stats = fork {
+            let part = AccountData { account_id: id.clone() }
+            match try load_br_stats(token, id) {
+                .Ok(got) => part.br_stats = .Some(move got)
+                .Err(_) => part.missing.push("BR stats")
+            }
+            let _ = replies.try_send(.Loaded { data: part })
+        }
+        let ranked = fork {
+            let part = AccountData { account_id: id.clone() }
+            match try load_ranked(token, id) {
+                .Ok(got) => part.ranked = .Some(move got)
+                .Err(_) => part.missing.push("Ranked")
+            }
+            let _ = replies.try_send(.Loaded { data: part })
+        }
+        std.tasks.Task.join_ok(move wallet)
+        std.tasks.Task.join_ok(move missions)
+        std.tasks.Task.join_ok(move shop)
+        std.tasks.Task.join_ok(move friends)
+        std.tasks.Task.join_ok(move stats)
+        std.tasks.Task.join_ok(move ranked)
+        std.tasks.Task.join_ok(move stw)
+    }
+}
+
+priv fn load_campaign(account: penny.domain.Account, token: str, names: penny.epic.ItemCatalog) -> penny.epic.ParsedCampaign needs { http.Client } fails { penny.epic.Error } {
+    let raw = penny.epic.mcp_call(account.id, token, .QueryProfile, .Campaign, "{}")?
+    penny.epic.parse_campaign_profile(account.id, account.display_name, raw, names)?
+}
+
+priv fn load_common_core(id: str, token: str) -> penny.epic.ParsedCommonCore needs { http.Client } fails { penny.epic.Error } {
+    let raw = penny.epic.mcp_call(id, token, .QueryProfile, .CommonCore, "{}")?
+    penny.epic.parse_common_core_profile(id, raw)?
+}
+
+priv fn load_missions(token: str, names: penny.epic.ItemCatalog) -> Vec<penny.domain.MissionAlert> needs { http.Client } fails { penny.epic.Error } {
+    let raw = penny.epic.fetch_world_info(token)?
+    penny.epic.parse_world_info(raw, names)?
+}
+
+priv fn load_shop(token: str) -> Vec<penny.domain.ShopOffer> needs { http.Client } fails { penny.epic.Error } {
+    let raw = penny.epic.fetch_storefront_catalog(token)?
+    penny.epic.parse_storefront_catalog(raw)?
+}
+
+priv fn load_friends(token: str, id: str) -> Vec<penny.domain.FriendEntry> needs { http.Client } fails { penny.epic.Error } {
+    let raw = penny.epic.fetch_friends_summary(token, id)?
+    penny.epic.parse_friends_summary(raw)?
+}
+
+priv fn load_br_stats(token: str, id: str) -> penny.domain.BrStats needs { http.Client } fails { penny.epic.Error } {
+    let raw = penny.epic.fetch_br_stats(token, id)?
+    penny.epic.parse_br_stats(raw)?
+}
+
+priv fn load_ranked(token: str, id: str) -> Vec<penny.domain.RankedDivision> needs { http.Client } fails { penny.epic.Error } {
+    let raw = penny.epic.fetch_ranked_tracks(token, id)?
+    penny.epic.parse_ranked_tracks(raw)?
+}
+
+/// Hands queued jobs to the worker.
+pub fn hand_over(mut s: AppState, jobs: std.sync.Channel<Job>) {
+    while !s.outbox.is_empty() {
+        let next = try s.outbox.remove(0)
+        if move next is .Ok(job) && jobs.try_send(move job).is_ok() { s.jobs_open += 1 }
+    }
+}
+
+/// Puts one reply on screen and counts its job as finished when it is the last one.
+pub fn take_reply(mut s: AppState, move reply: Reply) {
+    if reply.ends_job() { s.jobs_open -= 1 }
+    apply_reply(mut s, move reply)
+}
+
+/// Writes the accounts to disk when something about them changed. True when it did.
+pub fn save_if_changed(mut s: AppState) -> bool needs { std.sys.Fs } {
+    if s.settings_dirty {
+        s.settings_dirty = false
+        if !s.data_dir.is_empty() && (try penny.platform.save_settings(s.data_dir, s.settings)) is .Err(e) {
+            notify(mut s, .Danger, "Your settings could not be saved: ${e.describe()}")
+        }
+    }
+    if !s.accounts_dirty { return false }
+    s.accounts_dirty = false
+    if !s.data_dir.is_empty() && (try penny.platform.save_accounts(s.data_dir, s.accounts)) is .Err(e) {
+        notify(mut s, .Danger, "This sign-in could not be saved: ${e.describe()}")
+    }
+    true
+}
+
+/// A plain name for the command line.
+pub fn Reply.label(r: Reply) -> str {
+    match r {
+        .Loaded { data } => {
+            if !data.missing.is_empty() { return "no answer for ${data.missing[0]}" }
+            if data.campaign.is_some() { return "Save the World" }
+            if data.common_core.is_some() { return "V-Bucks" }
+            if data.alerts.is_some() { return "missions" }
+            if data.offers.is_some() { return "shop" }
+            if data.friends.is_some() { return "friends" }
+            if data.br_stats.is_some() { return "BR stats" }
+            "Ranked"
+        }
+        .Synced { .. } => "everything"
+        .Linked { .. } => "signed in"
+        .BroughtOver { accounts, locked, .. } => "brought over ${accounts.len()}, could not open $locked"
+        .Launched { .. } => "Fortnite started"
+        .GameNotFound => "Fortnite not found"
+        .SyncFailed { .. } | .SignInFailed { .. } | .LaunchFailed { .. } => "failed"
+        _ => "done"
+    }
+}

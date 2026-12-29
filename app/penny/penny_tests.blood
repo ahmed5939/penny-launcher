@@ -1,0 +1,156 @@
+namespace penny
+
+priv fn dispatch(mut s: AppState, mut w: ui.Scene<Msg>, ev: ui.Input) {
+    w.input_with(mut s, ev, draw_main) { mut st, move m, move c =>
+        update(mut st, move m, mut c)
+        move c
+    }
+}
+
+test "shell boots on Home and navigates across every top-level Area" {
+    let s = AppState.initial()
+    let w = ui.Scene.open<Msg>(512, 1360.0, 860.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_main)
+    assert s.route is .Home
+
+    let stw_rail = ui.key("root").child("frame").child("workspace").child("area_rail").child("area_2")
+    dispatch(mut s, mut w, .Activate { id: stw_rail })
+    assert s.route is .Missions
+
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_main)
+    let settings_btn = ui.key("root").child("frame").child("workspace").child("area_rail").child("settings_btn")
+    dispatch(mut s, mut w, .Activate { id: settings_btn })
+    assert s.route is .Settings
+}
+
+test "Command Palette opens, closes cleanly, and toggles Quest Overlay" {
+    let s = AppState.initial()
+    let w = ui.Scene.open<Msg>(512, 1360.0, 860.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_main)
+
+    let search_btn = ui.key("root").child("frame").child("header").child("search_btn")
+    dispatch(mut s, mut w, .Activate { id: search_btn })
+    assert s.palette_open
+
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_main)
+    let close_palette = ui.key("root").child("palette_backdrop").child("palette_card").child("top").child("close")
+    dispatch(mut s, mut w, .Activate { id: close_palette })
+    assert !s.palette_open
+
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_main)
+    let ov_btn = ui.key("root").child("frame").child("header").child("overlay_btn")
+    dispatch(mut s, mut w, .Activate { id: ov_btn })
+    assert s.overlay_open
+
+    let ov_scene = ui.Scene.open<Msg>(128, 360.0, 260.0)
+    let _ = ov_scene.step_with(s, mut sh, ui.OutlineText {}, draw_overlay)
+    assert s.overlay_open
+}
+
+test "every route in NAV_ITEMS and EXTRA_NAV_ITEMS renders cleanly with real hydrated catalogs" {
+    provide { std.sys.Host } {
+        let s = bootstrap_state()
+        assert s.survivor_curves.len() >= 60
+        assert s.codex.len() >= 300
+        assert s.sixth_perks.len() >= 500
+        assert s.terminal_codes.len() >= 40
+        assert s.relics.len() >= 30
+        assert s.collection_book_rewards.len() >= 1000
+
+        let w = ui.Scene.open<Msg>(1024, 1280.0, 840.0)
+        let sh = ui.FakeShell {}
+        let rendered: u64 = 0
+        for item in penny.domain.NAV_ITEMS {
+            s.route = item.route
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_main)
+            rendered += 1
+        }
+        for item in penny.domain.EXTRA_NAV_ITEMS {
+            s.route = item.route
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_main)
+            rendered += 1
+        }
+        assert rendered == 53
+    }
+}
+
+test "persist_state saves settings, accounts, and ledger cleanly under MemFs" {
+    provide { std.sys.MemFs } {
+        let s = AppState.initial()
+        s.data_dir = "/user/penny"
+        s.settings.theme = .CannyValley
+        let msg = persist_state(s)?
+        assert msg.contains("/user/penny")
+        let reloaded = penny.platform.load_settings("/user/penny")?
+        assert reloaded.theme is .CannyValley
+    }
+}
+
+test "interactive parity workflows work end-to-end" {
+    let s = AppState.initial()
+    let cmds = ui.Cmds.new<Msg>()
+
+    // 1. Two-step destructive schematic recycle & backpack transfer
+    let before_items = s.items.len()
+    update(mut s, .SelectItem("bp-1"), mut cmds)
+    update(mut s, .TransferSelectedItem, mut cmds)
+    update(mut s, .SelectItem("schem-2"), mut cmds)
+    update(mut s, .ArmRecycleItem, mut cmds)
+    assert s.recycle_armed && s.items.len() == before_items
+    update(mut s, .ConfirmRecycleItem, mut cmds)
+    assert !s.recycle_armed && s.items.len() == before_items - 1
+
+    // 2. Survivor Squad Auto-Fill with goal, diff, and lineup save/load
+    update(mut s, .SetAutoFillGoal(.TrapDurability), mut cmds)
+    update(mut s, .RunSquadAutoFill, mut cmds)
+    assert s.last_squad_diff.is_some()
+    update(mut s, .SaveCurrentLineup, mut cmds)
+    assert s.saved_lineups.len() == 1
+    update(mut s, .LoadSavedLineup("lineup-1"), mut cmds)
+
+    // 3. Outpost interactive camera & layer toggles
+    update(mut s, .OutpostZoomIn, mut cmds)
+    assert s.outpost_camera.zoom > 1.0
+    update(mut s, .OutpostRotate, mut cmds)
+    assert s.outpost_camera.yaw_quarter_turns == 1
+    update(mut s, .OutpostToggleIso, mut cmds)
+    assert !s.outpost_camera.isometric
+    update(mut s, .OutpostToggleLayer(4), mut cmds)
+    assert !s.outpost_layers.traps
+
+    // 4. Device sign-in hands the secret to the worker and clears it from the form
+    update(mut s, .SelectAuthMethod(.DeviceAuth), mut cmds)
+    update(mut s, .SetDeviceAccountIdInput("epic-new-99"), mut cmds)
+    update(mut s, .SetDeviceIdInput("dev-99"), mut cmds)
+    update(mut s, .SetDeviceSecretInput("super-secret-value"), mut cmds)
+    update(mut s, .LinkAccountSubmit, mut cmds)
+    assert s.sign_in is .Working && s.device_secret_input.is_empty()
+    assert s.outbox.len() == 1 && s.accounts.len() == 2
+
+    // 5. Game Settings presets & backup/restore + Penny Rewind + Themes
+    update(mut s, .CycleResolutionPreset, mut cmds)
+    assert s.game_settings.resolution_x == 2560
+    update(mut s, .SaveGameSettings, mut cmds)
+    update(mut s, .CycleResolutionPreset, mut cmds)
+    assert s.game_settings.resolution_x == 3840
+    update(mut s, .RestoreGameSettings, mut cmds)
+    assert s.game_settings.resolution_x == 2560
+
+    update(mut s, .SetAccountHubTab(.Rewind), mut cmds)
+    update(mut s, .NextRewindSlide, mut cmds)
+    assert s.rewind_slide_index == 1
+    update(mut s, .SetTheme(.Ventures), mut cmds)
+    assert s.settings.theme is .Ventures
+}
+
+test "a button that does not reach Epic yet says so and changes nothing" {
+    let s = AppState.fresh()
+    let cmds = ui.Cmds.new<Msg>()
+    s.redeem_code_input = "AAAA-BBBB"
+    update(mut s, .SubmitRedeemCode, mut cmds)
+    assert s.redeem_results.is_empty() && s.redeem_code_input == "AAAA-BBBB" && s.toast_tone is .Warning
+    update(mut s, .ToggleAutoLlamas, mut cmds)
+    assert !s.auto_llamas.enabled
+}

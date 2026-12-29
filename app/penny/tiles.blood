@@ -1,0 +1,59 @@
+namespace penny
+
+pub const TILE_GAP: f32 = 12.0
+pub const CODEX_PAGE: u64 = 18
+
+/// How many tiles at least `min_w` wide fit across the page, and the width each one gets.
+/// `inset` is padding already spent around the grid.
+pub fn tile_columns(s: AppState, mut v: ui.View<Msg>, min_w: f32, inset: f32) -> (u64, f32) {
+    let room = content_width(s, mut v) - PAGE_PAD * 2.0 - inset
+    let cols = std.num.max<u64>(((room + TILE_GAP) / (min_w + TILE_GAP)).to_u64(), 1)
+    (cols, (room - TILE_GAP * (cols - 1).to_f32()) / cols.to_f32())
+}
+
+/// Lays `n` tiles out in rows of `cols`.
+pub fn tile_grid(mut v: ui.View<Msg>, key: str, n: u64, cols: u64, tile: (mut ui.View<Msg>, u64) -> ()) {
+    v.col(key, ui.Box { gap: TILE_GAP }) { mut v =>
+        let at: u64 = 0
+        while at < n {
+            let end = std.num.min<u64>(at + cols, n)
+            v.row_ix(at, ui.Box { gap: TILE_GAP }) { mut v =>
+                for i in at..end { tile(mut v, i) }
+            }
+            at = end
+        }
+    }
+}
+
+/// Codex entries matching the search box.
+pub fn codex_matches(s: AppState) -> Vec<penny.domain.CodexEntry> {
+    let needle = penny.domain.to_ascii_lower(s.codex_search.trim())
+    let out: Vec<penny.domain.CodexEntry> = []
+    for c in s.codex {
+        let hit = needle.is_empty()
+            || penny.domain.to_ascii_lower(c.name).contains(needle)
+            || penny.domain.to_ascii_lower(c.kind.label()).contains(needle)
+            || penny.domain.to_ascii_lower(c.description).contains(needle)
+        if hit { out.push(c.clone()) }
+    }
+    out
+}
+
+/// One inventory item as a tile that selects it.
+pub fn draw_item_tile(s: AppState, mut v: ui.View<Msg>, key: str, it: penny.domain.StwItem, w: f32) {
+    let sub = if it.quantity > 1 {
+        "${penny.domain.format_commas(it.quantity)} owned"
+    } else if it.element is .Some(el) {
+        "Level ${it.level} · ${el.label()}"
+    } else {
+        "Level ${it.level}"
+    }
+    let props = penny.kit.TileProps {
+        title: it.name.clone()
+        sub
+        figure: "${it.power_level}"
+        tint: penny.kit.rarity_color(it.rarity)
+        selected: it.id == s.selected_item_id
+    }
+    penny.kit.art_tile(mut v, key, s.art.image(item_art_path(it.template_id, it.name)), props, w, 200.0, .Some(.SelectItem(it.id.clone())))
+}

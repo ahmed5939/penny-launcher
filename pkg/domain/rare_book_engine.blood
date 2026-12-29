@@ -1,0 +1,244 @@
+namespace penny.domain
+
+priv fn is_elemental_perk(lower: str) -> bool {
+    let is_fire = (lower.contains("fire") && !lower.contains("fire rate") && !lower.contains("firerate"))
+        || lower.contains("incendiary")
+    let is_water = lower.contains("water") || lower.contains("cryo")
+    let is_nature = lower.contains("nature") || lower.contains("electrical")
+    let is_energy = lower.contains("energy") && !lower.contains("giveenergy") && !lower.contains("recovers")
+    is_fire || is_water || is_nature || is_energy
+}
+
+/// Audits weapons, traps, defenders, and schematics against loaded `legacy_perks` and
+/// `current_perks` catalogs, plus double-element and modded perk slot detection.
+pub fn audit_inventory_with_catalog(
+    items: [StwItem],
+    legacy_perks: Set<str>,
+    current_perks: Set<str>,
+) -> Vec<RareFinding> {
+    let out: Vec<RareFinding> = []
+    let catalogs_loaded = !legacy_perks.is_empty() && !current_perks.is_empty()
+
+    for item in items {
+        if !(item.kind is .Weapon | .Trap | .Defender | .Schematic) { continue }
+        let elements: u64 = 0
+        let has_legacy = false
+        let has_modded = (item.kind is .Weapon | .Trap) && item.perks.len() > 6
+
+        for perk in item.perks {
+            let raw = perk.name.trim()
+            let lower = to_ascii_lower(raw)
+            let in_legacy = legacy_perks.contains(raw) || legacy_perks.contains(lower)
+            let in_current = current_perks.contains(raw) || current_perks.contains(lower)
+
+            if perk.is_modded {
+                has_modded = true
+            } else if catalogs_loaded && lower.starts_with("alteration:") && !in_legacy && !in_current {
+                has_modded = true
+            }
+
+            if perk.is_legacy || (in_legacy && !in_current) {
+                has_legacy = true
+            }
+
+            if is_elemental_perk(lower) {
+                elements += 1
+            }
+        }
+
+        if has_modded {
+            out.push(RareFinding {
+                item_id: item.id.clone()
+                name: item.name.clone()
+                rarity: item.rarity
+                power_level: item.power_level
+                flag: .ConfirmedModded
+                reason: "Contains a modded or non-catalog perk slot"
+            })
+        } else if elements >= 2 {
+            out.push(RareFinding {
+                item_id: item.id.clone()
+                name: item.name.clone()
+                rarity: item.rarity
+                power_level: item.power_level
+                flag: .DoubleElement
+                reason: "Multiple elemental perks detected on one item"
+            })
+        } else if has_legacy {
+            out.push(RareFinding {
+                item_id: item.id.clone()
+                name: item.name.clone()
+                rarity: item.rarity
+                power_level: item.power_level
+                flag: .LegacyPerks
+                reason: "Pre-recombobulator legacy perk matched against catalog"
+            })
+        }
+    }
+
+    out
+}
+
+/// Result of matching duplicate armory items eligible for slotting into the Collection Book.
+@derive(Eq, Show, std.Json)
+pub struct BookMatchResult {
+    pub slottable: Vec<StwItem>
+    pub estimated_xp_gain: u64
+}
+
+priv fn normalize_template_key(template_id: str) -> str {
+    let trimmed = template_id.trim()
+    let body = if (try trimmed.find(":")) is .Ok(colon) {
+        let next = colon + 1
+        if next < trimmed.len() { trimmed[next..].clone() } else { "" }
+    } else {
+        trimmed
+    }
+    to_ascii_lower(body)
+}
+
+priv fn is_slotted_template(template_id: str, norm_key: str, slotted_templates: Set<str>) -> bool {
+    if slotted_templates.contains(template_id) || slotted_templates.contains(norm_key) {
+        return true
+    }
+    let lower_full = to_ascii_lower(template_id.trim())
+    slotted_templates.contains(lower_full)
+}
+
+priv fn collection_book_item_xp(rarity: Rarity, tier: u8, level: u64) -> u64 {
+    let base: u64 = match rarity {
+        .Common => 400
+        .Uncommon => 800
+        .Rare => 1_500
+        .Epic => 2_500
+        .Legendary => 5_000
+        .Mythic => 8_000
+    }
+    let t = clamp_u64(tier.to_u64(), 1, 5)
+    let lvl = clamp_u64(level, 1, 60)
+    let tier_mult = 100 + (t - 1) * 35
+    let scaled = (base * tier_mult) / 100
+    scaled + (lvl - 1) * 60
+}
+
+/// Finds non-favourite, unslotted duplicate items eligible for the Collection Book (selecting
+/// the lowest-level spare per unslotted template) and estimates total Collection Book XP gain.
+pub fn find_slottable_duplicates(items: [StwItem], slotted_templates: Set<str>) -> BookMatchResult {
+    let counts: Map<str, u64> = Map.new()
+    for item in items {
+        if (item.kind is .Resource) || item.in_storage { continue }
+        let key = normalize_template_key(item.template_id)
+        if key.is_empty() { continue }
+        let prev = counts.get_cloned(key) ?? 0
+        counts.insert(move key, prev + 1)
+    }
+
+    let best_index: Map<str, u64> = Map.new()
+    for i in 0..items.len() {
+        if (items[i].kind is .Resource) || items[i].in_storage || items[i].favourite { continue }
+        let key = normalize_template_key(items[i].template_id)
+        if key.is_empty() { continue }
+        let count = counts.get_cloned(key) ?? 0
+        if count < 2 { continue }
+        if is_slotted_template(items[i].template_id, key, slotted_templates) { continue }
+        if best_index.get_cloned(key) is .Some(prev_ix) {
+            let better = items[i].level < items[prev_ix].level
+                || (items[i].level == items[prev_ix].level && items[i].power_level < items[prev_ix].power_level)
+            if better {
+                best_index.insert(move key, i)
+            }
+        } else {
+            best_index.insert(move key, i)
+        }
+    }
+
+    let chosen: Set<u64> = Set.new()
+    for ix in best_index.values_view() {
+        let _ = chosen.insert(ix)
+    }
+
+    let slottable: Vec<StwItem> = []
+    let estimated_xp_gain: u64 = 0
+    for i in 0..items.len() {
+        if chosen.contains(i) {
+            estimated_xp_gain += collection_book_item_xp(items[i].rarity, items[i].tier, items[i].level)
+            slottable.push(items[i].clone())
+        }
+    }
+
+    BookMatchResult { slottable, estimated_xp_gain }
+}
+
+/// Summary coverage metrics for the Sixth-Perk collection tracker.
+@derive(Copy, Eq, Show, std.Json)
+pub struct SixthPerkCoverage {
+    pub total_weapons: u64 = 0
+    pub owned_count: u64 = 0
+    pub core_reperk_needed: u64 = 0
+    pub completion_percent: u8 = 0
+}
+
+/// Summarizes ownership and Core RE-PERK! requirements across a sixth-perk catalog.
+pub fn summarize_sixth_perks(entries: [SixthPerkEntry]) -> SixthPerkCoverage {
+    let total_weapons = entries.len()
+    let owned_count: u64 = 0
+    let core_reperk_needed: u64 = 0
+    for entry in entries {
+        if entry.owned { owned_count += 1 }
+        if entry.core_reperk_needed { core_reperk_needed += 1 }
+    }
+    let completion_percent: u8 = if total_weapons == 0 {
+        0
+    } else {
+        clamp_u64((owned_count * 100) / total_weapons, 0, 100).to_u8()
+    }
+    SixthPerkCoverage {
+        total_weapons
+        owned_count
+        core_reperk_needed
+        completion_percent
+    }
+}
+
+priv fn item_matches_query(item: StwItem, needle: str) -> bool {
+    if needle.is_empty() { return true }
+    if to_ascii_lower(item.name).contains(needle) { return true }
+    if to_ascii_lower(item.template_id).contains(needle) { return true }
+    if to_ascii_lower(item.kind.label()).contains(needle) { return true }
+    for perk in item.perks {
+        if to_ascii_lower(perk.name).contains(needle) { return true }
+    }
+    false
+}
+
+/// Filters Save the World items by text query, minimum rarity, and favourite flag.
+pub fn filter_items(
+    items: [StwItem],
+    query: str,
+    min_rarity: Option<Rarity>,
+    fav_only: bool,
+) -> Vec<StwItem> {
+    let needle = to_ascii_lower(query.trim())
+    let out: Vec<StwItem> = []
+    for item in items {
+        if fav_only && !item.favourite { continue }
+        if min_rarity is .Some(mr) && item.rarity.rank() < mr.rank() { continue }
+        if !item_matches_query(item, needle) { continue }
+        out.push(item.clone())
+    }
+    out
+}
+
+/// Computes safely clamped `(start, end, total_pages)` bounds for 0-indexed pagination.
+pub fn paginate_bounds(total: u64, page: u64, page_size: u64) -> (u64, u64, u64) {
+    let safe_size = if page_size == 0 { 1 } else { page_size }
+    if total == 0 {
+        return (0, 0, 1)
+    }
+    let total_pages = ((total - 1) / safe_size) + 1
+    let clamped_page = if page >= total_pages { total_pages - 1 } else { page }
+    let start = clamped_page * safe_size
+    let raw_end = start + safe_size
+    let end = if raw_end > total { total } else { raw_end }
+    (start, end, total_pages)
+}

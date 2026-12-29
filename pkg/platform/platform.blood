@@ -1,0 +1,71 @@
+namespace penny.platform
+
+/// The old Electron app keeps its browser data in `Penny`. Windows and macOS ignore case, so plain
+/// `penny` would be the same folder.
+pub const APP_DIR_NAME: str = "penny-native"
+pub const LEGACY_PENNY_DIR: str = "penny-launcher-data"
+pub const LEGACY_AERIAL_DIR: str = "aerial-launcher-data"
+
+/// Platform storage and OS integration error.
+@derive(Eq, Show)
+pub enum Error {
+    Io { path: str, detail: str }
+    Decode { detail: str }
+    InvalidPath { detail: str }
+    ProcessFailed { command: str, detail: str }
+    Sealing
+}
+
+pub fn Error.describe(e: Error) -> str {
+    match e {
+        .Io { path, detail } => "File error at $path: $detail"
+        .Decode { detail } => "Could not read saved data: $detail"
+        .InvalidPath { detail } => "Invalid path: $detail"
+        .Sealing => "Could not encrypt the sign-in"
+        .ProcessFailed { command, detail } => "Could not run $command: $detail"
+    }
+}
+
+/// Resolves the validated OS-appropriate Penny data directory (never emits `undefined/...`).
+pub fn data_dir() -> str needs { std.sys.Env } fails { Error } {
+    if std.os.target() is .Windows {
+        if std.sys.Env.var("APPDATA") is .Some(appdata) && !appdata.trim().is_empty() {
+            return std.path.join(appdata, APP_DIR_NAME)
+        }
+    } else if std.os.target() is .MacOs {
+        if std.sys.Env.var("HOME") is .Some(home) && !home.trim().is_empty() {
+            let support = std.path.join(std.path.join(home, "Library"), "Application Support")
+            return std.path.join(support, APP_DIR_NAME)
+        }
+    } else {
+        if std.sys.Env.var("XDG_DATA_HOME") is .Some(xdg) && !xdg.trim().is_empty() {
+            return std.path.join(xdg, APP_DIR_NAME)
+        }
+        if std.sys.Env.var("HOME") is .Some(home) && !home.trim().is_empty() {
+            let share = std.path.join(std.path.join(home, ".local"), "share")
+            return std.path.join(share, APP_DIR_NAME)
+        }
+    }
+    fail Error.InvalidPath { detail: "Could not resolve user data directory from environment" }
+}
+
+/// Validates a data directory path, rejecting blank or `undefined` paths.
+pub fn validate_data_dir(path: str) -> str fails { Error } {
+    let trimmed = path.trim()
+    if trimmed.is_empty() || trimmed == "undefined" || trimmed.starts_with("undefined/") || trimmed.starts_with("undefined\\") {
+        fail Error.InvalidPath { detail: "Refusing to use invalid data path '$path'" }
+    }
+    std.path.normalize(trimmed)
+}
+
+pub fn file_in(root: str, filename: str) -> str {
+    std.path.join(root, filename)
+}
+
+pub fn snapshots_dir(root: str) -> str {
+    std.path.join(root, "world-info")
+}
+
+pub fn addons_dir(root: str) -> str {
+    std.path.join(root, "addons")
+}

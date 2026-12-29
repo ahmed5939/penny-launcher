@@ -1,0 +1,231 @@
+namespace penny
+
+const SECRET: str = "s3cret-device-value"
+const ID: str = "0123456789abcdef0123456789abcdef"
+
+priv fn token_json() -> str {
+    "{\"access_token\":\"tok-abc\",\"expires_in\":28800,\"account_id\":\"$ID\",\"displayName\":\"Power Penny\"}"
+}
+
+priv fn signed_in(name: str, id: str) -> penny.domain.Account {
+    penny.domain.Account { id: id.clone(), display_name: name.clone(), device_id: "d", encrypted_secret: "enc:v2:x" }
+}
+
+/// Runs one job and drops the parts it sends on the way.
+priv fn run_alone(move job: Job, mut tokens: penny.epic.TokenCache, names: penny.epic.ItemCatalog) -> Reply
+    needs { http.Client, penny.secrets.Store, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs, std.tasks.Tasks }
+{
+    let replies = std.sync.Channel.unbounded<Reply>()
+    let out = run_job(move job, mut tokens, names, replies)
+    std.sync.Channel.release(move replies)
+    out
+}
+
+test "a new sign-in comes back sealed, with no secret or token in it" {
+    provide { http.Client.Stub(.empty()), penny.secrets.Store.Memory(.None, true), std.sys.Host, std.tasks.PoolTasks } {
+        http.ClientStubCtrl.on_post("/account/api/oauth/token", 200, token_json())
+        http.ClientStubCtrl.on_post("/account/api/public/account/$ID/deviceAuth", 200, "{\"accountId\":\"$ID\",\"deviceId\":\"d1\",\"secret\":\"$SECRET\"}")
+        let tokens = penny.epic.TokenCache.new()
+        let reply = run_alone(.LinkWithCode { method: .ExchangeCode, code: "abc" }, mut tokens, penny.epic.ItemCatalog {})
+        let got = false
+        if reply is .Linked { account } {
+            got = true
+            let saved = std.json.encode(account)
+            assert !saved.contains(SECRET) && !saved.contains("tok-abc")
+            assert penny.platform.is_sealed(account.encrypted_secret)
+            let key = penny.secrets.master_key()?
+            assert penny.platform.open_secret(key, ID, account.encrypted_secret) == .Some(SECRET)
+        }
+        assert got
+    }
+}
+
+test "with a locked keyring nothing is signed in and Epic is never asked" {
+    provide { http.Client.Stub(.empty()), penny.secrets.Store.Memory(.None, false), std.sys.Host, std.tasks.PoolTasks } {
+        let tokens = penny.epic.TokenCache.new()
+        assert run_alone(.StartQuickLogin, mut tokens, penny.epic.ItemCatalog {}) is .SignInFailed { .. }
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "a sign-in Epic has revoked asks to sign in again" {
+    provide { http.Client.Stub(.empty()), penny.secrets.Store.Memory(.None, true), std.sys.Host, std.tasks.PoolTasks } {
+        http.ClientStubCtrl.on_post("/account/api/oauth/token", 400, r#"{"errorCode":"errors.com.epicgames.account.invalid_account_credentials","errorMessage":"Sorry"}"#)
+        let sealed = penny.platform.seal_secret(penny.secrets.master_key()?, ID, SECRET)?
+        let account = penny.domain.Account { id: ID, display_name: "P", device_id: "d", encrypted_secret: sealed }
+        let tokens = penny.epic.TokenCache.new()
+        let again = if run_alone(.Sync { account }, mut tokens, penny.epic.ItemCatalog {}) is .SyncFailed { sign_in_again, .. } { sign_in_again } else { false }
+        assert again
+    }
+}
+
+test "a finished sign-in is saved, shown and synced" {
+    let s = AppState.fresh()
+    s.sign_in = .Working
+    apply_reply(mut s, .Linked { account: signed_in("Power Penny", ID) })
+    assert s.accounts.len() == 1 && s.accounts_dirty && s.syncing
+    assert s.sign_in is .Idle && s.route is .Home
+    assert s.outbox.len() == 1
+}
+
+test "signing in again keeps one account and its nickname" {
+    let s = AppState.fresh()
+    s.accounts.push(penny.domain.Account { custom_name: "Main", ..signed_in("Old", ID) })
+    s.sign_in = .Working
+    apply_reply(mut s, .Linked { account: signed_in("New", ID) })
+    assert s.accounts.len() == 1
+    assert s.accounts[0].custom_name == "Main" && s.accounts[0].display_name == "New"
+}
+
+test "a cancelled sign-in adds nothing" {
+    let s = AppState.fresh()
+    let cmds = ui.Cmds.new<Msg>()
+    s.sign_in = .Working
+    update(mut s, .CancelSignIn, mut cmds)
+    apply_reply(mut s, .Linked { account: signed_in("P", ID) })
+    assert s.accounts.is_empty() && !s.accounts_dirty
+}
+
+test "late data for another account is dropped" {
+    let s = AppState.fresh()
+    s.accounts.push(signed_in("Here", ID))
+    s.scope.select_primary(ID.clone())
+    apply_reply(mut s, .Loaded { data: AccountData { account_id: "someone-else", br_stats: .Some(penny.domain.BrStats { wins: 9 }) } })
+    assert s.br_stats.wins == 0
+}
+
+test "switching accounts clears what the last one showed" {
+    let s = AppState.initial()
+    let cmds = ui.Cmds.new<Msg>()
+    assert !s.items.is_empty()
+    update(mut s, .SelectAccount("commander-2"), mut cmds)
+    assert s.items.is_empty() && s.vbucks.total == 0 && s.friends.is_empty()
+    assert s.syncing && s.outbox.len() == 1
+}
+
+test "signed-out screens draw without sample data" {
+    let s = AppState.fresh()
+    let w = ui.Scene.open<Msg>(1024, 1280.0, 840.0)
+    let sh = ui.FakeShell {}
+    for item in penny.domain.NAV_ITEMS {
+        s.route = item.route
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_main)
+    }
+    assert s.accounts.is_empty() && s.alerts.is_empty()
+}
+
+test "squads show who is slotted in the game" {
+    let lead = penny.domain.Survivor {
+        item_id: "l1", name: "Lead", template_id: "Worker:managerdoctor_sr_treky_t05", is_lead: true, rarity: .Legendary, tier: 5, level: 50
+        rating: 100, personality: "Pragmatic", synergy: "Homebase.Manager.${penny.domain.SquadId.EmtSquad.lead_job()}", squad: .Some(.EmtSquad), slot: .Some(0u8)
+    }
+    let seated = assigned_now([lead])
+    assert seated.len() == 1 && seated[0].job_matched && seated[0].effective_rating == 200
+}
+
+test "a locked keyring does not spend a pasted code" {
+    provide { http.Client.Stub(.empty()), penny.secrets.Store.Memory(.None, false), std.sys.Host, std.tasks.PoolTasks } {
+        let tokens = penny.epic.TokenCache.new()
+        assert run_alone(.LinkWithCode { method: .ExchangeCode, code: "abc" }, mut tokens, penny.epic.ItemCatalog {}) is .SignInFailed { .. }
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "the account list shows what a sync loaded" {
+    let s = AppState.fresh()
+    s.accounts.push(signed_in("Here", ID))
+    s.scope.select_primary(ID.clone())
+    let core = penny.epic.ParsedCommonCore { vbucks: penny.domain.VbucksSummary { account_id: ID, total: 1550 }, gifts: penny.domain.GiftsSummary {} }
+    apply_reply(mut s, .Loaded { data: AccountData { account_id: ID, common_core: .Some(core) } })
+    assert s.accounts[0].vbucks == 1550 && s.accounts_dirty
+}
+
+test "a page waits for its own part, and says so when it fails" {
+    let s = AppState.fresh()
+    s.accounts.push(signed_in("Here", ID))
+    s.scope.select_primary(ID.clone())
+    s.route = .Vbucks
+    assert page_waits_for(s).is_some()
+    apply_reply(mut s, .Loaded { data: AccountData { account_id: ID, missing: ["V-Bucks"] } })
+    apply_reply(mut s, .Synced { account_id: ID })
+    assert page_waits_for(s).is_some() && !s.syncing && s.toast_message.contains("V-Bucks")
+    let core = penny.epic.ParsedCommonCore { vbucks: penny.domain.VbucksSummary { account_id: ID, total: 5 }, gifts: penny.domain.GiftsSummary {} }
+    apply_reply(mut s, .Loaded { data: AccountData { account_id: ID, common_core: .Some(core) } })
+    assert page_waits_for(s).is_none()
+}
+
+test "a finished sync of the last account leaves the new one loading" {
+    let s = AppState.fresh()
+    s.accounts.push(signed_in("Here", ID))
+    s.scope.select_primary(ID.clone())
+    s.syncing = true
+    apply_reply(mut s, .Synced { account_id: "the-last-one" })
+    assert s.syncing
+}
+
+test "Play without the game installed never asks Epic for a code" {
+    provide { http.Client.Stub(.empty()), penny.secrets.Store.Memory(.None, true), std.sys.Host, std.tasks.PoolTasks } {
+        let tokens = penny.epic.TokenCache.new()
+        let launch = penny.domain.LaunchSettings { install_path: "/nowhere/at/all" }
+        assert run_alone(.Launch { account: signed_in("P", ID), launch }, mut tokens, penny.epic.ItemCatalog {}) is .GameNotFound
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "pressing Play twice starts one game" {
+    let s = AppState.initial()
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut s, .LaunchGame, mut cmds)
+    update(mut s, .LaunchGame, mut cmds)
+    assert s.outbox.len() == 1 && s.launching
+    apply_reply(mut s, .Launched { name: "P" })
+    assert !s.launching
+}
+
+priv fn old_list() -> str {
+    // Sealed the way Electron does on Linux, with the password `Store.Memory` answers with.
+    "[{\"accountId\":\"$ID\",\"displayName\":\"Power Penny\",\"customDisplayName\":\"Main\",\"deviceId\":\"enc:v1:djExrqmY84i4ZUoog2PWLsb5384gDJOrg7K/3dCjBusvUeU=\",\"secret\":\"enc:v1:djExHi85DITJZWjS91H30i8eGZ8+ZbljrgCa0yLOH0OJANY=\"},{\"accountId\":\"plain\",\"displayName\":\"Plain\",\"deviceId\":\"d2\",\"secret\":\"$SECRET\"},{\"accountId\":\"broken\",\"displayName\":\"Broken\",\"deviceId\":\"d3\",\"secret\":\"enc:v1:AAAA\"}]"
+}
+
+test "accounts from the old app come over sealed with the new key" {
+    if !(std.os.target() is .Linux) { return }
+    let seen = provide { std.sys.MemFs, std.sys.Env.Test, penny.secrets.Store.Memory(.None, true), std.sys.Random.Live } {
+        std.sys.Env.Test.set("XDG_CONFIG_HOME", "/cfg")
+        std.sys.Fs.make_dir_all("/cfg/penny-launcher-data")?
+        std.sys.write_text("/cfg/penny-launcher-data/accounts.json", old_list())?
+        let reply = bring_over([], .None)
+        let key = penny.secrets.master_key()?
+        assert std.sys.Fs.read_text("/cfg/penny-launcher-data/accounts.json")? == old_list()
+        if move reply is .BroughtOver { accounts, locked, .. } {
+            assert accounts.len() == 2 && locked == 1
+            assert accounts[0].custom_name == "Main" && accounts[1].id == "plain"
+            assert penny.platform.open_secret(key, ID, accounts[0].encrypted_secret).is_some()
+            assert penny.platform.open_secret(key, "plain", accounts[1].encrypted_secret) == .Some(SECRET)
+            assert !std.json.encode(accounts).contains(SECRET)
+            true
+        } else { false }
+    }
+    assert seen
+}
+
+test "accounts that came over are listed in order and the first one loads" {
+    let s = AppState.fresh()
+    s.old_accounts_waiting = 3
+    s.sign_in = .Working
+    let next = penny.domain.AppSettings { minimize_to_tray: true }
+    apply_reply(mut s, .BroughtOver { accounts: [signed_in("One", ID), signed_in("Two", "b")], locked: 1, settings: .Some(next) })
+    assert s.accounts.len() == 2 && s.accounts[1].order == 1 && s.accounts_dirty
+    assert s.settings.minimize_to_tray && s.settings_dirty
+    assert s.scope.primary_id == .Some(ID) && s.syncing && s.route is .Home
+    assert s.old_accounts_waiting == 1 && s.toast_tone is .Warning
+}
+
+test "bringing accounts over keeps the settings of someone already set up" {
+    let s = AppState.fresh()
+    let cmds = ui.Cmds.new<Msg>()
+    s.accounts.push(signed_in("Here", ID))
+    update(mut s, .BringOverOldAccounts, mut cmds)
+    assert s.sign_in is .Working && s.outbox.len() == 1
+    let fair = if s.outbox[0] is .BringOver { known, settings } { known.contains(ID) && settings.is_none() } else { false }
+    assert fair
+}

@@ -1,0 +1,7 @@
+Package {
+    name: "penny.domain"
+    version: "2.0.0"
+    caps: []
+    deps: []
+    test_deps: []
+}

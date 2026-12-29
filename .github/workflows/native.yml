@@ -1,0 +1,162 @@
+name: Native
+on:
+  push:
+    branches: [native]
+    tags: ['native-v*']
+  pull_request:
+    branches: [native]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  BLOOD_VERSION: 0.0.26
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: windows-x64, runner: windows-2022, blood: windows-x86_64.zip, exe: target/penny.exe }
+          - { target: macos-arm64, runner: macos-15, blood: macos-arm64.tar.gz, exe: target/penny }
+          - { target: linux-x64, runner: ubuntu-24.04, blood: linux-x86_64.tar.gz, exe: target/penny }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm, blood: linux-arm64.tar.gz, exe: target/penny }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy clang-19 lld-19 libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
+            libharfbuzz-dev libfontconfig-dev libfreetype-dev libdbus-1-dev libsecret-1-dev \
+            gnome-keyring dbus-x11 xvfb mesa-vulkan-drivers imagemagick x11-apps
+          mkdir -p "$RUNNER_TEMP/clang"
+          ln -s "$(command -v clang-19)" "$RUNNER_TEMP/clang/clang"
+          echo "$RUNNER_TEMP/clang" >> "$GITHUB_PATH"
+
+      - name: Install Blood
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ matrix.blood }}
+        run: |
+          cd "$RUNNER_TEMP"
+          file="blood-$BLOOD_VERSION-$ARCHIVE"
+          gh release download "v$BLOOD_VERSION" -R anomalyco/blood -p "$file" -p SHA256SUMS.txt
+          want=$(awk -v f="$file" '{ sub(/^\*/, "", $2); if ($2 == f) print $1 }' SHA256SUMS.txt)
+          got=$( (sha256sum "$file" 2>/dev/null || shasum -a 256 "$file") | cut -d' ' -f1 | tr -d '\\')
+          [ -n "$want" ] && [ "$want" = "$got" ] || { echo "::error::Blood archive does not match its checksum"; exit 1; }
+          if [ "$RUNNER_OS" = Windows ]; then
+            curl -fsSLo install.ps1 "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.ps1"
+            pwsh -File install.ps1 -ArchivePath "$file" -ChecksumsPath SHA256SUMS.txt -InstallRoot "$(cygpath -w "$RUNNER_TEMP")\\blood" -NoPathUpdate
+            bin=$(cygpath -w "$RUNNER_TEMP/blood/bin")
+          else
+            mkdir -p blood && tar -xzf "$file" -C blood --strip-components=1
+            bin="$RUNNER_TEMP/blood"
+          fi
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Cache the graphics library
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: target/wgpu
+          key: wgpu-${{ matrix.target }}-${{ hashFiles('scripts/build-wgpu.sh') }}
+
+      - name: Build the graphics library
+        if: runner.os == 'Linux'
+        run: |
+          [ -f target/wgpu/lib/libwgpu_native.so ] || scripts/build-wgpu.sh
+          sudo mkdir -p /usr/local/include
+          sudo cp -r target/wgpu/include/webgpu /usr/local/include/
+
+      - name: Check
+        run: blood --version && blood check
+
+      - name: Test
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then export BLOOD_CC="$PWD/scripts/wgpu-clang" LD_LIBRARY_PATH="$PWD/target/wgpu/lib"; fi
+          blood test
+
+      - name: Build
+        run: |
+          mkdir -p target
+          if [ "$RUNNER_OS" = Linux ]; then BLOOD=$(command -v blood) scripts/build.sh; else blood build app/penny --release -o "${{ matrix.exe }}"; fi
+
+      - name: Package
+        run: |
+          name=$(scripts/package.sh "${{ matrix.target }}")
+          echo "PACKAGE=$name" >> "$GITHUB_ENV"
+          case "$RUNNER_OS" in
+            Windows) echo "PENNY=$PWD/dist/$name/penny.exe" ;;
+            macOS) echo "PENNY=$PWD/dist/$name/Penny.app/Contents/MacOS/penny" ;;
+            *) echo "PENNY=$PWD/dist/$name/penny" ;;
+          esac >> "$GITHUB_ENV"
+
+      # Run from another folder: a player will not start it from a source checkout.
+      - name: The package finds its own files
+        run: cd "$RUNNER_TEMP" && "$PENNY" --version && "$PENNY" catalogs | tee catalogs.txt && ! grep -qE ':\s+0$' catalogs.txt
+
+      - name: Accounts from the Electron app come over
+        timeout-minutes: 5
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            dbus-run-session -- bash -c 'eval "$(printf x | gnome-keyring-daemon --unlock --components=secrets)"; sleep 1; scripts/check-bring-over.sh "$PENNY"'
+          else
+            scripts/check-bring-over.sh "$PENNY"
+          fi
+
+      - name: Open the window
+        timeout-minutes: 3
+        run: scripts/check-window.sh "$PENNY" "dist/$PACKAGE.png"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window-${{ matrix.target }}
+          path: dist/*.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.target }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/native-v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: package-*
+          merge-multiple: true
+      - name: Publish the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^pub const APP_VERSION: str = "\(.*\)"/\1/p' pkg/domain/domain.blood)
+          [ "native-v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::The tag does not match version $version"; exit 1; }
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" dist/* --prerelease --latest=false --verify-tag \
+            --title "Penny $version" --notes-file docs/release-notes.md

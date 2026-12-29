@@ -1,0 +1,53 @@
+namespace penny.platform
+
+/// Background automation job identifier.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum JobKind {
+    AutoLlamas
+    DailyQuestReroll
+    AutoExpeditions
+    QuestPins
+    ServerStatusCheck
+    DiscordPresence
+}
+
+pub fn JobKind.label(j: JobKind) -> str {
+    match j {
+        .AutoLlamas => "Auto-Llamas"
+        .DailyQuestReroll => "Daily quest reroll"
+        .AutoExpeditions => "Auto-Expeditions"
+        .QuestPins => "Quest pins"
+        .ServerStatusCheck => "Server status check"
+        .DiscordPresence => "Discord Rich Presence"
+    }
+}
+
+/// Scheduled job state tracking last run and next due time in epoch seconds.
+@derive(Copy, Eq, Show)
+pub struct ScheduledJob {
+    pub kind: JobKind
+    pub enabled: bool
+    pub interval_secs: u64
+    pub last_run_secs: u64 = 0
+}
+
+pub fn ScheduledJob.is_due(job: ScheduledJob, now_secs: u64) -> bool {
+    if !job.enabled { return false }
+    if job.last_run_secs == 0 { return true }
+    now_secs >= job.last_run_secs + job.interval_secs
+}
+
+pub fn ScheduledJob.mark_ran(mut job: ScheduledJob, now_secs: u64) {
+    job.last_run_secs = now_secs
+}
+
+/// Returns the list of enabled jobs currently due at `now_secs`.
+pub fn due_jobs(jobs: [ScheduledJob], now_secs: u64) -> Vec<JobKind> {
+    let out: Vec<JobKind> = []
+    for job in jobs {
+        if job.is_due(now_secs) {
+            out.push(job.kind)
+        }
+    }
+    out
+}

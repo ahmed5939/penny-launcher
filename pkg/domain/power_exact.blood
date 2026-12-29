@@ -1,0 +1,309 @@
+namespace penny.domain
+
+priv fn rarity_curve_code(r: Rarity) -> str {
+    match r {
+        .Common => "c"
+        .Uncommon => "uc"
+        .Rare => "r"
+        .Epic => "vr"
+        .Legendary => "sr"
+        .Mythic => "ur"
+    }
+}
+
+/// Exact survivor rating matching `src/features/commander-profile/power.ts`.
+/// Looks up `${if is_lead { "manager" } else { "default" }}_${rarity_code}_t0${tier}` in `curves`
+/// and evaluates the piecewise-linear curve at `level`, falling back to `survivor_base_rating`
+/// if the curve table is not loaded or lacks that key.
+pub fn exact_survivor_rating(template_id: str, level: u64, curves: Map<str, Vec<(f64, f64)>>) -> f64 {
+    let .Some(parsed) = parse_survivor_template(template_id) else { return 0.0 }
+    let prefix = if parsed.is_lead { "manager" } else { "default" }
+    let code = rarity_curve_code(parsed.rarity)
+    let key = "${prefix}_${code}_t0${parsed.tier}"
+    if curves.get_view(key) is .Some(curve) {
+        if !curve.is_empty() {
+            return eval_curve(curve.view_of(), level.to_f64())
+        }
+    }
+    survivor_base_rating(parsed.is_lead, parsed.rarity, parsed.tier, level).to_f64()
+}
+
+priv fn lead_job_matches(synergy: str, squad: SquadId) -> bool {
+    let wanted = to_ascii_lower(squad.lead_job())
+    if wanted.is_empty() { return false }
+    let trimmed = synergy.trim()
+    if trimmed.is_empty() { return false }
+    let parts = trimmed.split(".")
+    if parts.is_empty() { return false }
+    let last_seg = parts[parts.len() - 1].trim()
+    let cleaned = to_ascii_lower(last_seg.replace(" ", ""))
+    if cleaned == wanted { return true }
+    "is${cleaned}" == wanted
+}
+
+priv fn exact_support_bonus(lead: Survivor, matches: bool, rating: f64) -> f64 {
+    let eff_rarity = if parse_survivor_template(lead.template_id) is .Some(parsed) {
+        if !parsed.is_lead { return 0.0 }
+        if lead.rarity is .Mythic { Rarity.Mythic } else { parsed.rarity }
+    } else if lead.is_lead {
+        lead.rarity
+    } else {
+        return 0.0
+    }
+    if matches {
+        match eff_rarity {
+            .Common => 2.0
+            .Uncommon => 3.0
+            .Rare => 4.0
+            .Epic => 5.0
+            .Legendary | .Mythic => 8.0
+        }
+    } else if (eff_rarity is .Legendary | .Mythic) && rating > 2.0 {
+        -2.0
+    } else {
+        0.0
+    }
+}
+
+/// Exact floating-point F.O.R.T. contribution from assigned survivor squads, matching `squadFort`
+/// in `src/features/commander-profile/power.ts`: doubles a squad lead's rating on a job match,
+/// and applies personality bonuses (+8/+5/+4/+3/+2) or the -2 mismatch penalty under a
+/// Mythic/Legendary lead (never below rating 2).
+pub fn exact_squad_fort(survivors: [Survivor], curves: Map<str, Vec<(f64, f64)>>) -> FortExact {
+    let fortitude: f64 = 0.0
+    let offense: f64 = 0.0
+    let resistance: f64 = 0.0
+    let tech: f64 = 0.0
+
+    let squads = SquadId.all()
+    for sq_ix in 0..8u64 {
+        let squad = squads[sq_ix]
+        let lead_idx: Option<u64> = .None
+        for i in 0..survivors.len() {
+            if survivors[i].squad is .Some(sq) && sq == squad {
+                if survivors[i].slot is .Some(slot) && slot == 0 {
+                    lead_idx = .Some(i)
+                    break
+                }
+            }
+        }
+
+        let squad_total: f64 = 0.0
+        for i in 0..survivors.len() {
+            if !(survivors[i].squad is .Some(sq) && sq == squad) { continue }
+            if survivors[i].slot.is_none() { continue }
+            let rating = exact_survivor_rating(survivors[i].template_id, survivors[i].level, curves)
+            let member_total = rating
+            if lead_idx is .Some(li) && li == i {
+                if lead_job_matches(survivors[i].synergy, squad) {
+                    member_total += rating
+                }
+            } else if lead_idx is .Some(li) {
+                let matched = !survivors[li].personality.is_empty()
+                    && survivors[i].personality == survivors[li].personality
+                member_total += exact_support_bonus(survivors[li], matched, rating)
+            }
+            squad_total += member_total
+        }
+
+        match squad.fort_stat() {
+            .Fortitude => fortitude += squad_total
+            .Offense => offense += squad_total
+            .Resistance => resistance += squad_total
+            .Tech => tech += squad_total
+        }
+    }
+
+    FortExact { fortitude, offense, resistance, tech }
+}
+
+/// Optimization objective for automatic Survivor Squad assignment.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum AutoFillGoal {
+    MaxPower
+    TrapDurability
+    Balanced
+}
+
+priv fn is_trap_durability(set_bonus: str) -> bool {
+    let lower = to_ascii_lower(set_bonus)
+    lower.contains("trapdurability")
+        || lower.contains("trap_durability")
+        || lower.contains("trap durability")
+}
+
+priv fn goal_support_rank(eff_rating: i64, goal: AutoFillGoal, td_count: u64, is_td: bool) -> i64 {
+    match goal {
+        .MaxPower => eff_rating * 100 + (if is_td { 1 } else { 0 })
+        .TrapDurability => {
+            if is_td && td_count < 6 {
+                let pair_bonus: i64 = if td_count % 2 == 1 { 12_000 } else { 10_000 }
+                eff_rating + pair_bonus
+            } else {
+                eff_rating
+            }
+        }
+        .Balanced => {
+            if is_td && td_count < 6 {
+                let pair_bonus: i64 = if td_count % 2 == 1 { 16 } else { 12 }
+                eff_rating + pair_bonus
+            } else {
+                eff_rating
+            }
+        }
+    }
+}
+
+/// Goal-aware Survivor Squad Auto-Fill supporting pure Max Power, Trap Durability set bonus
+/// maximization (up to three 2-piece pairs per squad), or a Balanced trade-off.
+pub fn auto_fill_squads_with_goal(survivors: [Survivor], goal: AutoFillGoal) -> Vec<SquadAssignment> {
+    let used: Vec<bool> = Vec.filled(survivors.len(), false)
+    let out: Vec<SquadAssignment> = []
+    let lead_indices: Vec<Option<u64>> = Vec.filled(8, .None)
+    let squads = SquadId.all()
+
+    // Pass 1a: assign the strongest job-matching lead to each squad first.
+    for sq_ix in 0..8u64 {
+        let squad = squads[sq_ix]
+        let best_ix: Option<u64> = .None
+        let best_score: i64 = 0
+        for i in 0..survivors.len() {
+            if used[i] || !survivors[i].is_lead { continue }
+            if !lead_job_matches(survivors[i].synergy, squad) { continue }
+            let score = survivors[i].rating * 2
+            if best_ix.is_none() || score > best_score {
+                best_score = score
+                best_ix = .Some(i)
+            }
+        }
+        if best_ix is .Some(ix) {
+            used[ix] = true
+            lead_indices[sq_ix] = .Some(ix)
+            out.push(SquadAssignment {
+                squad
+                slot: 0
+                item_id: survivors[ix].item_id.clone()
+                effective_rating: best_score
+                job_matched: true
+                personality_matched: true
+            })
+        }
+    }
+
+    // Pass 1b: fill any remaining squads without a job-matched lead using the highest-rating lead left.
+    for sq_ix in 0..8u64 {
+        if lead_indices[sq_ix].is_some() { continue }
+        let squad = squads[sq_ix]
+        let best_ix: Option<u64> = .None
+        let best_score: i64 = 0
+        for i in 0..survivors.len() {
+            if used[i] || !survivors[i].is_lead { continue }
+            let score = survivors[i].rating
+            if best_ix.is_none() || score > best_score {
+                best_score = score
+                best_ix = .Some(i)
+            }
+        }
+        if best_ix is .Some(ix) {
+            used[ix] = true
+            lead_indices[sq_ix] = .Some(ix)
+            out.push(SquadAssignment {
+                squad
+                slot: 0
+                item_id: survivors[ix].item_id.clone()
+                effective_rating: best_score
+                job_matched: false
+                personality_matched: true
+            })
+        }
+    }
+
+    // Pass 2: fill the 7 support slots per squad according to `goal`.
+    for sq_ix in 0..8u64 {
+        let squad = squads[sq_ix]
+        let lead_opt = lead_indices[sq_ix]
+        let td_count: u64 = 0
+        for slot in 1u8..8u8 {
+            let best_ix: Option<u64> = .None
+            let best_rank: i64 = 0
+            let best_eff: i64 = 0
+            let best_match = false
+            let best_td = false
+            for i in 0..survivors.len() {
+                if used[i] || survivors[i].is_lead { continue }
+                let (eff, p_match) = if lead_opt is .Some(l_ix) {
+                    let matched = !survivors[l_ix].personality.is_empty()
+                        && survivors[i].personality == survivors[l_ix].personality
+                    let bonus = support_personality_bonus(survivors[l_ix].rarity, matched, survivors[i].rating)
+                    (survivors[i].rating + bonus, matched)
+                } else {
+                    (survivors[i].rating, false)
+                }
+                let is_td = is_trap_durability(survivors[i].set_bonus)
+                let rank = goal_support_rank(eff, goal, td_count, is_td)
+                if best_ix.is_none() || rank > best_rank {
+                    best_ix = .Some(i)
+                    best_rank = rank
+                    best_eff = eff
+                    best_match = p_match
+                    best_td = is_td
+                }
+            }
+            if best_ix is .Some(ix) {
+                used[ix] = true
+                if best_td { td_count += 1 }
+                out.push(SquadAssignment {
+                    squad
+                    slot
+                    item_id: survivors[ix].item_id.clone()
+                    effective_rating: best_eff
+                    job_matched: false
+                    personality_matched: best_match
+                })
+            }
+        }
+    }
+
+    out
+}
+
+/// Summary of changes between current and proposed survivor squad assignments.
+@derive(Copy, Eq, Show, std.Json)
+pub struct SquadDiff {
+    pub added: u64 = 0
+    pub moved: u64 = 0
+    pub unchanged: u64 = 0
+    pub fort_delta: i64 = 0
+}
+
+/// Compares a proposed survivor squad lineup against the current assignments.
+pub fn diff_squad_assignments(current: [SquadAssignment], proposed: [SquadAssignment]) -> SquadDiff {
+    let cur_pos: Map<str, (SquadId, u8)> = Map.new()
+    for a in current {
+        cur_pos.insert(a.item_id.clone(), (a.squad, a.slot))
+    }
+
+    let added: u64 = 0
+    let moved: u64 = 0
+    let unchanged: u64 = 0
+    for p in proposed {
+        if cur_pos.get_view(p.item_id) is .Some(pos) {
+            if pos.0 == p.squad && pos.1 == p.slot {
+                unchanged += 1
+            } else {
+                moved += 1
+            }
+        } else {
+            added += 1
+        }
+    }
+
+    let cur_fort = evaluate_squad_fort(current).total()
+    let prop_fort = evaluate_squad_fort(proposed).total()
+    SquadDiff {
+        added
+        moved
+        unchanged
+        fort_delta: prop_fort - cur_fort
+    }
+}

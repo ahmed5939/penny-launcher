@@ -1,0 +1,211 @@
+namespace penny
+
+/// The folder Penny's program is in, or empty when the system does not say.
+priv fn program_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    let first = if std.os.argv0_bytes() is .Some(raw) { std.text.from_utf8_lossy(raw.view_of()) } else { "" }
+    // Started by name from a menu or a shell, only the kernel knows where it really is.
+    let program = if std.os.target() is .Linux { std.sys.Fs.read_link("/proc/self/exe") ?? first } else { first }
+    match try std.path.parent(program) {
+        .Ok(dir) => move dir
+        .Err(_) => ""
+    }
+}
+
+/// Locates `assets`: beside the program, in a macOS app's `Resources`, or in a source checkout.
+pub fn locate_assets_root() -> str needs { std.sys.Env, std.sys.Fs } {
+    let here = program_dir()
+    let above = std.path.join(here, "..")
+    let candidates: [str; 6] = [
+        std.path.join(here, "assets"),
+        std.path.join(std.path.join(above, "Resources"), "assets"),
+        std.path.join(above, "assets"),
+        "assets",
+        "../assets",
+        "../../assets",
+    ]
+    for path in candidates {
+        let probe = std.path.join(std.path.join(path, "data"), "daily_quests.json")
+        if (std.sys.Fs.exists(probe) ?? false) {
+            return path.clone()
+        }
+    }
+    "assets"
+}
+
+/// Hydrates `AppState` from real local disk state (`settings.json`, `accounts.json`,
+/// `rewards-ledger.json`, `GameUserSettings.ini`) and real static JSON catalogs in `assets/data/`.
+pub fn bootstrap_state() -> AppState needs { std.sys.Env, std.sys.Fs } {
+    // `PENNY_SAMPLE=1` fills the screens with made-up data, for screenshots.
+    let sample = std.sys.Env.var("PENNY_SAMPLE").is_some()
+    let s = if sample { AppState.initial() } else { AppState.fresh() }
+    let assets_root = locate_assets_root()
+    s.assets_root = assets_root.clone()
+
+    let cats = penny.platform.load_catalogs(assets_root)
+    if !cats.survivor_curves.is_empty() {
+        s.survivor_curves = cats.survivor_curves
+    }
+    if !cats.legacy_perks.is_empty() {
+        s.legacy_perks = cats.legacy_perks
+    }
+    if !cats.current_perks.is_empty() {
+        s.current_perks = cats.current_perks
+    }
+    if !cats.terminal_codes.is_empty() {
+        s.terminal_codes = cats.terminal_codes
+    }
+    if !cats.relics.is_empty() {
+        s.relics = cats.relics
+    }
+    if !cats.codex_entries.is_empty() {
+        s.codex = cats.codex_entries
+    }
+    if !cats.sixth_perk_entries.is_empty() {
+        s.sixth_perks = cats.sixth_perk_entries
+    }
+    if !cats.collection_book_rewards.is_empty() {
+        s.collection_book_rewards = cats.collection_book_rewards
+    }
+    s.catalog_item_name_count = cats.item_names.len()
+
+    // Recompute exact Commander Power using loaded v42.20 curves.
+    let research = penny.domain.research_fort(s.commander.research)
+    let exact_sq = penny.domain.exact_squad_fort(s.survivors, s.survivor_curves)
+    if exact_sq.total() > 0.0 {
+        let computed = penny.domain.homebase_power(exact_sq, research)
+        if computed > 1.0 {
+            s.commander.power_level = computed
+        }
+    }
+
+    // Load persisted OS user data when available.
+    if !sample && (try penny.platform.data_dir()) is .Ok(dir) {
+        s.data_dir = dir.clone()
+        if (try penny.platform.load_settings(dir)) is .Ok(saved_settings) {
+            s.settings = move saved_settings
+        }
+        match try penny.platform.load_accounts(dir) {
+            .Ok(saved) => {
+                // Early builds saved made-up accounts; real Epic ids are 32 characters.
+                for a in saved { if a.id.len() == 32 { s.accounts.push(a.clone()) } }
+                if s.accounts.get_cloned(0) is .Some(first) {
+                    s.scope.select_primary(first.id)
+                    request_sync(mut s)
+                }
+            }
+            .Err(_) => {
+                // Saving now would replace a file that may still hold every sign-in.
+                s.data_dir = ""
+                s.toast_tone = .Danger
+                s.toast_message = "Your saved accounts could not be read, so nothing will be saved this time."
+            }
+        }
+        if penny.platform.old_app() is .Some(old) {
+            for a in penny.platform.old_accounts(old) {
+                if !s.accounts.any({ b => b.id == a.id }) { s.old_accounts_waiting += 1 }
+            }
+        }
+        if (try penny.platform.load_rewards_ledger(dir)) is .Ok(saved_ledger) && !saved_ledger.is_empty() {
+            for e in saved_ledger { if e.account_id.len() == 32 { s.rewards_ledger.push(e.clone()) } }
+        }
+    }
+
+    // Check local Fortnite GameUserSettings.ini if LOCALAPPDATA is set.
+    if std.sys.Env.var("LOCALAPPDATA") is .Some(lad) && !lad.trim().is_empty() {
+        let ini_path = penny.platform.game_user_settings_path(lad)
+        s.game_settings_path = ini_path.clone()
+        if (try penny.platform.load_game_settings(ini_path)) is .Ok(gs) {
+            s.game_settings = gs
+        }
+    }
+
+    // Inspect real .utoc tweak statuses if a Fortnite install path is configured.
+    if !s.settings.launch.install_path.trim().is_empty() {
+        let paks = std.path.join(std.path.join(std.path.join(s.settings.launch.install_path, "FortniteGame"), "Content"), "Paks")
+        let next_tweaks: Vec<penny.domain.FileTweakEntry> = []
+        let kinds: [penny.domain.FileTweakKind; 5] = [.Airstrike, .DevBuilds, .DevStairs, .TrapHeight, .WorkerPower]
+        for k in kinds {
+            next_tweaks.push(penny.platform.detect_tweak_state(paks, k))
+        }
+        s.file_tweaks = move next_tweaks
+    }
+
+    if sample { load_sample_files(mut s) }
+
+    // Optional startup route/theme overrides (useful for headless GPU captures and jump-list launches).
+    if std.sys.Env.var("PENNY_START_ROUTE") is .Some(rname) {
+        let want = penny.domain.to_ascii_lower(rname.trim())
+        for item in penny.domain.NAV_ITEMS {
+            if names_route(item.route, want) { s.route = item.route }
+        }
+        for item in penny.domain.EXTRA_NAV_ITEMS {
+            if names_route(item.route, want) { s.route = item.route }
+        }
+        if want == "rewind" {
+            s.route = .AccountHub
+            s.account_hub_tab = .Rewind
+        }
+    }
+    if std.sys.Env.var("PENNY_START_HEIGHT") is .Some(raw) {
+        s.window_h = (std.num.parse_u64(raw.trim()) ?? 860).to_f32()
+    }
+    if std.sys.Env.var("PENNY_START_WIDTH") is .Some(raw) {
+        s.window_w = (std.num.parse_u64(raw.trim()) ?? 1360).to_f32()
+    }
+    if std.sys.Env.var("PENNY_START_MODE") is .Some(raw) && raw.trim() == "light" { s.settings.color_mode = .Light }
+    if std.sys.Env.var("PENNY_START_THEME") is .Some(tname) {
+        match tname.trim() {
+            "penny" => s.settings.theme = .Penny
+            "stonewood" => s.settings.theme = .Stonewood
+            "plankerton" => s.settings.theme = .Plankerton
+            "canny" => s.settings.theme = .CannyValley
+            "twine" => s.settings.theme = .TwinePeaks
+            "ventures" => s.settings.theme = .Ventures
+            _ => {}
+        }
+    }
+
+    s
+}
+
+/// Persists settings, accounts, and automation ledger atomically to `s.data_dir`.
+pub fn persist_state(s: AppState) -> str needs { std.sys.Fs } fails { penny.platform.Error } {
+    if s.data_dir.trim().is_empty() {
+        return "Skipped persistence (no data directory configured)"
+    }
+    penny.platform.save_settings(s.data_dir, s.settings)?
+    penny.platform.save_accounts(s.data_dir, s.accounts)?
+    penny.platform.save_rewards_ledger(s.data_dir, s.rewards_ledger)?
+    "Saved state to ${s.data_dir}"
+}
+
+/// Whether `want` (lower case) is the variant name of `route`, however `Show` qualifies it.
+priv fn names_route(route: penny.domain.Route, want: str) -> bool {
+    let shown = penny.domain.to_ascii_lower("$route")
+    shown == want || shown.ends_with(".$want")
+}
+
+/// The game's item names, or an empty catalogue when the file is missing.
+pub fn load_item_catalog(assets_root: str) -> penny.epic.ItemCatalog needs { std.sys.Fs } {
+    let path = std.path.join(std.path.join(assets_root, "data"), "item_catalog.json")
+    let text = std.sys.Fs.read_text(path) ?? "{}"
+    penny.epic.ItemCatalog { entries: std.json.decode<Map<str, str>>(text) ?? Map.new() }
+}
+
+/// With `PENNY_SAMPLE=1`, `PENNY_SAMPLE_CAMPAIGN` and `PENNY_SAMPLE_MISSIONS` name saved Epic answers to
+/// show in place of the made-up data: a real account's screens with no sign-in.
+priv fn load_sample_files(mut s: AppState) needs { std.sys.Env, std.sys.Fs } {
+    let data = AccountData { account_id: if s.primary_account() is .Some(a) { a.id.clone() } else { "" } }
+    if std.sys.Env.var("PENNY_SAMPLE_CAMPAIGN") is .Some(path) {
+        clear_account_data(mut s)
+        let raw = std.sys.Fs.read_text(path) ?? ""
+        if (try penny.epic.parse_campaign_profile(data.account_id, "Sample", raw, load_item_catalog(s.assets_root))) is .Ok(c) {
+            data.campaign = .Some(move c)
+        }
+    }
+    if std.sys.Env.var("PENNY_SAMPLE_MISSIONS") is .Some(path) {
+        let raw = std.sys.Fs.read_text(path) ?? ""
+        if (try penny.epic.parse_world_info(raw, load_item_catalog(s.assets_root))) is .Ok(alerts) { data.alerts = .Some(move alerts) }
+    }
+    if data.campaign.is_some() || data.alerts.is_some() { apply_reply(mut s, .Loaded { data }) }
+}

@@ -1,0 +1,229 @@
+namespace penny.domain
+
+/// Top-level navigation areas in the left AreaRail (single source of truth).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum Area {
+    Home
+    Automate
+    Stw
+    Account
+    Tools
+    Addons
+    Settings
+}
+
+pub fn Area.label(a: Area) -> str {
+    match a {
+        .Home => "Home"
+        .Automate => "Automate"
+        .Stw => "Save the World"
+        .Account => "Account"
+        .Tools => "Tools"
+        .Addons => "Add-ons"
+        .Settings => "Settings"
+    }
+}
+
+pub fn Area.short_label(a: Area) -> str {
+    match a {
+        .Home => "Home"
+        .Automate => "Auto"
+        .Stw => "STW"
+        .Account => "Account"
+        .Tools => "Tools"
+        .Addons => "Add-ons"
+        .Settings => "Settings"
+    }
+}
+
+pub fn Area.all_primary() -> [Area; 6] {
+    [.Home, .Automate, .Stw, .Account, .Tools, .Addons]
+}
+
+/// Every screen in Penny, cleanly consolidated (zero legacy duplicates or dead redirects).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum Route {
+    // Home
+    Home
+    AlertsDone
+    // Automate
+    Expeditions
+    AutoLlamas
+    RewardsLedger
+    DailyQuests
+    QuestPins
+    MissionWatcher
+    // Save the World — Overview
+    Missions
+    CommanderProfile
+    // Save the World — Roster
+    Heroes
+    Survivors
+    Defenders
+    Squads
+    Loadouts
+    // Save the World — Inventory
+    Schematics
+    BackpackStorage
+    CollectionBook
+    RareItemFinder
+    SixthPerks
+    Codex
+    // Save the World — Activity
+    Quests
+    Ventures
+    XpBoosts
+    Outpost
+    Shop
+    OpenLlamas
+    Leaderboards
+    Timeline
+    // Account
+    AccountHub
+    Friends
+    Presence
+    Locker
+    TerminalCodes
+    Relics
+    Library
+    AccountHistory
+    Vbucks
+    Gifts
+    RedeemCodes
+    EpicSettings
+    Eula
+    AddAccount
+    RemoveAccount
+    // Tools
+    Matchmaking
+    ServerStatus
+    WorldInfo
+    Islands
+    GameSettings
+    // Add-ons
+    Addons
+    // Settings & Info
+    Settings
+    FileTweaks
+    Credits
+}
+
+/// Static descriptor for a navigation destination (read by AreaPane AND Command Palette).
+@derive(Eq, Show)
+pub struct NavItem {
+    pub route: Route
+    pub area: Area
+    pub group: str
+    pub title: str
+    pub subtitle: str
+    pub needs_account: bool = false
+    pub beta: bool = false
+    pub read_only: bool = false
+}
+
+/// Single-source-of-truth navigation catalogue covering every route in the app.
+pub const NAV_ITEMS: [NavItem; 51] = [
+    // Home
+    NavItem { route: .Home, area: .Home, group: "", title: "Home", subtitle: "Launch Fortnite, watch headline alerts, and check automation status" },
+    NavItem { route: .AlertsDone, area: .Home, group: "", title: "Alerts done", subtitle: "Check which mission alerts a commander has already completed", read_only: true },
+    // Automate
+    NavItem { route: .Expeditions, area: .Automate, group: "Background jobs", title: "Expeditions", subtitle: "Collect, dispatch, and automate Save the World expeditions", needs_account: true },
+    NavItem { route: .AutoLlamas, area: .Automate, group: "Background jobs", title: "Auto-Llamas", subtitle: "Claim daily free llamas and recycle below your chosen rarity ceiling", needs_account: true },
+    NavItem { route: .RewardsLedger, area: .Automate, group: "Background jobs", title: "Rewards ledger", subtitle: "Review every item claimed or recycled by your automations", read_only: true },
+    NavItem { route: .DailyQuests, area: .Automate, group: "Background jobs", title: "Daily quests", subtitle: "Run daily quest login and reroll low-value daily quests automatically", needs_account: true },
+    NavItem { route: .QuestPins, area: .Automate, group: "Background jobs", title: "Quest pins", subtitle: "Keep Urn, Mini-Boss, and custom quests pinned automatically", needs_account: true },
+    NavItem { route: .MissionWatcher, area: .Automate, group: "Background jobs", title: "Mission watcher", subtitle: "Follow your missions and claim rewards when they end", needs_account: true },
+    // Save the World — Overview
+    NavItem { route: .Missions, area: .Stw, group: "Overview", title: "Missions", subtitle: "Browse active Save the World mission alerts, modifiers, and rewards" },
+    NavItem { route: .CommanderProfile, area: .Stw, group: "Overview", title: "Commander profile", subtitle: "Power level, F.O.R.T. stats, active hero, and Founder status", needs_account: true, read_only: true },
+    // Save the World — Roster
+    NavItem { route: .Heroes, area: .Stw, group: "Roster", title: "Heroes", subtitle: "Inspect, upgrade, evolve, and recycle your Hero roster", needs_account: true },
+    NavItem { route: .Survivors, area: .Stw, group: "Roster", title: "Survivors", subtitle: "Review leads and support survivors by personality and set bonus", needs_account: true },
+    NavItem { route: .Defenders, area: .Stw, group: "Roster", title: "Defenders", subtitle: "Grade defender perk rolls and match them with your schematics", needs_account: true },
+    NavItem { route: .Squads, area: .Stw, group: "Roster", title: "Survivor squads", subtitle: "Optimise all eight survivor squads with Auto-Fill and saved lineups", needs_account: true },
+    NavItem { route: .Loadouts, area: .Stw, group: "Roster", title: "Hero loadouts", subtitle: "Switch active Commander, Team Perk, Support team, and Gadgets", needs_account: true },
+    // Save the World — Inventory
+    NavItem { route: .Schematics, area: .Stw, group: "Inventory", title: "Schematics", subtitle: "Manage weapon and trap schematics, perks, evolution, and recycling", needs_account: true },
+    NavItem { route: .BackpackStorage, area: .Stw, group: "Inventory", title: "Backpack & storage", subtitle: "Inspect backpack and Storm Shield storage and transfer stacks", needs_account: true, beta: true },
+    NavItem { route: .CollectionBook, area: .Stw, group: "Inventory", title: "Collection Book", subtitle: "Track book level, slottable duplicates, and research costs", needs_account: true, beta: true },
+    NavItem { route: .RareItemFinder, area: .Stw, group: "Inventory", title: "Rare item finder", subtitle: "Scan inventories for legacy, double-element, and modded perk rolls", needs_account: true, beta: true, read_only: true },
+    NavItem { route: .SixthPerks, area: .Stw, group: "Inventory", title: "Sixth perks", subtitle: "Browse weapon 6th-perk rolls and plan completion across your armory", beta: true },
+    NavItem { route: .Codex, area: .Stw, group: "Inventory", title: "Codex", subtitle: "Search the offline Save the World item, hero, and schematic database", read_only: true },
+    // Save the World — Activity
+    NavItem { route: .Quests, area: .Stw, group: "Activity", title: "Quests", subtitle: "Track active quests, reroll dailies, and inspect campaign progress", needs_account: true },
+    NavItem { route: .Ventures, area: .Stw, group: "Activity", title: "Ventures", subtitle: "Current Ventures season level, power rating, and milestone rewards", needs_account: true, beta: true, read_only: true },
+    NavItem { route: .XpBoosts, area: .Stw, group: "Activity", title: "XP boosts", subtitle: "Calculate and consume personal or teammate XP boosts in bulk", needs_account: true },
+    NavItem { route: .Outpost, area: .Stw, group: "Activity", title: "Storm Shield outpost", subtitle: "Interactive outpost structure, trap, and amplifier map viewer", needs_account: true, beta: true, read_only: true },
+    NavItem { route: .Shop, area: .Stw, group: "Activity", title: "Llama & gold shop", subtitle: "Browse daily llamas, event offers, and weekly gold items", needs_account: true },
+    NavItem { route: .OpenLlamas, area: .Stw, group: "Activity", title: "Open llamas", subtitle: "Batch-open owned card packs with an optional recycle ceiling", needs_account: true, beta: true },
+    NavItem { route: .Leaderboards, area: .Stw, group: "Activity", title: "Leaderboards", subtitle: "Global Save the World rankings from PennyDB", beta: true, read_only: true },
+    NavItem { route: .Timeline, area: .Stw, group: "Activity", title: "Timeline", subtitle: "Ventures calendar, seasonal rotation, and Trello bug tracker", read_only: true },
+    // Account
+    NavItem { route: .AccountHub, area: .Account, group: "Overview", title: "Account hub", subtitle: "Security, standing, BR stats, Ranked, Tournaments, Playtime, and Penny Rewind", needs_account: true },
+    NavItem { route: .Friends, area: .Account, group: "Social", title: "Friends", subtitle: "Manage friends, incoming and outgoing requests, and blocked players", needs_account: true },
+    NavItem { route: .Presence, area: .Account, group: "Social", title: "Custom presence", subtitle: "Set custom Epic Online Services status and lobby text", needs_account: true, beta: true },
+    NavItem { route: .Locker, area: .Account, group: "Cosmetics", title: "BR locker", subtitle: "Browse outfits, loadouts, and export a locker showcase card", needs_account: true, beta: true },
+    NavItem { route: .TerminalCodes, area: .Account, group: "Cosmetics", title: "Terminal codes", subtitle: "Redeem lobby terminal codes", needs_account: true, beta: true },
+    NavItem { route: .Relics, area: .Account, group: "Cosmetics", title: "Relics", subtitle: "Inspect BR Sprites & Relics across accounts with recovery planning", needs_account: true, beta: true },
+    NavItem { route: .Library, area: .Account, group: "Epic Games", title: "Epic library", subtitle: "Owned titles, weekly free games, playtime, and cloud saves", needs_account: true, beta: true },
+    NavItem { route: .AccountHistory, area: .Account, group: "Epic Games", title: "History", subtitle: "Recent Save the World missions and quest completions", needs_account: true, read_only: true },
+    NavItem { route: .Vbucks, area: .Account, group: "Wallet", title: "V-Bucks", subtitle: "V-Bucks totals split across Shared, PC, console, and mobile wallets", needs_account: true, read_only: true },
+    NavItem { route: .Gifts, area: .Account, group: "Wallet", title: "Gifts", subtitle: "Sent and received gifts plus remaining daily gift slots", needs_account: true, read_only: true },
+    NavItem { route: .RedeemCodes, area: .Account, group: "Wallet", title: "Redeem codes", subtitle: "Redeem Epic fulfillment codes across your scoped accounts", needs_account: true },
+    NavItem { route: .EpicSettings, area: .Account, group: "Admin", title: "Epic web settings", subtitle: "Open authenticated Epic Games account settings in your browser", needs_account: true },
+    NavItem { route: .Eula, area: .Account, group: "Admin", title: "EULA", subtitle: "Check and accept pending Epic Games end-user license agreements", needs_account: true },
+    NavItem { route: .AddAccount, area: .Account, group: "Admin", title: "Add account", subtitle: "Sign in with Epic" },
+    NavItem { route: .RemoveAccount, area: .Account, group: "Admin", title: "Remove account", subtitle: "Unlink saved accounts and clear their stored credentials", needs_account: true },
+    // Tools
+    NavItem { route: .Matchmaking, area: .Tools, group: "Diagnostics", title: "Matchmaking track", subtitle: "Track active matchmaking sessions and look up player missions", needs_account: true },
+    NavItem { route: .ServerStatus, area: .Tools, group: "Diagnostics", title: "Server status", subtitle: "Live Epic Games Statuspage and Fortnite Lightswitch health", read_only: true },
+    NavItem { route: .WorldInfo, area: .Tools, group: "Diagnostics", title: "World info", subtitle: "Compare saved days of mission data" },
+    NavItem { route: .Islands, area: .Tools, group: "Diagnostics", title: "Creative islands", subtitle: "Explore UEFN Discovery islands, player metrics, and your watchlist", beta: true },
+    NavItem { route: .GameSettings, area: .Tools, group: "Client", title: "Game settings", subtitle: "Edit Fortnite GameUserSettings.ini safely with automatic backups" },
+    // Add-ons
+    NavItem { route: .Addons, area: .Addons, group: "", title: "Add-ons", subtitle: "Install and manage add-ons" },
+    // Settings & Info
+    NavItem { route: .Settings, area: .Settings, group: "Preferences", title: "Settings", subtitle: "Appearance, STW zone themes, language, account tags, menu, and overlay" },
+]
+
+/// Additional routes under Settings (File Tweaks & Credits) kept reachable from Settings & Command Palette.
+pub const EXTRA_NAV_ITEMS: [NavItem; 2] = [
+    NavItem { route: .FileTweaks, area: .Settings, group: "Client", title: "File tweaks", subtitle: "Optional game tweaks, backed up first" },
+    NavItem { route: .Credits, area: .Settings, group: "About", title: "Credits", subtitle: "Acknowledgments and open-source licenses for Penny", read_only: true },
+]
+
+/// Looks up the `NavItem` metadata for any route.
+pub fn nav_item(route: Route) -> NavItem {
+    for item in NAV_ITEMS {
+        if item.route == route { return item.clone() }
+    }
+    for item in EXTRA_NAV_ITEMS {
+        if item.route == route { return item.clone() }
+    }
+    NAV_ITEMS[0].clone()
+}
+
+/// Returns all nav items belonging to an `Area`.
+pub fn area_items(area: Area) -> Vec<NavItem> {
+    let out: Vec<NavItem> = []
+    for item in NAV_ITEMS {
+        if item.area == area { out.push(item.clone()) }
+    }
+    for item in EXTRA_NAV_ITEMS {
+        if item.area == area { out.push(item.clone()) }
+    }
+    out
+}
+
+/// Returns the default landing route for a top-level area, respecting whether an account is linked.
+pub fn area_landing(area: Area, has_account: bool) -> Route {
+    match area {
+        .Home => .Home
+        .Automate => if has_account { .Expeditions } else { .RewardsLedger }
+        .Stw => .Missions
+        .Account => if has_account { .AccountHub } else { .AddAccount }
+        .Tools => .ServerStatus
+        .Addons => .Addons
+        .Settings => .Settings
+    }
+}

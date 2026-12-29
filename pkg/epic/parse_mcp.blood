@@ -1,0 +1,1103 @@
+namespace penny.epic
+
+/// Structured snapshot parsed from Epic's `campaign` MCP profile.
+@derive(Eq, Show)
+pub struct ParsedCampaign {
+    pub commander: penny.domain.CommanderProfile
+    pub items: Vec<penny.domain.StwItem>
+    pub survivors: Vec<penny.domain.Survivor>
+    pub loadouts: Vec<penny.domain.HeroLoadout>
+    pub quests: Vec<penny.domain.QuestEntry>
+    pub expeditions: Vec<penny.domain.Expedition>
+    pub owned_llamas: Vec<penny.domain.OwnedLlama>
+    pub completed_alert_guids: Vec<str>
+    pub personal_xp_boosts: u64
+    pub teammate_xp_boosts: u64
+}
+
+/// Structured snapshot parsed from Epic's `common_core` MCP profile.
+@derive(Eq, Show)
+pub struct ParsedCommonCore {
+    pub vbucks: penny.domain.VbucksSummary
+    pub gifts: penny.domain.GiftsSummary
+}
+
+priv struct HeroRef {
+    name: str
+    rarity: penny.domain.Rarity
+}
+
+priv fn mcp_parse_json(raw_json: str) -> std.json.Value fails { Error } {
+    try {
+        std.json.Value.parse(raw_json)?
+    } catch {
+        e => fail Error.Decode { detail: "$e" }
+    }
+}
+
+priv fn mcp_str(obj: std.json.Value, key: str) -> str {
+    if obj.get_view(key) is .Some(v) {
+        v.as_str() ?? ""
+    } else {
+        ""
+    }
+}
+
+priv fn mcp_u64(obj: std.json.Value, key: str, fallback: u64) -> u64 {
+    if obj.get_view(key) is .Some(v) {
+        if v.as_u64() is .Some(n) { return n }
+        if v.as_i64() is .Some(n) && n >= 0 { return n.to_u64() }
+        if v.as_f64() is .Some(f) && std.f64.is_finite(f) && f >= 0.0 { return f.to_u64() }
+    }
+    fallback
+}
+
+priv fn mcp_i64(obj: std.json.Value, key: str, fallback: i64) -> i64 {
+    if obj.get_view(key) is .Some(v) {
+        if v.as_i64() is .Some(n) { return n }
+        if v.as_u64() is .Some(n) { return n.to_i64() }
+        if v.as_f64() is .Some(f) && std.f64.is_finite(f) { return f.to_i64() }
+    }
+    fallback
+}
+
+priv fn mcp_f64(obj: std.json.Value, key: str, fallback: f64) -> f64 {
+    if obj.get_view(key) is .Some(v) {
+        if v.as_f64() is .Some(f) && std.f64.is_finite(f) { return f }
+        if v.as_i64() is .Some(n) { return n.to_f64() }
+        if v.as_u64() is .Some(n) { return n.to_f64() }
+    }
+    fallback
+}
+
+priv fn mcp_bool(obj: std.json.Value, key: str, fallback: bool) -> bool {
+    if obj.get_view(key) is .Some(v) {
+        v.as_bool() ?? fallback
+    } else {
+        fallback
+    }
+}
+
+priv fn extract_mcp_profile(root: std.json.Value) -> Option<view std.json.Value> {
+    if root.get_view("profileChanges") is .Some(changes) {
+        if changes.at_view(0) is .Some(first) {
+            return first.get_view("profile")
+        }
+    }
+    .None
+}
+
+/// Item names and rarities by lower-case template id, as `Name|Rarity|objective count`.
+pub struct ItemCatalog { pub entries: Map<str, str> = Map.new() }
+
+priv fn ItemCatalog.part(c: ItemCatalog, template_id: str, ix: u64) -> str {
+    let .Some(row) = c.entries.get_cloned(penny.domain.to_ascii_lower(template_id)) else { return "" }
+    let parts = std.text.split(row, "|")
+    if ix < parts.len() { parts[ix].clone() } else { "" }
+}
+
+/// The game's name for an item, or a readable form of its id when the catalogue has none.
+pub fn ItemCatalog.name(c: ItemCatalog, template_id: str) -> str {
+    let known = c.part(template_id, 0)
+    if known.is_empty() { mcp_prettify(template_id) } else { known }
+}
+
+/// How much a quest asks for in total, or 0 when unknown.
+pub fn ItemCatalog.quest_target(c: ItemCatalog, template_id: str) -> u64 {
+    std.num.parse_u64(c.part(template_id, 2)) ?? 0
+}
+
+priv fn mcp_prettify(template_id: str) -> str {
+    let leaf = if (try std.text.rsplit_once(template_id, ":")) is .Ok(pair) {
+        pair.after.clone()
+    } else {
+        template_id.clone()
+    }
+    let parts = leaf.split("_")
+    let words: Vec<str> = []
+    for p in parts {
+        let trimmed = p.trim()
+        if trimmed.is_empty() { continue }
+        let low = penny.domain.to_ascii_lower(trimmed)
+        if low == "hid" || low == "sid" || low == "wid" || low == "tid" || low == "did"
+            || low == "c" || low == "uc" || low == "r" || low == "vr" || low == "sr" || low == "ur"
+            || (low.starts_with("t0") && low.len() == 3)
+        {
+            continue
+        }
+        let b = trimmed.byte(0)
+        if b >= 'a' && b <= 'z' {
+            let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(trimmed.len())
+            out.push_byte(b - 32)
+            for i in 1..trimmed.len() {
+                out.push_byte(trimmed.byte(i))
+            }
+            words.push(out.to_str() ?? trimmed)
+        } else {
+            words.push(trimmed)
+        }
+    }
+    if words.is_empty() { leaf } else { std.text.join(words, " ") }
+}
+
+priv fn infer_tier_from_template(template_id: str) -> u8 {
+    let lower = penny.domain.to_ascii_lower(template_id)
+    let parts = lower.split("_")
+    let idx = parts.len()
+    while idx > 0 {
+        idx -= 1
+        let tok = parts[idx].trim()
+        if tok.starts_with("t") && tok.len() >= 2 && tok.len() <= 3 {
+            let num = std.num.parse_u64(tok[1..]) ?? 0
+            if num >= 1 && num <= 6 {
+                return num.to_u8()
+            }
+        }
+    }
+    1
+}
+
+priv fn infer_rarity_from_template(template_id: str) -> penny.domain.Rarity {
+    let lower = penny.domain.to_ascii_lower(template_id)
+    let body = if (try lower.find(":")) is .Ok(colon) && colon + 1 < lower.len() {
+        lower[colon + 1..].clone()
+    } else {
+        lower.clone()
+    }
+    let parts = body.split("_")
+    for p in parts {
+        if penny.domain.Rarity.from_code(p.trim()) is .Some(r) {
+            return r
+        }
+    }
+    if body.contains("mythic") { return .Mythic }
+    if body.contains("legendary") { return .Legendary }
+    if body.contains("epic") { return .Epic }
+    if body.contains("rare") { return .Rare }
+    if body.contains("uncommon") { return .Uncommon }
+    .Common
+}
+
+priv fn estimate_item_power(rarity: penny.domain.Rarity, tier: u8, level: u64) -> u64 {
+    let r = penny.domain.survivor_base_rating(false, rarity, tier, level)
+    if r < 1 { 1 } else { r.to_u64() }
+}
+
+priv fn squad_from_epic_id(squad_id: str) -> Option<penny.domain.SquadId> {
+    let lower = penny.domain.to_ascii_lower(squad_id)
+    for sq in penny.domain.SquadId.all() {
+        if penny.domain.to_ascii_lower(sq.epic_id()) == lower {
+            return .Some(sq)
+        }
+    }
+    .None
+}
+
+priv fn clean_personality(raw: str) -> str {
+    let marker = ".Is"
+    if (try std.text.rsplit_once(raw, marker)) is .Ok(pair) {
+        return pair.after.clone()
+    }
+    if (try std.text.rsplit_once(raw, ".")) is .Ok(pair) {
+        return pair.after.clone()
+    }
+    raw.clone()
+}
+
+priv fn sum_quest_completion(attrs: std.json.Value) -> u64 {
+    let total: u64 = 0
+    match attrs {
+        .Object { keys, values } => {
+            let n = std.num.min<u64>(keys.len(), values.len())
+            for i in 0..n {
+                let key = keys.get(i)
+                if key.starts_with("completion_") {
+                    let val = values.get(i)
+                    if val.as_u64() is .Some(c) {
+                        total += c
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    total
+}
+
+priv fn parse_perks_and_element(attrs: std.json.Value, names: ItemCatalog) -> (Vec<penny.domain.PerkSlot>, Option<penny.domain.Element>) {
+    let perks: Vec<penny.domain.PerkSlot> = []
+    let elem: Option<penny.domain.Element> = .None
+    let is_legacy_item = mcp_bool(attrs, "refund_legacy_item", false)
+
+    if attrs.get_view("alterations") is .Some(alts) {
+        for i in 0..alts.len() {
+            if alts.at_view(i) is .Some(av) {
+                let raw = av.as_str() ?? ""
+                if raw.is_empty() { continue }
+                let low = penny.domain.to_ascii_lower(raw)
+                if elem.is_none() {
+                    if low.contains("elemental_fire") || low.contains("_fire") { elem = .Some(.Fire) }
+                    else if low.contains("elemental_water") || low.contains("_water") { elem = .Some(.Water) }
+                    else if low.contains("elemental_nature") || low.contains("_nature") { elem = .Some(.Nature) }
+                    else if low.contains("elemental_energy") || low.contains("_energy") { elem = .Some(.Energy) }
+                    else if low.contains("elemental_physical") || low.contains("_physical") { elem = .Some(.Physical) }
+                }
+                let rarity = infer_rarity_from_template(raw)
+                let is_sixth = i == 5 || low.contains("_core_") || low.contains("affliction") || low.contains("snare")
+                let is_legacy = is_legacy_item || low.contains("legacy")
+                let is_modded = low.contains("modded")
+                perks.push(penny.domain.PerkSlot {
+                    index: i.to_u8()
+                    name: names.name(raw)
+                    rarity
+                    is_sixth_perk: is_sixth
+                    is_legacy
+                    is_modded
+                })
+            }
+        }
+    }
+    (perks, elem)
+}
+
+priv fn item_kind_from_template(template_id: str) -> Option<penny.domain.ItemKind> {
+    if template_id.starts_with("Hero:") { return .Some(.Hero) }
+    if template_id.starts_with("Worker:") { return .Some(.Survivor) }
+    if template_id.starts_with("Defender:") { return .Some(.Defender) }
+    if template_id.starts_with("Schematic:") {
+        let low = penny.domain.to_ascii_lower(template_id)
+        if low.contains("trap") || low.contains("sid_wall_") || low.contains("sid_floor_") || low.contains("sid_ceiling_") {
+            return .Some(.Trap)
+        }
+        return .Some(.Schematic)
+    }
+    if template_id.starts_with("Trap:") { return .Some(.Trap) }
+    if template_id.starts_with("Weapon:") { return .Some(.Weapon) }
+    if template_id.starts_with("AccountResource:") || template_id.starts_with("Ingredient:") || template_id.starts_with("Ammo:") || template_id.starts_with("WorldItem:") {
+        return .Some(.Resource)
+    }
+    .None
+}
+
+priv fn compute_slotted_fort(survivors: [penny.domain.Survivor]) -> penny.domain.Fort {
+    let squads = penny.domain.SquadId.all()
+    let fort_f: i64 = 0
+    let fort_o: i64 = 0
+    let fort_r: i64 = 0
+    let fort_t: i64 = 0
+
+    for sq in squads {
+        let lead_idx: Option<u64> = .None
+        for i in 0..survivors.len() {
+            if survivors[i].squad == .Some(sq) && survivors[i].slot == .Some(0u8) {
+                lead_idx = .Some(i)
+                break
+            }
+        }
+
+        let sq_sum: i64 = 0
+        if lead_idx is .Some(li) {
+            let wanted = sq.lead_job()
+            let matched = !wanted.is_empty() && survivors[li].synergy.ends_with(wanted)
+            sq_sum += if matched { survivors[li].rating * 2 } else { survivors[li].rating }
+        }
+
+        for i in 0..survivors.len() {
+            if survivors[i].squad != .Some(sq) { continue }
+            if survivors[i].slot == .Some(0u8) { continue }
+            if lead_idx is .Some(li) {
+                let matched = !survivors[li].personality.is_empty()
+                    && survivors[i].personality == survivors[li].personality
+                let bonus = penny.domain.support_personality_bonus(survivors[li].rarity, matched, survivors[i].rating)
+                sq_sum += survivors[i].rating + bonus
+            } else {
+                sq_sum += survivors[i].rating
+            }
+        }
+
+        match sq.fort_stat() {
+            .Fortitude => fort_f += sq_sum
+            .Offense => fort_o += sq_sum
+            .Resistance => fort_r += sq_sum
+            .Tech => fort_t += sq_sum
+        }
+    }
+
+    penny.domain.Fort { fortitude: fort_f, offense: fort_o, resistance: fort_r, tech: fort_t }
+}
+
+priv fn daily_quest_value(template_id: str) -> u64 {
+    let low = penny.domain.to_ascii_lower(template_id)
+    if low.contains("500") || low.contains("specialist_5") || low.contains("twine") {
+        130
+    } else if low.contains("mission_specialist") || low.contains("canny") {
+        90
+    } else {
+        80
+    }
+}
+
+priv fn expedition_vehicle(template_id: str) -> str {
+    let low = penny.domain.to_ascii_lower(template_id)
+    if low.contains("sea") || low.contains("boat") { return "Boat" }
+    if low.contains("air") || low.contains("heli") { return "Helicopter" }
+    "Truck"
+}
+
+priv fn expedition_reward_label(template_id: str) -> str {
+    let low = penny.domain.to_ascii_lower(template_id)
+    if low.contains("survivor") || low.contains("people") { return "Survivors" }
+    if low.contains("trap") { return "Traps" }
+    if low.contains("hero") { return "Heroes" }
+    if low.contains("supply") || low.contains("cache") { return "Supply Cache" }
+    "Crafting Supplies"
+}
+
+/// Parses Epic's `campaign` MCP QueryProfile response into structured commander, vault,
+/// survivor, loadout, quest, expedition, llama, and XP boost data.
+pub fn parse_campaign_profile(
+    account_id: str,
+    display_name: str,
+    raw_json: str,
+    names: ItemCatalog,
+) -> ParsedCampaign fails { Error } {
+    let root = mcp_parse_json(raw_json)?
+    let .Some(profile) = extract_mcp_profile(root) else {
+        fail Error.Decode { detail: "Missing profileChanges[0].profile in campaign response" }
+    }
+
+    let commander_level: u64 = 0
+    let collection_book_level: u64 = 0
+    let ventures_level: u64 = 0
+    let research = penny.domain.ResearchLevels {}
+    let selected_loadout_id = ""
+    let founder_tier = "Standard"
+    let founder_rank: u64 = 0
+    let pinned_quests: Vec<str> = []
+    let completed_alert_guids: Vec<str> = []
+
+    if profile.get_view("stats") is .Some(stats) {
+        if stats.get_view("attributes") is .Some(attrs) {
+            commander_level = mcp_u64(attrs, "level", 0)
+            selected_loadout_id = mcp_str(attrs, "selected_hero_loadout")
+            ventures_level = mcp_u64(attrs, "ventures_level", 0)
+
+            if attrs.get_view("collection_book") is .Some(cb) {
+                collection_book_level = mcp_u64(cb, "maxBookXpLevelAchieved", 0)
+            }
+            if attrs.get_view("research_levels") is .Some(rl) {
+                research = penny.domain.ResearchLevels {
+                    fortitude: mcp_u64(rl, "fortitude", 0)
+                    offense: mcp_u64(rl, "offense", 0)
+                    resistance: mcp_u64(rl, "resistance", 0)
+                    tech: mcp_u64(rl, "technology", 0)
+                }
+            }
+            if attrs.get_view("client_settings") is .Some(cs) {
+                if cs.get_view("pinnedQuestInstances") is .Some(pinned) {
+                    for i in 0..pinned.len() {
+                        if pinned.at_view(i) is .Some(pv) {
+                            let id = pv.as_str() ?? ""
+                            if !id.is_empty() { pinned_quests.push(move id) }
+                        }
+                    }
+                }
+            }
+            if attrs.get_view("mission_alert_redemption_record") is .Some(rec) {
+                if rec.get_view("claimData") is .Some(claims) {
+                    for i in 0..claims.len() {
+                        if claims.at_view(i) is .Some(c) {
+                            let guid = mcp_str(c, "missionAlertId")
+                            if !guid.is_empty() { completed_alert_guids.push(move guid) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Pass 1: build lookup maps for heroes and team perks, plus scan items.
+    let hero_refs: Map<str, HeroRef> = Map.new()
+    let team_perk_refs: Map<str, str> = Map.new()
+    let llama_counts: Map<str, u64> = Map.new()
+    let llama_order: Vec<str> = []
+
+    let items: Vec<penny.domain.StwItem> = []
+    let survivors: Vec<penny.domain.Survivor> = []
+    let loadouts: Vec<penny.domain.HeroLoadout> = []
+    let quests: Vec<penny.domain.QuestEntry> = []
+    let expeditions: Vec<penny.domain.Expedition> = []
+    let personal_xp_boosts: u64 = 0
+    let teammate_xp_boosts: u64 = 0
+
+    if profile.get_view("items") is .Some(items_obj) {
+        match items_obj {
+            .Object { keys, values } => {
+                let n = std.num.min<u64>(keys.len(), values.len())
+                // First sweep: index Heroes, TeamPerks, and Founder tokens.
+                for i in 0..n {
+                    let item_id = keys.get(i)
+                    let val = values.get(i)
+                    let tpl = mcp_str(val, "templateId")
+                    if tpl.starts_with("Hero:") {
+                        hero_refs.insert(item_id.clone(), HeroRef {
+                            name: names.name(tpl)
+                            rarity: infer_rarity_from_template(tpl)
+                        })
+                    } else if tpl.starts_with("TeamPerk:") {
+                        team_perk_refs.insert(item_id.clone(), names.name(tpl))
+                    } else {
+                        // Every founder has the token; the reward quests name the edition.
+                        let (tier, rank): (str, u64) = match tpl {
+                            "Token:receivemtxcurrency" | "Quest:foundersquest_getrewards_0_1" => ("Founder", 1)
+                            "Quest:foundersquest_getrewards_1_2" => ("Deluxe", 2)
+                            "Quest:foundersquest_getrewards_2_3" => ("Super Deluxe", 3)
+                            "Quest:foundersquest_getrewards_3_4" => ("Limited", 4)
+                            "Quest:foundersquest_getrewards_4_5" => ("Ultimate", 5)
+                            _ => ("", 0)
+                        }
+                        if rank > founder_rank {
+                            founder_rank = rank
+                            founder_tier = tier
+                        }
+                    }
+                }
+
+                // Second sweep: construct all domain entities.
+                let loadout_counter: u8 = 0
+                for i in 0..n {
+                    let item_id = keys.get(i)
+                    let val = values.get(i)
+                    let tpl = mcp_str(val, "templateId")
+                    if tpl.is_empty() { continue }
+                    let qty = mcp_u64(val, "quantity", 1)
+                    let low_tpl = penny.domain.to_ascii_lower(tpl)
+
+                    // XP Boosts.
+                    if low_tpl == "consumableaccountitem:smallxpboost" {
+                        personal_xp_boosts += qty
+                        continue
+                    }
+                    if low_tpl == "consumableaccountitem:smallxpboost_gift" {
+                        teammate_xp_boosts += qty
+                        continue
+                    }
+
+                    // Owned Llamas / CardPacks.
+                    if tpl.starts_with("CardPack:") {
+                        if llama_counts.get_cloned(tpl) is .Some(prev) {
+                            llama_counts.insert(tpl.clone(), prev + qty)
+                        } else {
+                            llama_order.push(tpl.clone())
+                            llama_counts.insert(tpl.clone(), qty)
+                        }
+                        continue
+                    }
+
+                    // Hero Loadouts.
+                    if tpl.starts_with("CampaignHeroLoadout:") {
+                        if loadout_counter < 255 { loadout_counter += 1 }
+                        let idx: u8 = loadout_counter
+                        let name = "Loadout $idx"
+                        let commander_name = ""
+                        let commander_rarity = penny.domain.Rarity.Legendary
+                        let team_perk = ""
+                        let support: Vec<str> = []
+                        let gadgets: Vec<str> = []
+
+                        if val.get_view("attributes") is .Some(attrs) {
+                            let raw_idx = mcp_u64(attrs, "loadout_index", 0)
+                            if raw_idx > 0 && raw_idx < 255 { idx = raw_idx.to_u8() }
+                            let raw_name = mcp_str(attrs, "loadout_name").trim()
+                            if !raw_name.is_empty() { name = raw_name }
+
+                            let tp_ref = mcp_str(attrs, "team_perk")
+                            if !tp_ref.is_empty() {
+                                team_perk = team_perk_refs.get_cloned(tp_ref) ?? names.name(tp_ref)
+                            }
+
+                            if attrs.get_view("crew_members") is .Some(crew) {
+                                let cmd_id = mcp_str(crew, "commanderslot")
+                                if !cmd_id.is_empty() {
+                                    if hero_refs.get_view(cmd_id) is .Some(hr) {
+                                        commander_name = hr.name.clone()
+                                        commander_rarity = hr.rarity
+                                    } else {
+                                        commander_name = cmd_id.clone()
+                                    }
+                                }
+                                let follower_keys: [str; 5] = [
+                                    "followerslot1",
+                                    "followerslot2",
+                                    "followerslot3",
+                                    "followerslot4",
+                                    "followerslot5",
+                                ]
+                                for fk in follower_keys {
+                                    let fid = mcp_str(crew, fk)
+                                    if !fid.is_empty() {
+                                        if hero_refs.get_view(fid) is .Some(hr) {
+                                            support.push(hr.name.clone())
+                                        } else {
+                                            support.push(fid.clone())
+                                        }
+                                    }
+                                }
+                            }
+
+                            if attrs.get_view("gadgets") is .Some(g_arr) {
+                                for g_i in 0..g_arr.len() {
+                                    if g_arr.at_view(g_i) is .Some(g_obj) {
+                                        let g_tpl = mcp_str(g_obj, "gadget")
+                                        if !g_tpl.is_empty() {
+                                            gadgets.push(names.name(g_tpl))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        loadouts.push(penny.domain.HeroLoadout {
+                            index: idx
+                            name
+                            commander: commander_name
+                            commander_rarity
+                            team_perk
+                            support: move support
+                            gadgets: move gadgets
+                            active: !selected_loadout_id.is_empty() && item_id == selected_loadout_id
+                        })
+                        continue
+                    }
+
+                    // Quests.
+                    if tpl.starts_with("Quest:") {
+                        let state = if val.get_view("attributes") is .Some(attrs) {
+                            mcp_str(attrs, "quest_state")
+                        } else {
+                            "Active"
+                        }
+                        if state == "Claimed" { continue }
+                        // Epic tracks internal steps as quests too; the game never shows them.
+                        let title = names.name(tpl)
+                        if title == "(Hidden)" { continue }
+
+                        let progress: u64 = 0
+                        let target: u64 = std.num.max<u64>(names.quest_target(tpl), 1)
+                        if val.get_view("attributes") is .Some(attrs) {
+                            let explicit_target = mcp_u64(attrs, "objective_target", 0)
+                            if explicit_target > 0 { target = explicit_target }
+                            progress = sum_quest_completion(attrs)
+                        }
+                        if state == "Completed" && progress > target {
+                            target = progress
+                        }
+
+                        let is_daily = low_tpl.starts_with("quest:daily") || low_tpl.contains("_daily_")
+                        let category = if is_daily {
+                            "Daily"
+                        } else if low_tpl.contains("phoenix") || low_tpl.contains("venture") {
+                            "Ventures"
+                        } else if low_tpl.contains("event") || low_tpl.contains("holiday") {
+                            "Event"
+                        } else {
+                            "Campaign"
+                        }
+                        let daily_amt = if is_daily { daily_quest_value(tpl) } else { 0u64 }
+                        let vbucks_rew = if is_daily && founder_tier != "Standard" { daily_amt } else { 0u64 }
+                        let xray_rew = if is_daily { daily_amt } else { 0u64 }
+
+                        quests.push(penny.domain.QuestEntry {
+                            id: item_id.clone()
+                            template_id: tpl.clone()
+                            title
+                            category
+                            progress
+                            target
+                            vbucks_reward: vbucks_rew
+                            xray_tickets_reward: xray_rew
+                            is_daily
+                            pinned: pinned_quests.contains(item_id)
+                        })
+                        continue
+                    }
+
+                    // Expeditions.
+                    if tpl.starts_with("Expedition:") {
+                        let req_power: u64 = 100
+                        let assigned_power: u64 = 0
+                        let status = penny.domain.ExpeditionStatus.Available
+                        let duration_hours: u64 = 16
+                        if val.get_view("attributes") is .Some(attrs) {
+                            let max_p = mcp_u64(attrs, "expedition_max_target_power", 0)
+                            let min_p = mcp_u64(attrs, "expedition_min_target_power", 0)
+                            if max_p > 0 { req_power = max_p } else if min_p > 0 { req_power = min_p }
+                            let chance = mcp_f64(attrs, "expedition_success_chance", 0.0)
+                            if chance > 0.0 {
+                                let scaled = if chance <= 1.0 { chance * req_power.to_f64() } else { (chance / 100.0) * req_power.to_f64() }
+                                assigned_power = scaled.to_u64()
+                            }
+                            let end_time = mcp_str(attrs, "expedition_end_time")
+                            if mcp_bool(attrs, "expedition_completed", false) {
+                                status = .Completed
+                            } else if !end_time.is_empty() {
+                                status = .InProgress
+                            }
+                            let dur = mcp_u64(attrs, "expedition_duration_hours", 0)
+                            if dur > 0 { duration_hours = dur }
+                        }
+                        expeditions.push(penny.domain.Expedition {
+                            id: item_id.clone()
+                            name: names.name(tpl)
+                            vehicle: expedition_vehicle(tpl)
+                            required_power: req_power
+                            assigned_power
+                            duration_hours
+                            reward_type: expedition_reward_label(tpl)
+                            status
+                        })
+                        continue
+                    }
+
+                    // Survivors (Worker:).
+                    if tpl.starts_with("Worker:") {
+                        let parsed = penny.domain.parse_survivor_template(tpl)
+                        let (is_lead, rarity, tier) = if parsed is .Some(p) {
+                            (p.is_lead, p.rarity, p.tier)
+                        } else {
+                            (low_tpl.contains("manager"), infer_rarity_from_template(tpl), infer_tier_from_template(tpl))
+                        }
+                        let level: u64 = 1
+                        let personality = ""
+                        let synergy = ""
+                        let set_bonus = ""
+                        let squad: Option<penny.domain.SquadId> = .None
+                        let slot: Option<u8> = .None
+                        let favourite = false
+
+                        if val.get_view("attributes") is .Some(attrs) {
+                            level = mcp_u64(attrs, "level", 1)
+                            personality = clean_personality(mcp_str(attrs, "personality"))
+                            synergy = mcp_str(attrs, "managerSynergy")
+                            set_bonus = clean_personality(mcp_str(attrs, "set_bonus"))
+                            favourite = mcp_bool(attrs, "favorite", false)
+                            let sq_raw = mcp_str(attrs, "squad_id")
+                            if !sq_raw.is_empty() {
+                                squad = squad_from_epic_id(sq_raw)
+                                let slot_i = mcp_i64(attrs, "squad_slot_idx", -1)
+                                if squad.is_some() && slot_i >= 0 && slot_i < 8 {
+                                    slot = .Some(slot_i.to_u8())
+                                }
+                            }
+                        }
+
+                        let rating = penny.domain.survivor_base_rating(is_lead, rarity, tier, level)
+                        let s_name = names.name(tpl)
+                        survivors.push(penny.domain.Survivor {
+                            item_id: item_id.clone()
+                            name: s_name.clone()
+                            template_id: tpl.clone()
+                            is_lead
+                            rarity
+                            tier
+                            level
+                            rating
+                            personality
+                            synergy
+                            set_bonus
+                            squad
+                            slot
+                        })
+                        items.push(penny.domain.StwItem {
+                            id: item_id.clone()
+                            template_id: tpl
+                            name: s_name
+                            kind: .Survivor
+                            rarity
+                            tier
+                            level
+                            power_level: if rating > 0 { rating.to_u64() } else { 1 }
+                            quantity: qty
+                            favourite
+                            element: .None
+                            perks: []
+                            in_storage: false
+                        })
+                        continue
+                    }
+
+                    // Vault items: Heroes, Defenders, Schematics, Traps, Weapons, Resources.
+                    if item_kind_from_template(tpl) is .Some(kind) {
+                        let rarity = infer_rarity_from_template(tpl)
+                        let tier = infer_tier_from_template(tpl)
+                        let level: u64 = 1
+                        let favourite = false
+                        let perks: Vec<penny.domain.PerkSlot> = []
+                        let elem: Option<penny.domain.Element> = .None
+
+                        if val.get_view("attributes") is .Some(attrs) {
+                            level = mcp_u64(attrs, "level", 1)
+                            favourite = mcp_bool(attrs, "favorite", false)
+                            let (p, e) = parse_perks_and_element(attrs, names)
+                            perks = move p
+                            elem = e
+                        }
+
+                        items.push(penny.domain.StwItem {
+                            id: item_id.clone()
+                            template_id: tpl.clone()
+                            name: names.name(tpl)
+                            kind
+                            rarity
+                            tier
+                            level
+                            power_level: estimate_item_power(rarity, tier, level)
+                            quantity: qty
+                            favourite
+                            element: elem
+                            perks: move perks
+                            in_storage: false
+                        })
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let owned_llamas: Vec<penny.domain.OwnedLlama> = []
+    for l_tpl in llama_order {
+        let count = llama_counts.get_cloned(l_tpl) ?? 0
+        if count > 0 {
+            owned_llamas.push(penny.domain.OwnedLlama {
+                template_id: l_tpl.clone()
+                name: names.name(l_tpl)
+                count
+                rarity: infer_rarity_from_template(l_tpl)
+            })
+        }
+    }
+
+    let active_hero_name = ""
+    let active_hero_rarity = penny.domain.Rarity.Legendary
+    for lo in loadouts {
+        if lo.active {
+            active_hero_name = lo.commander.clone()
+            active_hero_rarity = lo.commander_rarity
+            break
+        }
+    }
+
+    let squad_fort = compute_slotted_fort(survivors)
+    let res_exact = penny.domain.research_fort(research)
+    let squad_exact = penny.domain.FortExact {
+        fortitude: squad_fort.fortitude.to_f64()
+        offense: squad_fort.offense.to_f64()
+        resistance: squad_fort.resistance.to_f64()
+        tech: squad_fort.tech.to_f64()
+    }
+    let power_level = penny.domain.homebase_power(squad_exact, res_exact)
+    let total_fort = penny.domain.Fort {
+        fortitude: squad_fort.fortitude + res_exact.fortitude.to_i64()
+        offense: squad_fort.offense + res_exact.offense.to_i64()
+        resistance: squad_fort.resistance + res_exact.resistance.to_i64()
+        tech: squad_fort.tech + res_exact.tech.to_i64()
+    }
+
+    let commander = penny.domain.CommanderProfile {
+        account_id: account_id.clone()
+        display_name: display_name.clone()
+        commander_level
+        power_level
+        collection_book_level
+        ventures_level
+        founder_tier
+        fort: total_fort
+        research
+        active_hero_name
+        active_hero_rarity
+    }
+
+    ParsedCampaign {
+        commander
+        items: move items
+        survivors: move survivors
+        loadouts: move loadouts
+        quests: move quests
+        expeditions: move expeditions
+        owned_llamas: move owned_llamas
+        completed_alert_guids: move completed_alert_guids
+        personal_xp_boosts
+        teammate_xp_boosts
+    }
+}
+
+priv fn platform_from_epic_name(raw: str) -> penny.domain.PlatformKind {
+    match penny.domain.to_ascii_lower(raw.trim()) {
+        "epicpc" | "epicpckorea" | "pc" | "epic" => .Pc
+        "psn" | "playstation" => .PlayStation
+        "xbl" | "xbox" | "live" => .Xbox
+        "nintendo" | "switch" => .Switch
+        "android" | "ios" | "mobile" => .Mobile
+        _ => .Shared
+    }
+}
+
+/// Parses Epic's `common_core` MCP profile for platform V-Bucks wallets, gift counters, and Founder status.
+pub fn parse_common_core_profile(account_id: str, raw_json: str) -> ParsedCommonCore fails { Error } {
+    let root = mcp_parse_json(raw_json)?
+    let .Some(profile) = extract_mcp_profile(root) else {
+        fail Error.Decode { detail: "Missing profileChanges[0].profile in common_core response" }
+    }
+
+    let total: u64 = 0
+    let w_shared: u64 = 0
+    let w_pc: u64 = 0
+    let w_psn: u64 = 0
+    let w_xbox: u64 = 0
+    let w_switch: u64 = 0
+    let w_mobile: u64 = 0
+
+    if profile.get_view("items") is .Some(items_obj) {
+        match items_obj {
+            .Object { keys, values } => {
+                let n = std.num.min<u64>(keys.len(), values.len())
+                for i in 0..n {
+                    let val = values.get(i)
+                    let tpl = mcp_str(val, "templateId")
+                    if !tpl.starts_with("Currency:") { continue }
+                    let qty = mcp_u64(val, "quantity", 0)
+                    total += qty
+                    if qty == 0 { continue }
+
+                    let plat_raw = if val.get_view("attributes") is .Some(attrs) {
+                        mcp_str(attrs, "platform")
+                    } else {
+                        "Shared"
+                    }
+
+                    // MtxGiveaway and MtxComplimentary are shared across platforms unless explicitly bound.
+                    let kind = if tpl == "Currency:MtxGiveaway" || tpl == "Currency:MtxComplimentary" {
+                        penny.domain.PlatformKind.Shared
+                    } else {
+                        platform_from_epic_name(plat_raw)
+                    }
+
+                    match kind {
+                        .Shared => w_shared += qty
+                        .Pc => w_pc += qty
+                        .PlayStation => w_psn += qty
+                        .Xbox => w_xbox += qty
+                        .Switch => w_switch += qty
+                        .Mobile => w_mobile += qty
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let wallets: Vec<penny.domain.VbucksWallet> = []
+    if w_shared > 0 { wallets.push(penny.domain.VbucksWallet { platform: .Shared, amount: w_shared }) }
+    if w_pc > 0 { wallets.push(penny.domain.VbucksWallet { platform: .Pc, amount: w_pc }) }
+    if w_psn > 0 { wallets.push(penny.domain.VbucksWallet { platform: .PlayStation, amount: w_psn }) }
+    if w_xbox > 0 { wallets.push(penny.domain.VbucksWallet { platform: .Xbox, amount: w_xbox }) }
+    if w_switch > 0 { wallets.push(penny.domain.VbucksWallet { platform: .Switch, amount: w_switch }) }
+    if w_mobile > 0 { wallets.push(penny.domain.VbucksWallet { platform: .Mobile, amount: w_mobile }) }
+
+    let sent_total: u64 = 0
+    let received_total: u64 = 0
+    let remaining_today: u8 = 5
+    let gifting_enabled = true
+
+    if profile.get_view("stats") is .Some(stats) {
+        if stats.get_view("attributes") is .Some(attrs) {
+            gifting_enabled = mcp_bool(attrs, "allowed_to_send_gifts", true)
+            if attrs.get_view("gift_history") is .Some(gh) {
+                sent_total = mcp_u64(gh, "num_sent", 0)
+                received_total = mcp_u64(gh, "num_received", 0)
+                let rem = mcp_u64(gh, "num_gifts_remaining", 5)
+                remaining_today = penny.domain.clamp_u64(rem, 0, 5).to_u8()
+            }
+        }
+    }
+
+    ParsedCommonCore {
+        vbucks: penny.domain.VbucksSummary {
+            account_id: account_id.clone()
+            total
+            wallets: move wallets
+        }
+        gifts: penny.domain.GiftsSummary {
+            sent_total
+            received_total
+            remaining_today
+            max_daily: 5
+            gifting_enabled
+        }
+    }
+}
+
+/// Parses Epic's `outpost0` (Storm Shield storage) or `theater0` (backpack) MCP profile.
+pub fn parse_storage_profile(raw_json: str, in_storage: bool, names: ItemCatalog) -> Vec<penny.domain.StwItem> fails { Error } {
+    let root = mcp_parse_json(raw_json)?
+    let .Some(profile) = extract_mcp_profile(root) else {
+        fail Error.Decode { detail: "Missing profileChanges[0].profile in storage response" }
+    }
+
+    let out: Vec<penny.domain.StwItem> = []
+    if profile.get_view("items") is .Some(items_obj) {
+        match items_obj {
+            .Object { keys, values } => {
+                let n = std.num.min<u64>(keys.len(), values.len())
+                for i in 0..n {
+                    let item_id = keys.get(i)
+                    let val = values.get(i)
+                    let tpl = mcp_str(val, "templateId")
+                    if tpl.is_empty() { continue }
+                    let kind = item_kind_from_template(tpl) ?? penny.domain.ItemKind.Resource
+                    let rarity = infer_rarity_from_template(tpl)
+                    let tier = infer_tier_from_template(tpl)
+                    let qty = mcp_u64(val, "quantity", 1)
+                    let level: u64 = 1
+                    let favourite = false
+                    let perks: Vec<penny.domain.PerkSlot> = []
+                    let elem: Option<penny.domain.Element> = .None
+
+                    if val.get_view("attributes") is .Some(attrs) {
+                        level = mcp_u64(attrs, "level", 1)
+                        favourite = mcp_bool(attrs, "favorite", false)
+                        let (p, e) = parse_perks_and_element(attrs, names)
+                        perks = move p
+                        elem = e
+                    }
+
+                    out.push(penny.domain.StwItem {
+                        id: item_id.clone()
+                        template_id: tpl.clone()
+                        name: names.name(tpl)
+                        kind
+                        rarity
+                        tier
+                        level
+                        power_level: estimate_item_power(rarity, tier, level)
+                        quantity: qty
+                        favourite
+                        element: elem
+                        perks: move perks
+                        in_storage
+                    })
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+priv fn outpost_zone_from_template(template_id: str) -> Option<penny.domain.ZoneId> {
+    match template_id {
+        "Outpost:outpostcore_pve_01" => .Some(.Stonewood)
+        "Outpost:outpostcore_pve_02" => .Some(.Plankerton)
+        "Outpost:outpostcore_pve_03" => .Some(.CannyValley)
+        "Outpost:outpostcore_pve_04" => .Some(.TwinePeaks)
+        _ => .None
+    }
+}
+
+priv fn trailing_tag_index(tag: str) -> Option<i64> {
+    if (try std.text.rsplit_once(tag, ".")) is .Ok(pair) {
+        let parsed: Option<i64> = try std.num.parse_i64(pair.after.trim())
+        if parsed is .Some(n) {
+            return .Some(n)
+        }
+    }
+    .None
+}
+
+/// Parses Epic's `metadata` MCP profile for Storm Shield Outposts (`Outpost:outpostcore_pve_01..04`).
+/// Extracts placed amplifiers, cloud save count (mapped to `build_count` when no raw build count is present),
+/// and highest Endurance wave reached.
+pub fn parse_outpost_metadata(raw_json: str) -> Vec<penny.domain.OutpostReport> fails { Error } {
+    let root = mcp_parse_json(raw_json)?
+    let .Some(profile) = extract_mcp_profile(root) else {
+        fail Error.Decode { detail: "Missing profileChanges[0].profile in metadata response" }
+    }
+
+    let by_zone: Map<str, penny.domain.OutpostReport> = Map.new()
+
+    if profile.get_view("items") is .Some(items_obj) {
+        match items_obj {
+            .Object { keys, values } => {
+                let n = std.num.min<u64>(keys.len(), values.len())
+                for i in 0..n {
+                    let val = values.get(i)
+                    let tpl = mcp_str(val, "templateId")
+                    let .Some(zone) = outpost_zone_from_template(tpl) else { continue }
+
+                    let amplifier_count: u64 = 0
+                    let endurance_wave: u64 = 0
+                    let save_count: u64 = 0
+                    let build_count: u64 = 0
+                    let pieces: Vec<penny.domain.OutpostPiece> = [
+                        penny.domain.OutpostPiece { x: 0, y: 0, z: 0, kind: .Homebase, tier: 3 },
+                    ]
+
+                    if val.get_view("attributes") is .Some(attrs) {
+                        if attrs.get_view("outpost_core_info") is .Some(core) {
+                            endurance_wave = mcp_u64(core, "highestEnduranceWaveReached", 0)
+                            if core.get_view("placedBuildings") is .Some(placed) {
+                                for j in 0..placed.len() {
+                                    if placed.at_view(j) is .Some(pb) {
+                                        let b_tag = mcp_str(pb, "buildingTag")
+                                        let p_tag = mcp_str(pb, "placedTag")
+                                        if trailing_tag_index(b_tag) is .Some(b_idx) {
+                                            let pad = trailing_tag_index(p_tag) ?? b_idx
+                                            amplifier_count += 1
+                                            pieces.push(penny.domain.OutpostPiece {
+                                                x: b_idx
+                                                y: pad
+                                                z: 0
+                                                kind: .Amplifier
+                                                tier: 3
+                                            })
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if attrs.get_view("cloud_save_info") is .Some(cloud) {
+                            save_count = mcp_u64(cloud, "saveCount", 0)
+                        }
+                        build_count = mcp_u64(attrs, "build_count", save_count)
+                    }
+
+                    by_zone.insert(tpl.clone(), penny.domain.OutpostReport {
+                        zone
+                        build_count
+                        build_limit: 3000
+                        trap_count: 0
+                        amplifier_count
+                        endurance_wave_record: endurance_wave
+                        pieces: move pieces
+                    })
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let ordered_keys: [str; 4] = [
+        "Outpost:outpostcore_pve_01",
+        "Outpost:outpostcore_pve_02",
+        "Outpost:outpostcore_pve_03",
+        "Outpost:outpostcore_pve_04",
+    ]
+    let reports: Vec<penny.domain.OutpostReport> = []
+    for k in ordered_keys {
+        if by_zone.get_cloned(k) is .Some(rep) {
+            reports.push(move rep)
+        }
+    }
+    reports
+}

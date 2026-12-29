@@ -1,0 +1,113 @@
+namespace penny
+
+/// `penny sign-in`: reads an exchange code from standard input, saves the account and loads it once.
+/// The code never appears in the arguments, where other programs could read it. Prints no secrets.
+pub fn run_sign_in(mut s: AppState, names: penny.epic.ItemCatalog) -> u8
+    needs { http.Client, penny.secrets.Store, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
+{
+    if s.data_dir.is_empty() {
+        std.sys.Stdio.eprintln("Penny cannot save accounts right now, so the code was not used.")
+        return 1
+    }
+    let typed = match try std.sys.Stdio.read_all_bytes(4096) {
+        .Ok(b) => b.to_str() ?? ""
+        .Err(_) => ""
+    }
+    // Only the account being added needs loading here.
+    s.outbox = []
+    s.auth_method = .ExchangeCode
+    s.exchange_code_input = typed.trim()
+    submit_sign_in(mut s)
+    finish_jobs(mut s, names)
+    if s.sign_in is .Failed { reason } {
+        std.sys.Stdio.eprintln("Could not sign in: $reason")
+        return 1
+    }
+    report_account(s)
+}
+
+/// `penny bring-over`: copies the accounts the old Electron app saved, without loading them.
+pub fn run_bring_over(mut s: AppState, names: penny.epic.ItemCatalog) -> u8
+    needs { http.Client, penny.secrets.Store, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
+{
+    if s.data_dir.is_empty() {
+        std.sys.Stdio.eprintln("Penny cannot save accounts right now.")
+        return 1
+    }
+    s.outbox = []
+    s.auth_method = .LegacyImport
+    submit_sign_in(mut s)
+    let bring = std.sync.Channel.unbounded<Reply>()
+    let tokens = penny.epic.TokenCache.new()
+    if (try s.outbox.remove(0)) is .Ok(job) { apply_reply(mut s, run_job(job, mut tokens, names, bring)) }
+    std.sync.Channel.release(move bring)
+    let _ = save_if_changed(mut s)
+    if s.sign_in is .Failed { reason } {
+        std.sys.Stdio.eprintln(reason)
+        return 1
+    }
+    std.sys.Stdio.eprintln(s.toast_message)
+    if s.old_accounts_waiting == 0 { 0 } else { 1 }
+}
+
+/// `penny sync`: loads the saved account and says how long each part took to arrive.
+pub fn run_sync(mut s: AppState, names: penny.epic.ItemCatalog) -> u8
+    needs { http.Client, penny.secrets.Store, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
+{
+    if s.outbox.is_empty() {
+        std.sys.Stdio.eprintln("Not signed in.")
+        return 1
+    }
+    finish_jobs(mut s, names)
+    report_account(s)
+}
+
+/// `penny play`: starts Fortnite as the first saved account, for shortcuts.
+pub fn run_play(mut s: AppState, names: penny.epic.ItemCatalog) -> u8
+    needs { http.Client, penny.secrets.Store, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
+{
+    let .Some(account) = s.primary_account() else {
+        std.sys.Stdio.eprintln("Not signed in.")
+        return 1
+    }
+    s.outbox = [.Launch { account, launch: s.settings.launch.clone() }]
+    finish_jobs(mut s, names)
+    std.sys.Stdio.eprintln(s.toast_message)
+    if s.toast_tone is .Success { 0 } else { 1 }
+}
+
+/// Runs everything queued, and whatever that queues, the way the window does.
+priv fn finish_jobs(mut s: AppState, names: penny.epic.ItemCatalog)
+    needs { http.Client, penny.secrets.Store, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }
+{
+    let start = std.sys.Clock.now()
+    let jobs = std.sync.Channel.unbounded<Job>()
+    let replies = std.sync.Channel.unbounded<Reply>()
+    scope {
+        let worker = fork { run_worker(jobs, replies, names) }
+        loop {
+            hand_over(mut s, jobs)
+            if s.jobs_open == 0 { break }
+            match try replies.recv() {
+                .Ok(reply) => {
+                    let part = reply.label()
+                    take_reply(mut s, move reply)
+                    std.sys.Stdio.eprintln("${(std.sys.Clock.now() - start) / 1_000_000} ms  $part")
+                }
+                .Err(_) => break
+            }
+            let _ = save_if_changed(mut s)
+        }
+        std.sync.Channel.close(jobs)
+        std.tasks.Task.join_ok(move worker)
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move replies)
+}
+
+priv fn report_account(s: AppState) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("${s.launch_status}. ${s.toast_message}")
+    std.sys.Stdio.eprintln("Commander level ${s.commander.commander_level}, power ${s.commander.power_level.to_u64()}, founder edition ${s.commander.founder_tier}, ${s.items.len()} items, ${s.survivors.len()} survivors, ${s.squad_assignments.len()}/64 squad slots, ${s.quests.len()} quests")
+    std.sys.Stdio.eprintln("${s.alerts.len()} alerts, ${s.shop_offers.len()} shop offers, ${s.friends.len()} friends, ${s.vbucks.total} V-Bucks, ${s.br_stats.matches} BR matches, ${s.ranked.len()} ranked tracks")
+    if s.launch_status == "Ready" { 0 } else { 1 }
+}

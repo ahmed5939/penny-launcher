@@ -1,0 +1,426 @@
+namespace penny
+
+priv fn automate_input_field(
+    mut v: ui.View<Msg>,
+    key: str,
+    placeholder: str,
+    value: str,
+    p: penny.kit.Palette,
+    on_change: (move str) -> Msg,
+) {
+    let field_id = v.scope_id().child(key)
+    let field_st = v.style(ui.Style {
+        bg: .Some(p.bg)
+        color: .Some(p.text)
+        border: .Some(p.border)
+        border_w: 1.0
+        radius: penny.kit.RADIUS_CONTROL
+        pad: ui.Insets.xy(10.0, 6.0)
+        font: ui.Font.sized(penny.kit.SIZE_UI, penny.kit.FACE_REGULAR)
+        focus_for: field_id
+    })
+    v.field(
+        key,
+        placeholder,
+        value,
+        ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style: field_st },
+    ) { move txt =>
+        on_change(move txt)
+    }
+}
+
+pub fn draw_expeditions(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(
+        mut v,
+        "hdr",
+        "Expeditions",
+        "Collect, dispatch, and automate Save the World expeditions",
+        penny.kit.HeaderBadges {},
+        p,
+        .Some(.RefreshCurrent),
+    )
+
+    let completed_count: u64 = 0
+    let active_count: u64 = 0
+    for e in s.expeditions {
+        match e.status {
+            .Completed => completed_count += 1
+            .InProgress => active_count += 1
+            .Available => {}
+        }
+    }
+
+    v.row("stats", ui.Box { gap: 10.0 }) { mut v =>
+        penny.kit.stat_tile(mut v, "st", "Automation", if s.auto_expeditions.enabled { "Active" } else { "Paused" }, true, p)
+        penny.kit.stat_tile(mut v, "done", "Ready to collect", "${completed_count}", false, p)
+        penny.kit.stat_tile(mut v, "act", "In progress", "${active_count}", false, p)
+        penny.kit.stat_tile(mut v, "flr", "Min success", "${s.auto_expeditions.min_success_percent}%", false, p)
+    }
+
+    penny.kit.panel(mut v, "cfg", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Automation policy", "", p)
+        penny.kit.field_row(
+            mut v,
+            "en",
+            "Auto-Expeditions",
+            "Collect completed runs and dispatch squads meeting your success floor",
+            p,
+        ) { mut v =>
+            penny.kit.toggle(mut v, "sw", "", s.auto_expeditions.enabled, p, .ToggleAutoExpeditions)
+        }
+        penny.kit.key_value(
+            mut v,
+            "col",
+            "Auto-collect completed",
+            if s.auto_expeditions.auto_collect { "Enabled" } else { "Disabled" },
+            p,
+        )
+        penny.kit.key_value(
+            mut v,
+            "dsp",
+            "Auto-dispatch available",
+            if s.auto_expeditions.auto_dispatch { "Enabled" } else { "Disabled" },
+            p,
+        )
+        penny.kit.key_value(
+            mut v,
+            "flt",
+            "Reward focus",
+            "Crafting: ${if s.auto_expeditions.reward_filter_crafting { "Yes" } else { "No" }} · Survivors: ${if s.auto_expeditions.reward_filter_survivors { "Yes" } else { "No" }}",
+            p,
+        )
+    }
+
+    penny.kit.panel(mut v, "list", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Active & available expeditions", "${s.expeditions.len()} found", p)
+        if s.expeditions.is_empty() {
+            penny.kit.empty_state(
+                mut v,
+                "empty",
+                "No expeditions loaded",
+                "Refresh to load your expeditions.",
+                p,
+            )
+        } else {
+            for i in 0..s.expeditions.len() {
+                let e = s.expeditions[i].clone()
+                let pct = penny.domain.expedition_success_percent(e.assigned_power, e.required_power)
+                let status_tint = match e.status {
+                    .Completed => p.success
+                    .InProgress => p.primary
+                    .Available => p.muted
+                }
+                let pct_tint = if pct >= s.auto_expeditions.min_success_percent { p.success } else { p.warning }
+                penny.kit.art_row(mut v, "e_$i", s.art.image(reward_label_art(e.reward_type)), e.name, "${e.vehicle} · ${e.reward_type} · ${e.duration_hours}h", p) { mut v =>
+                    penny.kit.pill(mut v, "pct", "$pct% success", pct_tint, p)
+                    penny.kit.pill(mut v, "st", e.status.label(), status_tint, p)
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_auto_llamas(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(
+        mut v,
+        "hdr",
+        "Auto-Llamas",
+        "Claim daily free llamas and recycle below your chosen rarity ceiling",
+        penny.kit.HeaderBadges {},
+        p,
+        .Some(.RefreshCurrent),
+    )
+
+    penny.kit.panel(mut v, "cfg", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Free llama schedule & recycling", "Every ${s.auto_llamas.check_interval_minutes} min", p)
+        penny.kit.field_row(mut v, "en", "Enable Auto-Llamas", "Checks for free Upgrade Llamas on schedule", p) { mut v =>
+            penny.kit.toggle(mut v, "sw", "", s.auto_llamas.enabled, p, .ToggleAutoLlamas)
+        }
+        penny.kit.field_row(
+            mut v,
+            "ceil",
+            "Recycle ceiling",
+            "Default off — choose the maximum rarity to recycle automatically",
+            p,
+        ) { mut v =>
+            v.row("btns", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+                penny.kit.chip(mut v, "off", "Off", s.auto_llamas.recycle_ceiling is .Off, p.primary, p, .SetAutoLlamaCeiling(.Off))
+                penny.kit.chip(mut v, "com", "Common", s.auto_llamas.recycle_ceiling is .Common, p.primary, p, .SetAutoLlamaCeiling(.Common))
+                penny.kit.chip(mut v, "unc", "Uncommon", s.auto_llamas.recycle_ceiling is .Uncommon, p.primary, p, .SetAutoLlamaCeiling(.Uncommon))
+                penny.kit.chip(mut v, "rare", "Rare & below", s.auto_llamas.recycle_ceiling is .Rare, p.primary, p, .SetAutoLlamaCeiling(.Rare))
+                penny.kit.chip(mut v, "epic", "Epic & below", s.auto_llamas.recycle_ceiling is .Epic, p.primary, p, .SetAutoLlamaCeiling(.Epic))
+            }
+        }
+        penny.kit.key_value(mut v, "cur", "Active recycle policy", s.auto_llamas.recycle_ceiling.label(), p)
+        penny.kit.key_value(mut v, "buy", "Claim free Upgrade Llamas", if s.auto_llamas.buy_free_llamas { "Enabled" } else { "Disabled" }, p)
+    }
+
+    if s.auto_llamas.recycle_ceiling is .Off {
+        penny.kit.callout(
+            mut v,
+            "safe",
+            .Success,
+            "Safe default active",
+            "Auto-recycle is off. Claimed items are kept in your armory and recorded in the Rewards ledger.",
+            p,
+        )
+    } else {
+        penny.kit.callout(
+            mut v,
+            "warn",
+            .Warning,
+            "Auto-recycle armed (${s.auto_llamas.recycle_ceiling.label()})",
+            "Eligible llama pulls at or below this rarity will be recycled automatically and logged in the Rewards ledger.",
+            p,
+        )
+    }
+}
+
+pub fn draw_rewards_ledger(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(
+        mut v,
+        "hdr",
+        "Rewards ledger",
+        "Review every item claimed or recycled by your automations",
+        penny.kit.HeaderBadges { read_only: true },
+        p,
+        .Some(.RefreshCurrent),
+    )
+
+    let kept_count: u64 = 0
+    let recycled_count: u64 = 0
+    for r in s.rewards_ledger {
+        if r.recycled {
+            recycled_count += r.quantity
+        } else {
+            kept_count += r.quantity
+        }
+    }
+
+    v.row("stats", ui.Box { gap: 10.0 }) { mut v =>
+        penny.kit.stat_tile(mut v, "tot", "Ledger entries", "${s.rewards_ledger.len()}", true, p)
+        penny.kit.stat_tile(mut v, "kept", "Items kept", penny.domain.format_commas(kept_count), false, p)
+        penny.kit.stat_tile(mut v, "rec", "Items recycled", penny.domain.format_commas(recycled_count), false, p)
+    }
+
+    penny.kit.panel(mut v, "list", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Automation history", "${s.rewards_ledger.len()} entries", p)
+        if s.rewards_ledger.is_empty() {
+            penny.kit.empty_state(
+                mut v,
+                "empty",
+                "No automation rewards recorded yet",
+                "Items claimed or recycled by Auto-Llamas, Expeditions, or Mission Watcher will appear here.",
+                p,
+            )
+        } else {
+            for i in 0..s.rewards_ledger.len() {
+                let r = s.rewards_ledger[i].clone()
+                let title = if r.quantity > 1 { "${r.quantity} ${r.item_name}" } else { r.item_name.clone() }
+                penny.kit.art_row(mut v, "r_$i", s.art.image(reward_label_art(r.item_name)), title, "${r.timestamp} · ${r.source}", p) { mut v =>
+                    penny.kit.pill(mut v, "rar", r.rarity.label(), penny.kit.rarity_color(r.rarity), p)
+                    penny.kit.pill(mut v, "act", if r.recycled { "Recycled" } else { "Kept" }, if r.recycled { p.warning } else { p.success }, p)
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_daily_quests(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(
+        mut v,
+        "hdr",
+        "Daily quests",
+        "Run daily quest login and reroll low-value daily quests automatically",
+        penny.kit.HeaderBadges {},
+        p,
+        .Some(.RefreshCurrent),
+    )
+
+    let candidate = penny.domain.choose_daily_reroll(s.quests, s.daily_reroll)
+
+    penny.kit.panel(mut v, "cfg", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Daily reroll policy", "Threshold: ${s.daily_reroll.min_vbucks} V-Bucks", p)
+        penny.kit.field_row(
+            mut v,
+            "en",
+            "Auto daily quest reroll",
+            "Rerolls daily quests below ${s.daily_reroll.min_vbucks} V-Bucks after daily reset",
+            p,
+        ) { mut v =>
+            penny.kit.toggle(mut v, "sw", "", s.daily_reroll.enabled, p, .ToggleDailyReroll)
+        }
+        penny.kit.field_row(
+            mut v,
+            "thresh",
+            "Minimum V-Bucks threshold",
+            "Dailies worth less than this get replaced",
+            p,
+        ) { mut v =>
+            penny.kit.button(mut v, "bump", "${s.daily_reroll.min_vbucks} V-Bucks", .Secondary, .Sm, p, .BumpMinVbucks)
+        }
+        let next_txt = if candidate is .Some(qid) {
+            "One quest is below your minimum"
+        } else {
+            "Nothing to reroll"
+        }
+        penny.kit.key_value(mut v, "preview", "Next reroll", next_txt, p)
+    }
+
+    penny.kit.panel(mut v, "dailies", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Active daily quests", "", p)
+        let shown: u64 = 0
+        for i in 0..s.quests.len() {
+            let q = s.quests[i].clone()
+            if !q.is_daily { continue }
+            let num_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(penny.kit.SIZE_UI, penny.kit.FACE_SEMIBOLD) })
+            penny.kit.progress_row(mut v, "q_$i", s.art.image(ART_DAILY), q.title, q.progress, q.target, p) { mut v =>
+                v.row("rew", ui.Box { w: .Fixed { pt: 64.0 }, align: .Center, gap: 7.0 }) { mut v =>
+                    v.image("vb", ui.Size { w: 26.0, h: 26.0 }, s.art.image(ART_VBUCKS).id)
+                    v.text("n", "${q.vbucks_reward}", num_st)
+                }
+                penny.kit.button(mut v, "reroll", "Reroll", .Secondary, .Sm, p, .RerollDailyQuest(q.id.clone()))
+            }
+            shown += 1
+        }
+        if shown == 0 {
+            penny.kit.empty_state(mut v, "empty", "No daily quests active", "Log in to the game or refresh to pick up today's quests.", p)
+        }
+    }
+}
+
+pub fn draw_quest_pins(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(
+        mut v,
+        "hdr",
+        "Quest pins",
+        "Keep Urn, Mini-Boss, and custom quests pinned automatically",
+        penny.kit.HeaderBadges {},
+        p,
+        .Some(.RefreshCurrent),
+    )
+
+    penny.kit.panel(mut v, "cfg", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Auto-pin rules", "${s.quest_pins.custom_quest_ids.len()} custom pin(s)", p)
+        penny.kit.field_row(
+            mut v,
+            "en",
+            "Auto-pin quests",
+            "Keeps Urn and Mini-Boss quests pinned",
+            p,
+        ) { mut v =>
+            penny.kit.toggle(mut v, "sw", "", s.quest_pins.enabled, p, .ToggleQuestPins)
+        }
+        penny.kit.key_value(
+            mut v,
+            "built_in",
+            "Built-in priorities",
+            "Urns: ${if s.quest_pins.pin_urns { "On" } else { "Off" }} · Mini-Bosses: ${if s.quest_pins.pin_mini_bosses { "On" } else { "Off" }}",
+            p,
+        )
+    }
+
+    penny.kit.panel(mut v, "custom", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Custom quest pins", "", p)
+        v.row("add_row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            automate_input_field(
+                mut v,
+                "pin_input",
+                "Quest ID",
+                s.custom_pin_input.clone(),
+                p,
+            ) { move txt =>
+                .SetCustomPinInput(move txt)
+            }
+            penny.kit.button(mut v, "add_pin", "Add pin", .Primary, .Sm, p, .AddCustomPin)
+        }
+        if s.quest_pins.custom_quest_ids.is_empty() {
+            penny.kit.empty_state(
+                mut v,
+                "empty",
+                "No custom quest IDs pinned yet",
+                "Enter a Save the World quest ID above and click Add pin to keep it tracked.",
+                p,
+            )
+        } else {
+            for i in 0..s.quest_pins.custom_quest_ids.len() {
+                let qid = s.quest_pins.custom_quest_ids[i].clone()
+                let row_st = v.style(ui.Style {
+                    bg: .Some(penny.kit.row_fill(p))
+                    radius: 8.0
+                    pad: ui.Insets.xy(14.0, 10.0)
+                })
+                let id_st = v.style(ui.Style {
+                    color: .Some(p.text)
+                    font: penny.kit.figure_font(penny.kit.SIZE_UI)
+                })
+                v.row_ix(i, ui.Box { align: .Center, gap: 8.0, style: row_st }) { mut v =>
+                    v.text("id", qid, id_st)
+                    v.space()
+                    penny.kit.pill(mut v, "tag", "Pinned", p.primary, p)
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_mission_watcher(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(
+        mut v,
+        "hdr",
+        "Mission watcher",
+        "Follow your missions and claim rewards when they end",
+        penny.kit.HeaderBadges {},
+        p,
+        .Some(.RefreshCurrent),
+    )
+
+    let status_tone = match s.mission_watcher.status {
+        .Watching | .InMission => penny.domain.Tone.Success
+        .Connecting => penny.domain.Tone.Accent
+        .Error => penny.domain.Tone.Danger
+        .Stopped => penny.domain.Tone.Neutral
+    }
+    penny.kit.callout(
+        mut v,
+        "status_banner",
+        status_tone,
+        "Watcher status: ${s.mission_watcher.status.label()}",
+        "Claims rewards for your account when a mission ends.",
+        p,
+    )
+
+    penny.kit.panel(mut v, "cfg", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Session actions", s.mission_watcher.status.label(), p)
+        penny.kit.field_row(
+            mut v,
+            "en",
+            "Mission watcher",
+            "Current status: ${s.mission_watcher.status.label()}",
+            p,
+        ) { mut v =>
+            penny.kit.toggle(mut v, "sw", "", s.mission_watcher.enabled, p, .ToggleMissionWatcher)
+        }
+        penny.kit.key_value(
+            mut v,
+            "claim",
+            "Auto-claim mission rewards",
+            if s.mission_watcher.auto_claim_rewards { "Enabled" } else { "Disabled" },
+            p,
+        )
+        penny.kit.key_value(
+            mut v,
+            "kick",
+            "Auto-kick on mission end",
+            if s.mission_watcher.auto_kick { "Enabled" } else { "Disabled" },
+            p,
+        )
+        penny.kit.key_value(
+            mut v,
+            "xfer",
+            "Auto-transfer surplus materials",
+            if s.mission_watcher.auto_transfer_materials { "Enabled" } else { "Disabled" },
+            p,
+        )
+    }
+}

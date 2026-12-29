@@ -1,0 +1,136 @@
+{
+  "home": "Home",
+  "customize": {
+    "title": "Customize sidebar",
+    "description": "Hidden items stay reachable from search (Ctrl+K).",
+    "hide": "Hide from sidebar",
+    "open-settings": "More in Settings",
+    "accounts": "Accounts"
+  },
+  "groups": {
+    "automate": "Automate",
+    "stw": "Save the World",
+    "account": "Account",
+    "tools": "Tools",
+    "stw-overview": "Overview",
+    "stw-roster": "Roster",
+    "stw-inventory": "Inventory",
+    "stw-activity": "Activity"
+  },
+  "stw-operations": {
+    "title": "Save the World",
+    "options": {
+      "profile": "Profile",
+      "auto-kick": "Auto-kick",
+      "expeditions": "Expeditions",
+      "squad-presets": "Squads",
+      "inventory": "Vault",
+      "schematics": "Schematics",
+      "heroes": "Heroes",
+      "survivors": "Survivors",
+      "backpack": "Backpack",
+      "backpack-storage": "Backpack & storage",
+      "storage": "Storage",
+      "defenders": "Defenders",
+      "collection-book": "Collection Book",
+      "rare-item-finder": "Rare item finder",
+      "sixth-perks": "6th perks",
+      "ventures": "Ventures",
+      "codex": "Codex",
+      "quests": "Quests",
+      "loadouts": "Loadouts",
+      "timeline": "Timeline",
+      "shop": "Shop",
+      "open-llamas": "Open llamas",
+      "xp-boosts": "XP boosts",
+      "auto-pin-urns": "Auto-pin quests",
+      "auto-update-quests": "Auto update daily quests",
+      "auto-daily-reroll": "Auto daily reroll",
+      "daily-quests": "Daily quests",
+      "auto-llamas": "Auto-llamas",
+      "recycled-rewards": "Recycled rewards"
+    },
+    "auto-kick-status": {
+      "issue": "Issue",
+      "active": "Active"
+    }
+  },
+  "account-management": {
+    "title": "Account",
+    "options": {
+      "friends": "Friends",
+      "vbucks-information": "V-Bucks",
+      "gifts-information": "Gifts",
+      "profile": "Profile",
+      "history": "History",
+      "redeem-codes": "Redeem",
+      "epic-settings": "Epic settings"
+    }
+  },
+  "advanced-mode": {
+    "title": "Tools",
+    "options": {
+      "matchmaking-track": "Matchmaking",
+      "server-status": "Servers",
+      "world-info": "World info",
+      "islands": "Islands",
+      "game-settings": "Game settings"
+    }
+  },
+  "accounts": {
+    "title": "My accounts",
+    "options": {
+      "show-total-accounts": "Show total accounts",
+      "quick": "Quick login",
+      "auth": "Authorization code",
+      "exchange": "Exchange code",
+      "device": "Device auth",
+      "remove": "Remove"
+    }
+  },
+  "links": {
+    "discord": "Discord server",
+    "github": "View on GitHub",
+    "credits": "Credits"
+  },
+  "version": {
+    "release": "Release v{{version}}",
+    "all-releases": "All releases"
+  },
+  "missions": "Missions",
+  "outpost": "Outpost",
+  "br-locker": "BR locker",
+  "sprites": "Sprites",
+  "library": "Library",
+  "presence": "Presence",
+  "lobby-hacks": "BR lobby hacks",
+  "eula": "EULA",
+  "add-account": "Add account",
+  "add-ons": "Add-ons",
+  "toggle-pane": "Toggle navigation pane",
+  "more": "More",
+  "manage-accounts": "Manage accounts",
+  "account-scope": "In scope",
+  "primary-account": "Primary account",
+  "search-accounts": "Search accounts",
+  "sign-in-expired": "Sign-in expired",
+  "sign-in-again": "Sign in again",
+  "all-accounts": "All eligible accounts",
+  "only-primary": "Only primary",
+  "open-missions": "Open missions",
+  "no-tools": "No available tools. Customize the menu or add an account.",
+  "your-accounts": "Your accounts",
+  "look-up-player": "Look up player",
+  "choose-account": "Choose an account",
+  "choose-loadout": "Choose a loadout",
+  "navigation": "Navigation",
+  "stw-and-automations": "Save the World & automations",
+  "service-accounts_one": "{{count}} account configured",
+  "service-accounts_other": "{{count}} accounts configured",
+  "needs-account": "Add an account to use this",
+  "actions": "Actions",
+  "hidden": "Hidden",
+  "active": "Active",
+  "history": "History",
+  "account-attention": "Account authentication needs attention"
+}

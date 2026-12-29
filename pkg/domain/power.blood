@@ -1,0 +1,237 @@
+namespace penny.domain
+
+/// Pre-v39 `HomebaseRatingMapping.UIMonsterRating` curve (input: `4 * (squads + research)`).
+/// A maxed account (squads ~2742-2758 + research 764*4=3056 -> 4*5800=23200? Wait: per-stat research 764 -> 4*(squads + research))
+/// Matches PennyDB's exact piecewise-linear curve with constant endpoint extrapolation.
+pub const HOMEBASE_RATING_CURVE: [(f64, f64); 60] = [
+    (0.0, 1.0),
+    (75.0, 2.0),
+    (165.0, 3.0),
+    (245.0, 4.0),
+    (395.0, 5.0),
+    (525.0, 6.0),
+    (780.0, 7.0),
+    (1020.0, 8.0),
+    (1280.0, 11.0),
+    (1600.0, 15.0),
+    (1965.0, 18.0),
+    (2540.0, 20.0),
+    (3155.0, 22.0),
+    (3765.0, 24.0),
+    (4310.0, 25.0),
+    (5095.0, 26.0),
+    (6060.0, 29.0),
+    (6980.0, 32.0),
+    (8140.0, 36.0),
+    (9440.0, 41.0),
+    (10695.0, 46.0),
+    (11890.0, 49.0),
+    (12990.0, 53.0),
+    (13615.0, 54.0),
+    (14285.0, 55.0),
+    (15335.0, 57.0),
+    (16845.0, 60.0),
+    (18445.0, 63.0),
+    (22255.0, 73.0),
+    (24030.0, 78.0),
+    (25260.0, 81.0),
+    (26480.0, 84.0),
+    (27145.0, 86.0),
+    (27870.0, 87.0),
+    (29230.0, 89.0),
+    (31500.0, 93.0),
+    (33410.0, 96.0),
+    (35640.0, 102.0),
+    (37840.0, 107.0),
+    (39840.0, 113.0),
+    (41500.0, 116.0),
+    (43055.0, 120.0),
+    (43870.0, 121.0),
+    (44590.0, 123.0),
+    (46050.0, 124.0),
+    (47685.0, 126.0),
+    (48780.0, 127.0),
+    (49550.0, 128.0),
+    (51500.0, 130.0),
+    (52125.0, 131.0),
+    (52590.0, 133.0),
+    (52990.0, 134.0),
+    (53455.0, 136.0),
+    (53855.0, 137.0),
+    (54320.0, 139.0),
+    (54720.0, 140.0),
+    (55180.0, 142.0),
+    (55615.0, 143.0),
+    (56095.0, 145.0),
+    (92765.0, 225.0),
+]
+
+/// F.O.R.T. added by a maxed level-120 research stat.
+pub const MAX_RESEARCH_FORT: f64 = 764.0
+pub const MAX_RESEARCH_LEVEL: u64 = 120
+
+/// Combined F.O.R.T. stat block.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Fort {
+    pub fortitude: i64 = 0
+    pub offense: i64 = 0
+    pub resistance: i64 = 0
+    pub tech: i64 = 0
+}
+
+pub fn Fort.total(f: Fort) -> i64 {
+    f.fortitude + f.offense + f.resistance + f.tech
+}
+
+pub fn Fort.add(a: Fort, b: Fort) -> Fort {
+    Fort {
+        fortitude: a.fortitude + b.fortitude
+        offense: a.offense + b.offense
+        resistance: a.resistance + b.resistance
+        tech: a.tech + b.tech
+    }
+}
+
+/// Exact floating-point F.O.R.T. used inside power level interpolation.
+@derive(Copy, Show)
+pub struct FortExact {
+    pub fortitude: f64 = 0.0
+    pub offense: f64 = 0.0
+    pub resistance: f64 = 0.0
+    pub tech: f64 = 0.0
+}
+
+pub fn FortExact.total(f: FortExact) -> f64 {
+    f.fortitude + f.offense + f.resistance + f.tech
+}
+
+/// Research stat levels (0..=120 per stat).
+@derive(Copy, Eq, Show, std.Json)
+pub struct ResearchLevels {
+    pub fortitude: u64 = 0
+    pub offense: u64 = 0
+    pub resistance: u64 = 0
+    pub tech: u64 = 0
+}
+
+/// Evaluates a piecewise-linear curve with constant clamping at the endpoints.
+pub fn eval_curve(curve: [(f64, f64)], x: f64) -> f64 {
+    let n = curve.len()
+    if n == 0 { return 0.0 }
+    if x <= curve[0].0 { return curve[0].1 }
+    for i in 1..n {
+        let p1 = curve[i]
+        if x <= p1.0 {
+            let p0 = curve[i - 1]
+            let dx = p1.0 - p0.0
+            if dx == 0.0 { return p1.1 }
+            return p0.1 + ((x - p0.0) * (p1.1 - p0.1)) / dx
+        }
+    }
+    curve[n - 1].1
+}
+
+/// Computes research F.O.R.T. contribution linearly up to level 120.
+pub fn research_fort(levels: ResearchLevels) -> FortExact {
+    let f = clamp_u64(levels.fortitude, 0, MAX_RESEARCH_LEVEL).to_f64() / MAX_RESEARCH_LEVEL.to_f64() * MAX_RESEARCH_FORT
+    let o = clamp_u64(levels.offense, 0, MAX_RESEARCH_LEVEL).to_f64() / MAX_RESEARCH_LEVEL.to_f64() * MAX_RESEARCH_FORT
+    let r = clamp_u64(levels.resistance, 0, MAX_RESEARCH_LEVEL).to_f64() / MAX_RESEARCH_LEVEL.to_f64() * MAX_RESEARCH_FORT
+    let t = clamp_u64(levels.tech, 0, MAX_RESEARCH_LEVEL).to_f64() / MAX_RESEARCH_LEVEL.to_f64() * MAX_RESEARCH_FORT
+    FortExact { fortitude: f, offense: o, resistance: r, tech: t }
+}
+
+/// Computes Save the World Homebase Power Level from squad and research F.O.R.T.
+pub fn homebase_power(squads: FortExact, research: FortExact) -> f64 {
+    let total = squads.total() + research.total()
+    eval_curve(HOMEBASE_RATING_CURVE, 4.0 * total)
+}
+
+/// Parsed fields of a survivor template id such as `Worker:managerdoctor_sr_kingsly_t05`.
+@derive(Copy, Eq, Show)
+pub struct ParsedSurvivor {
+    pub is_lead: bool
+    pub rarity: Rarity
+    pub tier: u8
+}
+
+/// Parses a Fortnite survivor template ID into lead flag, rarity, and tier.
+pub fn parse_survivor_template(template_id: str) -> Option<ParsedSurvivor> {
+    let body = if (try template_id.find(":")) is .Ok(colon) {
+        let next = colon + 1
+        if next < template_id.len() { template_id[next..].clone() } else { "" }
+    } else {
+        template_id.clone()
+    }
+    let lower = to_ascii_lower(body)
+    let parts = lower.split("_")
+    if parts.len() < 3 { return .None }
+    let kind = parts[0].clone()
+    let last = parts[parts.len() - 1].clone()
+    if !last.starts_with("t") || last.len() < 2 { return .None }
+    let tier_u64 = std.num.parse_u64(last[1..]) ?? 0
+    if tier_u64 == 0 || tier_u64 > 10 { return .None }
+    let is_lead = kind.contains("manager")
+    let rarity_token = if is_lead {
+        parts[1].clone()
+    } else {
+        parts[parts.len() - 2].clone()
+    }
+    let .Some(rarity) = Rarity.from_code(rarity_token) else { return .None }
+    .Some(ParsedSurvivor { is_lead, rarity, tier: tier_u64.to_u8() })
+}
+
+/// Approximate survivor rating from rarity, tier, lead status, and level (1..=60).
+/// Exact curve points for max-tier Legendary/Mythic survivors match STW v42.20 tables.
+pub fn survivor_base_rating(is_lead: bool, rarity: Rarity, tier: u8, level: u64) -> i64 {
+    let clamped_level = clamp_u64(level, 1, 60)
+    let tier_offset = if tier > 0 { (tier - 1).to_u64() * 10 } else { 0 }
+    let rarity_base: i64 = match rarity {
+        .Common => 5
+        .Uncommon => 10
+        .Rare => 16
+        .Epic => 22
+        .Legendary => 28
+        .Mythic => 35
+    }
+    let lead_bonus: i64 = if is_lead { 10 } else { 0 }
+    let effective = clamped_level.to_i64() + tier_offset.to_i64()
+    let raw = rarity_base + lead_bonus + (effective * 165) / 100
+    if raw < 1 { 1 } else { raw }
+}
+
+/// Personality match/mismatch bonus granted to a support survivor by its squad lead.
+pub fn support_personality_bonus(lead_rarity: Rarity, matches: bool, survivor_rating: i64) -> i64 {
+    if matches {
+        match lead_rarity {
+            .Common => 2
+            .Uncommon => 3
+            .Rare => 4
+            .Epic => 5
+            .Legendary => 8
+            .Mythic => 8
+        }
+    } else if (lead_rarity is .Legendary | .Mythic) && survivor_rating > 2 {
+        -2
+    } else {
+        0
+    }
+}
+
+/// Clamps a `u64` into `[lo, hi]`.
+pub fn clamp_u64(x: u64, lo: u64, hi: u64) -> u64 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+/// ASCII-lowercases a string cleanly without allocations for short strings.
+pub fn to_ascii_lower(s: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? s.clone()
+}

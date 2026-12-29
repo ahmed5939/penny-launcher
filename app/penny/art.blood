@@ -1,0 +1,550 @@
+namespace penny
+
+/// Every game picture currently on the GPU, keyed by its path under `assets/`.
+/// A path that failed to load is remembered as missing so it is not retried every frame.
+pub struct ArtBook {
+    pub images: Map<str, penny.kit.Pic> = Map.new()
+    pub missing: Set<str> = Set.new()
+    /// Being prepared by the background workers.
+    pub waiting: Set<str> = Set.new()
+}
+
+/// How a picture is prepared before upload. The renderer has no mipmaps, so small art is
+/// resampled close to the size it is shown at.
+@derive(Copy, Eq)
+pub enum ArtFit {
+    Original
+    /// A wide strip for a page header; `focus` is how far down the picture the subject sits, 0..100.
+    Strip { focus: u32 }
+    /// A short, wide crop for a card across the page.
+    Banner
+    Square { px: u32 }
+    Icon { px: u32 }
+}
+
+pub struct ArtRequest {
+    path: str
+    fit: ArtFit
+}
+
+/// Where the subject sits in each backdrop, so a wide crop keeps faces in frame.
+priv fn backdrop_focus(route: penny.domain.Route) -> u32 {
+    match route {
+        .Heroes => 24
+        .CommanderProfile => 28
+        .Survivors => 50
+        .Squads => 58
+        .Schematics | .SixthPerks | .Codex => 38
+        .AutoLlamas | .OpenLlamas | .Shop => 72
+        .BackpackStorage | .Vbucks | .Gifts | .RedeemCodes => 70
+        .Leaderboards => 15
+        .AccountHub => 12
+        .Locker | .Library => 30
+        .XpBoosts => 36
+        _ => 48
+    }
+}
+
+/// The key a backdrop is stored under: Home keeps the whole picture, other pages a strip of it.
+pub fn backdrop_key(route: penny.domain.Route, theme: penny.domain.ThemeId) -> str {
+    let path = backdrop_path(route, theme)
+    if route is .Home { path } else { "$path#${backdrop_focus(route)}" }
+}
+
+/// The picture at `path`, or an empty id that draws nothing while it is still loading.
+pub fn ArtBook.image(book: ArtBook, path: str) -> penny.kit.Pic {
+    if book.images.get_cloned(path) is .Some(found) { found } else { penny.kit.Pic { id: ui.ImageId.none(), w: 16.0, h: 9.0 } }
+}
+
+/// Home's key art, by colour theme: the zone the theme is named after.
+pub fn home_art_path(theme: penny.domain.ThemeId) -> str {
+    match theme {
+        .Penny => "images/backdrops/key-storm-warning.webp"
+        .Stonewood => "images/backdrops/stonewood-camp.webp"
+        .Plankerton => "images/backdrops/plankerton-grove.webp"
+        .CannyValley => "images/backdrops/key-route-99.webp"
+        .TwinePeaks => "images/backdrops/key-storm-king.webp"
+        .Ventures => "images/backdrops/season-frozen-fjords.webp"
+    }
+}
+
+/// The key art behind each screen: the thing the page manages, as it looks in the game.
+pub fn backdrop_path(route: penny.domain.Route, theme: penny.domain.ThemeId) -> str {
+    let name = match route {
+        .Home => return home_art_path(theme)
+        .Missions | .AlertsDone | .MissionWatcher => "storm-mission"
+        .Expeditions => "harbor"
+        .Outpost => "homebase-night"
+        .Heroes => "hero-lineup"
+        .CommanderProfile => "key-cloaked-star"
+        .Survivors => "survivor-crowd"
+        .Squads => "squad-leads"
+        .Defenders => "defense-fort"
+        .Loadouts => "command-center"
+        .Schematics => "key-horde-bash"
+        .BackpackStorage | .Vbucks | .Gifts | .RedeemCodes => "vault"
+        .CollectionBook => "vault"
+        .TerminalCodes => "lab"
+        .RareItemFinder => "canny-beams"
+        .SixthPerks | .Codex => "key-horde-fight"
+        .AutoLlamas | .OpenLlamas | .Shop => "llama"
+        .RewardsLedger => "industrial-yard"
+        .DailyQuests | .QuestPins | .Quests => "ray-lab"
+        .Ventures => "season-flannel-falls"
+        .Timeline => "season-frozen-fjords"
+        .XpBoosts => "husk-horde"
+        .Leaderboards => "key-storm-king"
+        .WorldInfo => "canny-storm"
+        .Islands => "season-scurvy-shoals"
+        .Matchmaking => "twine-blast"
+        .Friends | .Presence => "lobby-winter"
+        .Locker => "key-jess"
+        .Relics => "tropical-temple"
+        .Library => "key-storm-warning"
+        .AccountHub => "key-storm-king"
+        .AccountHistory | .EpicSettings | .Eula | .AddAccount | .RemoveAccount => "homebase-night"
+        .ServerStatus | .GameSettings => "lab"
+        .Addons | .Settings | .FileTweaks | .Credits => "storm"
+    }
+    "images/backdrops/$name.webp"
+}
+
+/// Zone art on a mission poster.
+pub fn zone_art_path(m: penny.domain.MissionAlert) -> str {
+    match m.zone {
+        .Stonewood => "images/zones/stonewood.webp"
+        .Plankerton => "images/zones/plankerton.webp"
+        .CannyValley => "images/zones/canny-valley.webp"
+        .TwinePeaks => if m.power_level >= 160 { "images/backdrops/key-storm-king.webp" } else { "images/backdrops/storm-mission.webp" }
+        .Ventures => "images/backdrops/season-flannel-falls.webp"
+    }
+}
+
+/// The game's own map icon for a mission type.
+pub fn mission_icon_path(m: penny.domain.MissionAlert) -> str {
+    let name = match m.mission_type {
+        "Ride the Lightning" => "rtl"
+        "Retrieve the Data" => "rtd"
+        "Repair the Shelter" => "rts"
+        "Evacuate the Shelter" => "ets"
+        "Deliver the Bomb" => "dtb"
+        "Destroy the Encampments" => "dte"
+        "Rescue the Survivors" => "rescue"
+        "Resupply" => "resupply"
+        "Refuel the Homebase" => "refuel"
+        "Eliminate and Collect" => "eac"
+        "Launch the Rocket" => "rocket"
+        "Build the Radar Grid" => "radar"
+        "Survive the Night" => "stn"
+        "Storm Shield Defense" => "storm-shield"
+        "Trap the Storm" => "tts"
+        "Hunt the Titan" => "htm"
+        "Hit the Road" => "htr"
+        "Protect the Presents" => "ptp"
+        "Storm King" => "mini-boss"
+        "Fight Category 2 Storm" => "atlas-c2"
+        "Fight Category 3 Storm" => "atlas-c3"
+        "Fight Category 4 Storm" => "atlas-c4"
+        "Fight the Storm" => "atlas"
+        _ => "quest"
+    }
+    "images/world/$name.png"
+}
+
+/// Item art for a mission's headline reward.
+pub fn reward_art_path(m: penny.domain.MissionAlert) -> str {
+    if m.vbucks > 0 { return "images/resources/currency_mtxswap.png" }
+    let .Some(r) = m.rewards.get_view(0) else { return "images/resources/voucher_cardpack_bronze.png" }
+    let id = penny.domain.to_ascii_lower(r.item_id)
+    if id.contains("reagent_alteration_upgrade_sr") { return "images/resources/reagent_alteration_upgrade_sr.png" }
+    if id.contains("reagent_alteration_upgrade_vr") { return "images/resources/reagent_alteration_upgrade_vr.png" }
+    if id.contains("managerdoctor") { return "images/survivors/unique-leads/managerdoctor_sr_treky.png" }
+    if id.contains("manager") { return "images/resources/voucher_generic_manager_sr.png" }
+    if id.contains("worker") { return "images/survivors/worker_karolina_ur.png" }
+    if id.contains("heroxp") { return "images/resources/heroxp.png" }
+    if id.contains("schematicxp") { return "images/resources/schematicxp.png" }
+    if id.contains("hero") { return "images/resources/voucher_generic_hero_sr.png" }
+    if id.contains("schematic") { return "images/resources/voucher_generic_schematic_sr.png" }
+    "images/resources/voucher_cardpack_bronze.png"
+}
+
+pub const ART_PENNY: str = "brand/penny.png"
+pub const ART_PENNY_HEAD: str = "brand/penny-head.png"
+pub const ART_DAILY: str = "images/resources/specialcurrency_daily.png"
+pub const ART_VBUCKS: str = "images/resources/currency_mtxswap.png"
+
+/// Everything the current screen shows, most important first.
+priv fn wanted_art(s: AppState) -> Vec<ArtRequest> {
+    let want: Vec<ArtRequest> = [
+        ArtRequest {
+            path: backdrop_key(s.route, s.settings.theme)
+            fit: if s.route is .Home { .Original } else { .Strip { focus: backdrop_focus(s.route) } }
+        },
+        ArtRequest { path: "brand/penny-head.png", fit: .Icon { px: 64 } },
+    ]
+    if (s.route is .Home) || (s.route is .Missions) || (s.route is .AlertsDone) || (s.route is .CommanderProfile) {
+        want.push(ArtRequest { path: commander_art_path(s), fit: .Original })
+        want.push(ArtRequest { path: "images/resources/specialcurrency_daily.png", fit: .Icon { px: 96 } })
+        want.push(ArtRequest { path: "images/resources/currency_mtxswap.png", fit: .Icon { px: 144 } })
+        for m in s.alerts {
+            want.push(ArtRequest { path: "${zone_art_path(m)}#sq", fit: .Square { px: 640 } })
+            want.push(ArtRequest { path: mission_icon_path(m), fit: .Icon { px: 64 } })
+            want.push(ArtRequest { path: reward_art_path(m), fit: .Icon { px: 144 } })
+        }
+    }
+    if s.route is .Settings {
+        for th in penny.domain.ThemeId.all() {
+            want.push(ArtRequest { path: "${home_art_path(th)}#swatch", fit: .Icon { px: 480 } })
+        }
+    }
+    want_item_art(s, mut want)
+    if s.route is .Squads {
+        for sv in s.survivors { want.push(ArtRequest { path: survivor_art_path(sv.template_id), fit: .Original }) }
+        for sq in penny.domain.SquadId.all() {
+            want.push(ArtRequest { path: squad_lead_path(sq), fit: .Original })
+            want.push(ArtRequest { path: squad_badge_path(sq), fit: .Icon { px: 72 } })
+        }
+    }
+    want
+}
+
+/// Pictures for the item screens: only what the visible page shows.
+priv fn want_item_art(s: AppState, mut want: Vec<ArtRequest>) {
+    match s.route {
+        .Heroes | .Schematics | .BackpackStorage | .Defenders => {
+            for it in s.items { want.push(ArtRequest { path: item_art_path(it.template_id, it.name), fit: .Icon { px: 260 } }) }
+        }
+        .Survivors => {
+            for sv in s.survivors { want.push(ArtRequest { path: survivor_art_path(sv.template_id), fit: .Original }) }
+        }
+        .Codex => {
+            let hits = codex_matches(s)
+            let (start, end, _) = penny.domain.paginate_bounds(hits.len(), s.codex_page, CODEX_PAGE)
+            for i in start..end {
+                want.push(ArtRequest { path: item_art_path(hits[i].template_id, hits[i].name), fit: .Icon { px: 260 } })
+            }
+        }
+        .Relics => {
+            for rl in s.relics { want.push(ArtRequest { path: relic_art_path(rl.id, "base"), fit: .Icon { px: 260 } }) }
+        }
+        .TerminalCodes => {
+            for c in s.terminal_codes {
+                let path = terminal_art_path(s, c.title)
+                if !path.is_empty() { want.push(ArtRequest { path, fit: .Icon { px: 260 } }) }
+            }
+        }
+        .Quests | .DailyQuests | .QuestPins => {
+            want.push(ArtRequest { path: "images/resources/specialcurrency_daily.png", fit: .Icon { px: 104 } })
+            want.push(ArtRequest { path: "images/resources/currency_mtxswap.png", fit: .Icon { px: 144 } })
+        }
+        .Shop => for o in s.shop_offers { want.push(ArtRequest { path: reward_label_art(o.title), fit: .Icon { px: 260 } }) }
+        .OpenLlamas => for l in s.owned_llamas { want.push(ArtRequest { path: reward_label_art(l.name), fit: .Icon { px: 400 } }) }
+        .Expeditions => for e in s.expeditions { want.push(ArtRequest { path: reward_label_art(e.reward_type), fit: .Icon { px: 104 } }) }
+        .RewardsLedger => for e in s.rewards_ledger { want.push(ArtRequest { path: reward_label_art(e.item_name), fit: .Icon { px: 104 } }) }
+        .AccountHistory => for e in s.history { want.push(ArtRequest { path: reward_label_art(e.reward_summary), fit: .Icon { px: 104 } }) }
+        .Vbucks => want.push(ArtRequest { path: "images/resources/currency_mtxswap.png", fit: .Icon { px: 144 } })
+        .CollectionBook => {
+            for (lvl, label) in s.collection_book_rewards {
+                if lvl > s.collection_book.level && lvl <= s.collection_book.level + 8 {
+                    want.push(ArtRequest { path: reward_label_art(label), fit: .Icon { px: 104 } })
+                }
+            }
+        }
+        .Timeline => for e in s.timeline { want.push(ArtRequest { path: "${timeline_art_path(e)}#banner", fit: .Banner }) }
+        _ => {}
+    }
+}
+
+/// Item art from a template id. Items whose render does not ship fall back to their class badge.
+pub fn item_art_path(template_id: str, name: str) -> str {
+    let id = penny.domain.to_ascii_lower(template_id)
+    let bare = after_colon(id)
+    if id.starts_with("trap:") { return "images/traps/$bare.png" }
+    if id.starts_with("accountresource:") { return "images/resources/$bare.png" }
+    if id.starts_with("ingredient:") { return "images/ingredients/$bare.png" }
+    if id.starts_with("hero:") {
+        if bare.contains("penny") { return ART_PENNY }
+        let class = if bare.contains("constructor") || bare.contains("base") { "constructor" } else if bare.contains("ninja") { "ninja" } else if bare.contains("outlander") { "outlander" } else { "soldier" }
+        return "images/badges/heroes-$class.png"
+    }
+    let words = "$bare ${penny.domain.to_ascii_lower(name)}"
+    if id.starts_with("defender:") {
+        for class in ["assault", "sniper", "shotgun", "pistol", "melee"] {
+            if words.contains(class) { return "images/badges/defenders-${class}_class.png" }
+        }
+        return "images/resources/voucher_generic_defender_sr.png"
+    }
+    if words.contains("brightcore") { return "images/ingredients/ore_brightcore.png" }
+    if words.contains("ceiling electric field") { return "images/traps/ceiling_electric_aoe.png" }
+    for side in ["ceiling", "floor", "wall"] {
+        if words.contains(side) { return "images/badges/traps-${side}_trap.png" }
+    }
+    for class in ["assault", "sniper", "shotgun", "pistol", "smg", "launcher", "axe", "sword", "spear", "scythe", "club"] {
+        if words.contains(class) { return "images/badges/weapons-${class}_class.png" }
+    }
+    "images/resources/voucher_generic_ranged.png"
+}
+
+/// The commander's picture: their own render when one ships, else their class icon.
+pub fn commander_art_path(s: AppState) -> str {
+    for it in s.items {
+        if (it.kind is .Hero) && it.name == s.commander.active_hero_name { return item_art_path(it.template_id, it.name) }
+    }
+    if s.commander.active_hero_name.contains("Penny") { ART_PENNY } else { "images/badges/heroes-soldier.png" }
+}
+
+/// A survivor's own portrait for the ones that have one, or the game's survivor icon.
+pub fn survivor_art_path(template_id: str) -> str {
+    let bare = after_colon(penny.domain.to_ascii_lower(template_id))
+    let stem = std.text.split(bare, "_t0")[0].clone()
+    let parts = std.text.split(stem, "_")
+    if stem.starts_with("manager") {
+        // Named leads look like `managerdoctor_sr_treky`; the rest are generic.
+        return if parts.len() == 3 && parts[1] == "sr" { "images/survivors/unique-leads/$stem.png" } else { "images/resources/voucher_generic_manager.png" }
+    }
+    if stem == "worker_joel_ur" || stem == "worker_karolina_ur" { return "images/survivors/$stem.png" }
+    "images/badges/squads-survivor.png"
+}
+
+pub fn relic_art_path(family: str, variant: str) -> str {
+    "images/sprites/${penny.domain.to_ascii_lower(family)}_$variant.webp"
+}
+
+/// The sprite a terminal code gives, or empty when it gives something else.
+pub fn terminal_art_path(s: AppState, title: str) -> str {
+    let words = penny.domain.to_ascii_lower(title)
+    if !words.contains("sprite") || words.contains("dust") { return "" }
+    let variant = if words.contains("cheat master") { "cheatmaster" } else if words.contains("gold") { "gold" } else { "base" }
+    for rl in s.relics {
+        if words.contains(penny.domain.to_ascii_lower(rl.name)) { return relic_art_path(rl.id, variant) }
+    }
+    ""
+}
+
+/// Season or event key art for a timeline entry.
+pub fn timeline_art_path(e: penny.domain.TimelineEvent) -> str {
+    let words = penny.domain.to_ascii_lower(e.title)
+    let name = if words.contains("flannel") {
+        "season-flannel-falls"
+    } else if words.contains("frostnite") {
+        "event-frostnite"
+    } else if words.contains("fjords") {
+        "season-frozen-fjords"
+    } else if words.contains("hexsylvania") {
+        "season-hexsylvania"
+    } else if words.contains("scurvy") {
+        "season-scurvy-shoals"
+    } else if words.contains("badlands") {
+        "season-blasted-badlands"
+    } else if words.contains("meadows") {
+        "season-mild-meadows"
+    } else if words.contains("dungeon") {
+        "event-dungeons-labyrinth"
+    } else if words.contains("hit the road") {
+        "event-hit-the-road"
+    } else {
+        "command-center"
+    }
+    "images/backdrops/$name.webp"
+}
+
+/// Item art for a reward known only by its name.
+pub fn reward_label_art(label: str) -> str {
+    let w = penny.domain.to_ascii_lower(label)
+    let tier = if w.contains("legendary") || w.contains("mythic") { "sr" } else if w.contains("epic") { "vr" } else if w.contains("rare") { "r" } else if w.contains("uncommon") { "uc" } else { "sr" }
+    let name = if w.contains("v-buck") {
+        "currency_mtxswap"
+    } else if w.contains("mini reward") {
+        "voucher_basicpack"
+    } else if w.contains("llama") {
+        "voucher_cardpack_bronze"
+    } else if w.contains("x-ray") {
+        "currency_xrayllama"
+    } else if w.contains("re-perk") {
+        "reagent_alteration_generic"
+    } else if w.contains("perk-up") {
+        "reagent_alteration_upgrade_$tier"
+    } else if w.contains("flux") {
+        "reagent_evolverarity_${if tier == "uc" { "r" } else { tier }}"
+    } else if w.contains("gold") {
+        "eventcurrency_scaling"
+    } else if w.contains("lead") {
+        "voucher_generic_manager_$tier"
+    } else if w.contains("defender") {
+        "voucher_generic_defender_$tier"
+    } else if w.contains("trap") {
+        "voucher_generic_trap_$tier"
+    } else if w.contains("schematic") || w.contains("weapon") || w.contains("supplies") {
+        "voucher_generic_schematic_$tier"
+    } else if w.contains("survivor") || w.contains("person") || w.contains("people") {
+        "voucher_generic_worker_$tier"
+    } else if w.contains("hero") || w.contains("soldier") || w.contains("ninja") || w.contains("outlander") || w.contains("constructor") {
+        "voucher_generic_hero_$tier"
+    } else {
+        "voucher_cardpack_bronze"
+    }
+    "images/resources/$name.png"
+}
+
+/// A lead who does the job each squad wants.
+pub fn squad_lead_path(sq: penny.domain.SquadId) -> str {
+    let name = match sq {
+        .EmtSquad => "managerdoctor_sr_noctor"
+        .TrainingTeam => "managertrainer_sr_raider"
+        .FireTeamAlpha => "managersoldier_sr_ramsie"
+        .CloseAssaultSquad => "managermartialartist_sr_tiger"
+        .Gadgeteers => "managergadgeteer_sr_fixer"
+        .ScoutingParty => "managerexplorer_sr_birdie"
+        .CorpsOfEngineering => "managerengineer_sr_maths"
+        .TheThinkTank => "managerinventor_sr_rad"
+    }
+    "images/survivors/unique-leads/$name.png"
+}
+
+pub fn squad_badge_path(sq: penny.domain.SquadId) -> str {
+    let name = match sq {
+        .EmtSquad => "emt"
+        .TrainingTeam => "training_team"
+        .FireTeamAlpha => "fire_team_alpha"
+        .CloseAssaultSquad => "close_assault"
+        .Gadgeteers => "gadgeteers"
+        .ScoutingParty => "scouting_party"
+        .CorpsOfEngineering => "engineering"
+        .TheThinkTank => "think_tank"
+    }
+    "images/badges/squads-${name}_squad.png"
+}
+
+/// Keeps `w` by `h` pixels starting at (`left`, `top`).
+priv fn crop(src: image.Image, left: u32, top: u32, w: u32, h: u32) -> image.Image {
+    let x0 = left.to_u64()
+    let y0 = top.to_u64()
+    let stride = src.w.to_u64() * 4
+    let row = w.to_u64() * 4
+    let out = std.bytes.Bytes.with_capacity(row * h.to_u64())
+    for y in 0..h.to_u64() {
+        let at = (y0 + y) * stride + x0 * 4
+        out.push_bytes(src.pixels[at..at + row])
+    }
+    image.Image { w, h, pixels: out.into_vec() }
+}
+
+priv fn prepare_art(bytes: [u8], fit: ArtFit) -> image.Image fails { image.Error } {
+    let src = image.decode(bytes, image.Caps.default())?
+    match fit {
+        .Original => move src
+        .Strip { focus } => {
+            let h = src.w * 10 / 27
+            if h >= src.h { return move src }
+            crop(src, 0, (src.h - h) * focus / 100, src.w, h)
+        }
+        .Banner => {
+            let h = src.w / 4
+            crop(src, 0, (src.h - h) / 2, src.w, h)
+        }
+        .Square { px } => {
+            let side = if src.w < src.h { src.w } else { src.h }
+            let sq = crop(src, (src.w - side) / 2, (src.h - side) / 2, side, side)
+            if sq.w <= px { move sq } else { image.resample(sq, px, px, .Bilinear)? }
+        }
+        .Icon { px } => {
+            let long = if src.w > src.h { src.w } else { src.h }
+            if long <= px { return move src }
+            let w = std.num.max<u32>(src.w * px / long, 1)
+            let h = std.num.max<u32>(src.h * px / long, 1)
+            image.resample(src, w, h, .Lanczos)?
+        }
+    }
+}
+
+/// A picture for the background workers to read and prepare.
+pub struct ArtJob {
+    root: str
+    request: ArtRequest
+}
+
+/// A prepared picture, or none when its file is missing or broken.
+pub struct ReadyArt {
+    path: str
+    pic: Option<image.Image>
+}
+
+/// Reads and prepares pictures until the queue closes, off the window's thread.
+pub fn run_art_worker(jobs: std.sync.Channel<ArtJob>, ready: std.sync.Channel<ReadyArt>) needs { std.sys.Fs } {
+    loop {
+        match try jobs.recv() {
+            .Ok(job) => {
+                let file = std.text.split(job.request.path, "#")[0].clone()
+                let pic: Option<image.Image> = .None
+                if (try std.sys.Fs.read(std.path.join(job.root, file))) is .Ok(bytes) {
+                    if (try prepare_art(bytes, job.request.fit)) is .Ok(done) { pic = .Some(move done) }
+                }
+                let _ = ready.try_send(ReadyArt { path: job.request.path.clone(), pic: move pic })
+            }
+            .Err(_) => return
+        }
+    }
+}
+
+/// Asks the workers for every picture the current screen needs and does not have yet.
+priv fn request_art(mut s: AppState, jobs: std.sync.Channel<ArtJob>, want: Vec<ArtRequest>) {
+    for req in want {
+        if s.art.images.contains(req.path) || s.art.missing.contains(req.path) || s.art.waiting.contains(req.path) { continue }
+        if jobs.try_send(ArtJob { root: s.assets_root.clone(), request: req.clone() }).is_ok() { s.art.waiting.insert(req.path.clone()) }
+    }
+}
+
+/// Uploads the pictures that are ready and asks for the ones the screen now needs. Returns true
+/// when a picture arrived, so the window can be drawn again.
+pub fn load_art(
+    mut s: AppState,
+    mut win: ui.Window,
+    jobs: std.sync.Channel<ArtJob>,
+    ready: std.sync.Channel<ReadyArt>,
+) -> bool needs { ui.WindowHost } {
+    let changed = false
+    while ready.try_recv() is .Ok(done) {
+        s.art.waiting.remove(done.path)
+        let id = if done.pic is .Some(pic) { win.upload_image(pic.pixels, pic.w.to_u64(), pic.h.to_u64()) } else { ui.ImageId.none() }
+        if id.is_none() {
+            s.art.missing.insert(done.path.clone())
+        } else if done.pic is .Some(pic) {
+            s.art.images.insert(done.path.clone(), penny.kit.Pic { id, w: pic.w.to_f32(), h: pic.h.to_f32() })
+            changed = true
+        }
+    }
+    if changed { s.revision += 1 }
+    if s.art_revision != s.revision {
+        s.art_revision = s.revision
+        let want = wanted_art(s)
+        drop_unused_art(mut s, mut win, want)
+        request_art(mut s, jobs, want)
+    }
+    changed
+}
+
+/// Texture memory kept before pictures the current screen does not use are freed.
+const ART_BUDGET_BYTES: f32 = 100_000_000.0
+/// The renderer holds 256 pictures; stay well under it.
+const ART_BUDGET_COUNT: u64 = 150
+
+priv fn drop_unused_art(mut s: AppState, mut win: ui.Window, want: Vec<ArtRequest>) needs { ui.WindowHost } {
+    let bytes: f32 = 0.0
+    for pic in s.art.images.values_view() { bytes += pic.w * pic.h * 4.0 }
+    if bytes < ART_BUDGET_BYTES && s.art.images.len() < ART_BUDGET_COUNT { return }
+    let needed: Set<str> = Set.new()
+    for req in want { needed.insert(req.path.clone()) }
+    let stale: Vec<str> = []
+    for key in s.art.images.keys_view() {
+        if !needed.contains(key) { stale.push(key.clone()) }
+    }
+    for key in stale {
+        win.release_image(s.art.image(key).id)
+        s.art.images.remove(key)
+    }
+}
+
+priv fn after_colon(id: str) -> str {
+    let parts = std.text.split(id, ":")
+    parts[parts.len() - 1].clone()
+}

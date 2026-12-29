@@ -1,0 +1,280 @@
+namespace penny
+
+priv fn read_cli_text(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        .Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("penny: could not read '$path'")
+            .None
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("penny: file '$path' is not valid UTF-8")
+            .None
+        }
+    }
+}
+
+priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let cmd = args[0].clone()
+    match cmd {
+        "--version" | "version" => {
+            std.sys.Stdio.write_out("${penny.domain.APP_NAME} v${penny.domain.APP_VERSION} (Blood Native)\n")?
+            0
+        }
+        "routes" => {
+            for item in penny.domain.NAV_ITEMS {
+                std.sys.Stdio.write_out("${item.area.label()} :: ${item.title} — ${item.subtitle}\n")?
+            }
+            for item in penny.domain.EXTRA_NAV_ITEMS {
+                std.sys.Stdio.write_out("${item.area.label()} :: ${item.title} — ${item.subtitle}\n")?
+            }
+            0
+        }
+        "power" => {
+            let fort = if args.len() > 1 { std.num.parse_u64(args[1]) ?? 2745 } else { 2745 }
+            let research = penny.domain.research_fort(penny.domain.ResearchLevels { fortitude: 120, offense: 120, resistance: 120, tech: 120 })
+            let squads = penny.domain.FortExact { fortitude: fort.to_f64(), offense: fort.to_f64(), resistance: fort.to_f64(), tech: fort.to_f64() }
+            let pl = penny.domain.homebase_power(squads, research)
+            std.sys.Stdio.write_out("Estimated Homebase Power: PL ${pl.to_u64()}\n")?
+            0
+        }
+        "inspect" => {
+            // `penny inspect campaign|missions <file>`: reads a saved Epic answer the way a sync does.
+            if args.len() < 3 { return 2 }
+            let .Some(raw) = read_cli_text(args[2]) else { return 1 }
+            let line = if args[1] == "missions" {
+                match try penny.epic.parse_world_info(raw, load_item_catalog(locate_assets_root())) {
+                    .Ok(alerts) => {
+                        let sum = penny.domain.summarize_alerts(alerts)
+                        "${alerts.len()} alerts, ${sum.total_vbucks} V-Bucks, ${sum.mythic_leads} mythic leads, first: ${if alerts.get_view(0) is .Some(a) { "${a.mission_type} ${a.power_level} ${a.zone.label()}" } else { "none" }}"
+                    }
+                    .Err(e) => "failed: $e"
+                }
+            } else {
+                match try penny.epic.parse_campaign_profile("a", "Name", raw, load_item_catalog(locate_assets_root())) {
+                    .Ok(c) => "level ${c.commander.commander_level}, hero ${c.commander.active_hero_name}, items ${c.items.len()}, survivors ${c.survivors.len()}, loadouts ${c.loadouts.len()}, quests ${c.quests.len()} (${if c.quests.get_view(0) is .Some(q) { "${q.title} ${q.progress}/${q.target}" } else { "none" }}), first item ${if c.items.get_view(0) is .Some(it) { it.name.clone() } else { "none" }}, expeditions ${c.expeditions.len()}, llamas ${c.owned_llamas.len()}, research ${c.commander.research.fortitude}/${c.commander.research.offense}/${c.commander.research.resistance}/${c.commander.research.tech}, book ${c.commander.collection_book_level}"
+                    .Err(e) => "failed: $e"
+                }
+            }
+            std.sys.Stdio.write_out("$line\n")?
+            0
+        }
+        "catalogs" => {
+            let s = bootstrap_state()
+            std.sys.Stdio.write_out("Assets root: ${s.assets_root}\n")?
+            std.sys.Stdio.write_out("  Survivor curves:         ${s.survivor_curves.len()}\n")?
+            std.sys.Stdio.write_out("  Item names:              ${s.catalog_item_name_count}\n")?
+            std.sys.Stdio.write_out("  Legacy perks:            ${s.legacy_perks.len()}\n")?
+            std.sys.Stdio.write_out("  Current perks:           ${s.current_perks.len()}\n")?
+            std.sys.Stdio.write_out("  Terminal codes:          ${s.terminal_codes.len()}\n")?
+            std.sys.Stdio.write_out("  Relics:                  ${s.relics.len()}\n")?
+            std.sys.Stdio.write_out("  Codex entries:           ${s.codex.len()}\n")?
+            std.sys.Stdio.write_out("  Sixth perks:             ${s.sixth_perks.len()}\n")?
+            std.sys.Stdio.write_out("  Collection Book rewards: ${s.collection_book_rewards.len()}\n")?
+            0
+        }
+        "check-ini" => {
+            if args.len() < 2 {
+                std.sys.Stdio.eprintln("usage: penny check-ini <GameUserSettings.ini>")
+                return 2
+            }
+            let path = args[1].clone()
+            match try penny.platform.load_game_settings(path) {
+                .Ok(gs) => {
+                    let fps = if gs.frame_rate_limit == 0 { "Unlimited" } else { "${gs.frame_rate_limit} FPS" }
+                    let vsync = if gs.vsync { "On" } else { "Off" }
+                    std.sys.Stdio.write_out("GameUserSettings.ini ($path):\n")?
+                    std.sys.Stdio.write_out("  Resolution:   ${gs.resolution_x}x${gs.resolution_y} (${gs.resolution_quality}% 3D)\n")?
+                    std.sys.Stdio.write_out("  Display mode: ${gs.display_mode.label()}\n")?
+                    std.sys.Stdio.write_out("  Render mode:  ${gs.render_mode.label()}\n")?
+                    std.sys.Stdio.write_out("  FPS limit:    $fps\n")?
+                    std.sys.Stdio.write_out("  VSync:        $vsync\n")?
+                    0
+                }
+                .Err(err) => {
+                    std.sys.Stdio.eprintln("penny: ${err.describe()}")
+                    1
+                }
+            }
+        }
+        "status" => {
+            let report = if args.len() > 1 {
+                let path = args[1].clone()
+                let .Some(raw) = read_cli_text(path) else { return 1 }
+                match try penny.epic.parse_statuspage(raw, true) {
+                    .Ok(rep) => move rep
+                    .Err(err) => {
+                        std.sys.Stdio.eprintln("penny: ${err.describe()}")
+                        return 1
+                    }
+                }
+            } else {
+                AppState.initial().server_status
+            }
+            let ls = if report.lightswitch_up { "UP" } else { "DOWN" }
+            std.sys.Stdio.write_out("Epic Games Status: ${report.overall.label()} (Lightswitch: $ls)\n")?
+            std.sys.Stdio.write_out("Message: ${report.message}\n")?
+            std.sys.Stdio.write_out("Components (${report.components.len()}):\n")?
+            for comp in report.components {
+                std.sys.Stdio.write_out("  - ${comp.name}: ${comp.state.label()}\n")?
+            }
+            0
+        }
+        "--help" | "-h" | "help" => {
+            std.sys.Stdio.write_out("Penny v${penny.domain.APP_VERSION} — Native Blood Fortnite Save the World Launcher\n\nUsage:\n  penny                         Open the native GPU desktop window\n  penny --version               Print version\n  penny routes                  List all 53 native screens\n  penny power [FORT]            Estimate Homebase Power from per-stat squad F.O.R.T.\n  penny catalogs                Print loaded asset catalog counts\n  penny bring-over              Copy the accounts saved by the old Electron app\n  penny check-ini <file>        Inspect a Fortnite GameUserSettings.ini file\n  penny status [file]           Show Epic Games Statuspage & Lightswitch health\n")?
+            0
+        }
+        _ => {
+            std.sys.Stdio.eprintln("penny: unknown command '$cmd' (try `penny --help`)")
+            2
+        }
+    }
+}
+
+priv fn describe_shell(s: AppState, mut sh: ui.app.Shell<WinId, Msg>) {
+    sh.window_with(.Main, "Penny", ui.app.WindowSpec {
+        kind: .Standard {
+            initial_size: ui.Size { w: s.window_w, h: s.window_h }
+            min: .Some(ui.Size { w: 960.0, h: 640.0 })
+        }
+    })
+    sh.on_close(.Quit)
+    sh.on_change({ info => .WindowFocus(info.focused) })
+    if embers_moving(s) { sh.every("embers", std.time.millis(EMBER_STEP_MS.to_i64()), .DriftEmbers) }
+    // Pictures land within a few milliseconds of being asked for.
+    if !s.art.waiting.is_empty() { sh.every("art", std.time.millis(8), .CheckArt) }
+    // The worker answers on a queue; a short tick wakes the window while an answer is due.
+    if s.jobs_open > 0 { sh.every("inbox", std.time.millis(80), .CheckInbox) }
+    if s.sign_in is .WaitingForBrowser { login } {
+        sh.every("quick-login", std.time.millis(login.interval_secs.to_i64() * 1000), .CheckQuickLogin)
+    }
+    if s.overlay_open {
+        sh.window(.Overlay, "Penny Quest Overlay", 360.0, 260.0)
+        sh.on_close(.ToggleOverlay)
+    }
+}
+
+priv fn draw_window(win: WinId, s: AppState, mut v: ui.View<Msg>) {
+    match win {
+        .Main => draw_main(s, mut v)
+        .Overlay => draw_overlay(s, mut v)
+    }
+}
+
+/// Names Penny's item in the system keyring.
+pub const KEY_SLOT: str = "sign-in"
+
+/// The bundled Barlow faces. A missing file leaves its slot on the system sans.
+priv fn penny_fonts(assets_root: str) -> ui.app.FontSet {
+    let fonts = ui.app.FontSet.new()
+    fonts.add(penny.kit.FACE_REGULAR, "$assets_root/fonts/Barlow-Regular.ttf")
+    fonts.add(penny.kit.FACE_MEDIUM, "$assets_root/fonts/Barlow-Medium.ttf")
+    fonts.add(penny.kit.FACE_SEMIBOLD, "$assets_root/fonts/Barlow-SemiBold.ttf")
+    fonts.add(penny.kit.FACE_BOLD, "$assets_root/fonts/Barlow-Bold.ttf")
+    fonts.add(penny.kit.FACE_DISPLAY, "$assets_root/fonts/BarlowCondensed-ExtraBoldItalic.ttf")
+    fonts.add(penny.kit.FACE_FIGURE, "$assets_root/fonts/BarlowCondensed-SemiBold.ttf")
+    move fonts
+}
+
+/// Native GPU desktop entry point (multi-window Main + Quest Overlay, or CLI subcommands).
+pub fn main() -> u8 {
+    let words = provide { std.sys.Host } { std.os.args() }
+    if words.len() > 0 && words[0] == "doctor" {
+        // Its own keyring item, so a check never touches the key real sign-ins use.
+        return provide { http.Client.Host, penny.secrets.Store.System("doctor", "") } { run_doctor(words[1..]) }
+    }
+    if words.len() > 0 && (words[0] == "sign-in" || words[0] == "sync" || words[0] == "play" || words[0] == "bring-over") {
+        let s = provide { std.sys.Host } { bootstrap_state() }
+        let names = provide { std.sys.Host } { load_item_catalog(s.assets_root) }
+        let key_dir = s.data_dir.clone()
+        return provide { http.Client.Host, penny.secrets.Store.System(KEY_SLOT, key_dir) } {
+            provide { std.sys.Env.Snapshot } {
+                if words[0] == "sync" { run_sync(mut s, names) } else if words[0] == "play" { run_play(mut s, names) } else if words[0] == "bring-over" { run_bring_over(mut s, names) } else { run_sign_in(mut s, names) }
+            }
+        }
+    }
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if !args.is_empty() && !args[0].starts_with("--headless") && args[0] != "--frames" {
+            return try { run_cli(args)? } catch { std.sys.IoError { .. } => 1 }
+        }
+    }
+    provide { std.sys.SystemFs, std.sys.Env.Snapshot, penny.graphics.Setting } { penny.graphics.skip_idle_card() }
+    let state = provide { std.sys.Host } {
+        bootstrap_state()
+    }
+    let names = provide { std.sys.Host } { load_item_catalog(state.assets_root) }
+    let key_dir = state.data_dir.clone()
+    let exit_code: u8 = provide { http.Client.Host, penny.secrets.Store.System(KEY_SLOT, key_dir) } {
+        let jobs = std.sync.Channel.unbounded<Job>()
+        let replies = std.sync.Channel.unbounded<Reply>()
+        let art_jobs = std.sync.Channel.unbounded<ArtJob>()
+        let art_ready = std.sync.Channel.unbounded<ReadyArt>()
+        let code: u8 = scope {
+            let art_a = fork { run_art_worker(art_jobs, art_ready) }
+            let art_b = fork { run_art_worker(art_jobs, art_ready) }
+            let art_c = fork { run_art_worker(art_jobs, art_ready) }
+            // Two, so Play and signing in never wait behind a sync.
+            let worker = fork { provide { std.sys.Env.Snapshot } { run_worker(jobs, replies, names) } }
+            let second = fork { provide { std.sys.Env.Snapshot } { run_worker(jobs, replies, names) } }
+            let shown = provide { ui.WindowHost } { run_window(mut state, jobs, replies, art_jobs, art_ready) }
+            // Closing the window ends the queue and interrupts a request still in flight.
+            std.sync.Channel.close(jobs)
+            std.sync.Channel.close(art_jobs)
+            worker.cancel()
+            second.cancel()
+            art_a.cancel()
+            art_b.cancel()
+            art_c.cancel()
+            shown
+        }
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move replies)
+        std.sync.Channel.release(move art_jobs)
+        std.sync.Channel.release(move art_ready)
+        code
+    }
+    if exit_code == 0 {
+        provide { std.sys.Host } {
+            let ephemeral = std.sys.Env.var("PENNY_START_THEME").is_some()
+                || std.sys.Env.var("PENNY_START_ROUTE").is_some()
+                || std.sys.Env.var("PENNY_START_MODE").is_some()
+            if !ephemeral {
+                if (try persist_state(state)) is .Err(err) {
+                    std.sys.Stdio.eprintln("penny: could not save state: ${err.describe()}")
+                }
+            }
+        }
+    }
+    exit_code
+}
+
+/// The window loop: draw, hand new jobs to the worker, and show what came back.
+priv fn run_window(
+    mut state: AppState,
+    jobs: std.sync.Channel<Job>,
+    replies: std.sync.Channel<Reply>,
+    art_jobs: std.sync.Channel<ArtJob>,
+    art_ready: std.sync.Channel<ReadyArt>,
+) -> u8 needs { ui.WindowHost, std.sys.Fs } {
+    let runner = ui.app.Runner.open<WinId, Msg>()
+    defer runner.close()
+    runner.set_fonts(penny_fonts(state.assets_root))
+    while runner.next(mut state, describe_shell, draw_window, update) {
+        if runner.open_error_count() > 0 { break }
+        let redraw = false
+        hand_over(mut state, jobs)
+        while replies.try_recv() is .Ok(reply) {
+            take_reply(mut state, move reply)
+            state.revision += 1
+            redraw = true
+        }
+        if save_if_changed(mut state) { redraw = true }
+        if runner.with_window(.Main, { mut win => if load_art(mut state, mut win, art_jobs, art_ready) { redraw = true } }) && redraw {
+            runner.invalidate(.Main)
+            runner.wake_now()
+        }
+    }
+    if runner.open_error_count() > 0 { 2 } else { 0 }
+}

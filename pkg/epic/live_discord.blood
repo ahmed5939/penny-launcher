@@ -1,0 +1,306 @@
+namespace penny.epic
+
+@derive(std.Json)
+priv struct DiscordHandshakePayload {
+    v: u64
+    client_id: str
+}
+
+@derive(std.Json)
+priv struct DiscordActivityButton {
+    label: str
+    url: str
+}
+
+@derive(std.Json)
+priv struct DiscordActivityPlain {
+    details: str
+    state: str
+    instance: bool
+}
+
+@derive(std.Json)
+priv struct DiscordActivityWithButtons {
+    details: str
+    state: str
+    buttons: Vec<DiscordActivityButton>
+    instance: bool
+}
+
+@derive(std.Json)
+priv struct DiscordSetActivityArgsPlain {
+    pid: u64
+    activity: DiscordActivityPlain
+}
+
+@derive(std.Json)
+priv struct DiscordSetActivityArgsButtons {
+    pid: u64
+    activity: DiscordActivityWithButtons
+}
+
+@derive(std.Json)
+priv struct DiscordSetActivityEnvelopePlain {
+    cmd: str
+    nonce: str
+    args: DiscordSetActivityArgsPlain
+}
+
+@derive(std.Json)
+priv struct DiscordSetActivityEnvelopeButtons {
+    cmd: str
+    nonce: str
+    args: DiscordSetActivityArgsButtons
+}
+
+priv fn is_ascii_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+priv fn is_island_code(s: str) -> bool {
+    if s.len() != 14 { return false }
+    if s.byte(4) != '-' || s.byte(9) != '-' { return false }
+    for i in 0..14u64 {
+        if i == 4 || i == 9 { continue }
+        if !is_ascii_digit(s.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn strip_leading_bracket_prefixes(line: str) -> str {
+    let pos: u64 = 0
+    let n = line.len()
+    while pos < n && line.byte(pos) == '[' {
+        let close = std.text.find_byte_in(line, pos + 1, n, ']')
+        if close >= n { break }
+        pos = close + 1
+    }
+    if pos < n { line[pos..].clone() } else { "" }
+}
+
+priv fn extract_mnemonic_value(rest: str, marker: str) -> Option<str> {
+    if (try rest.find(marker)) is .Ok(idx) {
+        let start = idx + marker.len()
+        if start > rest.len() { return .None }
+        let close = std.text.find_byte_in(rest, start, rest.len(), ']')
+        if close >= rest.len() { return .None }
+        return .Some(rest[start..close].trim())
+    }
+    .None
+}
+
+priv fn extract_selection_mnemonic(line: str) -> Option<str> {
+    // Reject indented lines (party member matchmaking blocks).
+    if line.is_empty() || line.byte(0) == ' ' || line.byte(0) == '\t' {
+        return .None
+    }
+    let body = strip_leading_bracket_prefixes(line)
+    if body.starts_with("MatchmakingLog: ") {
+        if body.contains("Link id changing from ") && body.contains(" to [Mnemonic=[") {
+            return extract_mnemonic_value(body, "to [Mnemonic=[")
+        }
+        return .None
+    }
+    if body.starts_with("LogMatchmakingUtility: ") {
+        if body.contains("LinkId: 'Mnemonic=[") {
+            return extract_mnemonic_value(body, "LinkId: 'Mnemonic=[")
+        }
+        return .None
+    }
+    .None
+}
+
+priv fn is_stw_playlist_token(id_lower: str) -> bool {
+    id_lower.contains("dungeon")
+        || id_lower.contains("campaign")
+        || id_lower.contains("theater")
+        || id_lower.contains("stw")
+        || id_lower.contains("outpost")
+        || id_lower.contains("venture")
+        || id_lower.contains("endurance")
+        || id_lower.contains("stormshield")
+}
+
+priv fn detect_stw_zone(line: str) -> str {
+    let low = penny.domain.to_ascii_lower(line)
+    if low.contains("stonewood") { return "Stonewood" }
+    if low.contains("plankerton") { return "Plankerton" }
+    if low.contains("cannyvalley") || low.contains("canny_valley") { return "Canny Valley" }
+    if low.contains("twinepeaks") || low.contains("twine_peaks") { return "Twine Peaks" }
+    if low.contains("phoenix") || low.contains("venture") { return "Ventures" }
+    ""
+}
+
+priv fn extract_playlist_id(lower_line: str) -> Option<str> {
+    if (try lower_line.find("playlist")) is .Ok(idx) {
+        let pos = idx + 8
+        if pos < lower_line.len() && (lower_line.byte(pos) == '_' || lower_line.byte(pos) == '-') {
+            pos += 1
+        }
+        let start = pos
+        while pos < lower_line.len() {
+            let b = lower_line.byte(pos)
+            let ok = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+            if !ok { break }
+            pos += 1
+        }
+        if pos > start {
+            return .Some(lower_line[start..pos].clone())
+        }
+    }
+    .None
+}
+
+/// Classifies a single `FortniteGame.log` line into Save the World, Battle Royale, or Creative Island.
+/// Matches Penny's `discord-presence.ts` selection-line and playlist/zone classification rules.
+pub fn classify_log_line(line: str) -> Option<GameActivity> {
+    // 1. Anchored MatchmakingLog / LogMatchmakingUtility selection lines.
+    if extract_selection_mnemonic(line) is .Some(mnemonic) {
+        let low = penny.domain.to_ascii_lower(mnemonic)
+        if low.is_empty() || low == "none" {
+            return .None
+        }
+        if low == "campaign" || is_stw_playlist_token(low) {
+            return .Some(.SaveTheWorld { zone: detect_stw_zone(line) })
+        }
+        if is_island_code(mnemonic) {
+            return .Some(.CreativeIsland { code: mnemonic })
+        }
+        return .Some(.BattleRoyale)
+    }
+
+    // 2. Explicit STW Outpost zone markers.
+    if line.contains("Zone_Outpost_Stonewood") { return .Some(.SaveTheWorld { zone: "Stonewood" }) }
+    if line.contains("Zone_Outpost_Plankerton") { return .Some(.SaveTheWorld { zone: "Plankerton" }) }
+    if line.contains("Zone_Outpost_CannyValley") { return .Some(.SaveTheWorld { zone: "Canny Valley" }) }
+    if line.contains("Zone_Outpost_TwinePeaks") { return .Some(.SaveTheWorld { zone: "Twine Peaks" }) }
+
+    let lower = penny.domain.to_ascii_lower(line)
+
+    // 3. Playlist identifier classification.
+    if extract_playlist_id(lower) is .Some(pl_id) {
+        if is_stw_playlist_token(pl_id) {
+            return .Some(.SaveTheWorld { zone: detect_stw_zone(line) })
+        }
+        return .Some(.BattleRoyale)
+    }
+
+    // 4. STW line markers.
+    if lower.contains("/game/world/")
+        || lower.contains("zonetheme")
+        || lower.contains("savetheworld")
+        || lower.contains("stormshielddefense")
+        || lower.contains("endurance")
+        || lower.contains("fortnite_pve")
+    {
+        return .Some(.SaveTheWorld { zone: detect_stw_zone(line) })
+    }
+
+    // 5. Battle Royale line markers.
+    if lower.contains("logathena") || lower.contains("/athena/") || lower.contains("athena_terrain") {
+        return .Some(.BattleRoyale)
+    }
+
+    .None
+}
+
+/// Builds the Discord local IPC v1 handshake JSON payload.
+pub fn build_discord_handshake_json(client_id: str) -> str {
+    std.json.encode(DiscordHandshakePayload {
+        v: 1
+        client_id: client_id.clone()
+    })
+}
+
+/// Builds a Discord local IPC `SET_ACTIVITY` command JSON payload for the current activity.
+pub fn build_discord_activity_json(pid: u64, activity: GameActivity, account_label: str) -> str {
+    let label = account_label.trim()
+    let nonce = "penny-$pid"
+
+    match activity {
+        .InLauncher => {
+            let state = if label.is_empty() { "No account selected" } else { label }
+            std.json.encode(DiscordSetActivityEnvelopePlain {
+                cmd: "SET_ACTIVITY"
+                nonce
+                args: DiscordSetActivityArgsPlain {
+                    pid
+                    activity: DiscordActivityPlain {
+                        details: "In launcher"
+                        state
+                        instance: false
+                    }
+                }
+            })
+        }
+        .SaveTheWorld { zone } => {
+            let details = if zone.is_empty() { "In Save the World" } else { "Save the World — $zone" }
+            let state = if label.is_empty() { "Save the World" } else { label }
+            std.json.encode(DiscordSetActivityEnvelopePlain {
+                cmd: "SET_ACTIVITY"
+                nonce
+                args: DiscordSetActivityArgsPlain {
+                    pid
+                    activity: DiscordActivityPlain {
+                        details
+                        state
+                        instance: false
+                    }
+                }
+            })
+        }
+        .BattleRoyale => {
+            let state = if label.is_empty() { "Battle Royale" } else { label }
+            std.json.encode(DiscordSetActivityEnvelopePlain {
+                cmd: "SET_ACTIVITY"
+                nonce
+                args: DiscordSetActivityArgsPlain {
+                    pid
+                    activity: DiscordActivityPlain {
+                        details: "In Battle Royale"
+                        state
+                        instance: false
+                    }
+                }
+            })
+        }
+        .CreativeIsland { code } => {
+            let details = "Island $code"
+            let state = if label.is_empty() { code.clone() } else { label }
+            let url = "https://www.fortnite.com/creative/island-codes/$code"
+            std.json.encode(DiscordSetActivityEnvelopeButtons {
+                cmd: "SET_ACTIVITY"
+                nonce
+                args: DiscordSetActivityArgsButtons {
+                    pid
+                    activity: DiscordActivityWithButtons {
+                        details
+                        state
+                        buttons: [DiscordActivityButton { label: "View island", url }]
+                        instance: false
+                    }
+                }
+            })
+        }
+    }
+}
+
+/// Performs Epic's two-hop launcher exchange code flow:
+/// 1. Mint an exchange code using the account's access token.
+/// 2. Trade it for a `launcherAppClient2` access token.
+/// 3. Mint the final launch exchange code for `FortniteLauncher.exe`.
+pub fn two_hop_launch_exchange(access_token: str) -> ExchangeCode needs { http.Client } fails { Error } {
+    let first_code = create_exchange_code(access_token)?
+    if first_code.code.is_empty() {
+        fail Error.Decode { detail: "Account exchange code response contained an empty code" }
+    }
+    let launcher_token = token_from_exchange_code(first_code.code, launcher_client())?
+    if launcher_token.access_token.is_empty() {
+        fail Error.Decode { detail: "Launcher client token response contained an empty access_token" }
+    }
+    let final_code = create_exchange_code(launcher_token.access_token)?
+    if final_code.code.is_empty() {
+        fail Error.Decode { detail: "Launcher exchange code response contained an empty code" }
+    }
+    final_code
+}

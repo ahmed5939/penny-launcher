@@ -1,0 +1,92 @@
+namespace penny.platform
+
+// AES-128 block decryption (FIPS 197). Blood's `std.crypto` only offers GCM, and this only ever opens
+// what the old app saved: nothing new is sealed with it.
+
+priv fn times2(x: u8) -> u8 {
+    let doubled = (x & 0x7fu8) << 1
+    if x >= 0x80u8 { doubled ^ 0x1bu8 } else { doubled }
+}
+
+priv fn times(x: u8, by: u8) -> u8 {
+    let out: u8 = 0
+    let a = x
+    let b = by
+    while b != 0u8 {
+        if b & 1u8 == 1u8 { out = out ^ a }
+        a = times2(a)
+        b = b >> 1
+    }
+    out
+}
+
+priv fn turn(x: u8, by: u32) -> u8 { (((x.to_u32() << by) | (x.to_u32() >> (8u32 - by))) & 0xffu32).to_u8() }
+
+/// The substitution table, worked out by walking the field with a generator and its inverse.
+priv fn aes_sbox() -> Vec<u8> {
+    let out = std.Vec.zeroed_u8(256)
+    let p: u8 = 1
+    let q: u8 = 1
+    for _ in 0..255u64 {
+        p = p ^ times2(p)
+        // Divide by the same generator, which is times 0xf6.
+        q = times(q, 0xf6u8)
+        out[p.to_u64()] = q ^ turn(q, 1) ^ turn(q, 2) ^ turn(q, 3) ^ turn(q, 4) ^ 0x63u8
+    }
+    out[0] = 0x63u8
+    out
+}
+
+/// Eleven round keys of 16 bytes, one after another.
+priv fn aes128_round_keys(key: [u8]) -> Vec<u8> {
+    let sbox = aes_sbox()
+    let out = key.to_vec()
+    let round_constant: u8 = 1
+    for word in 4..44u64 {
+        let a = out[word * 4 - 4]
+        let b = out[word * 4 - 3]
+        let c = out[word * 4 - 2]
+        let d = out[word * 4 - 1]
+        if word % 4 == 0 {
+            let first = a
+            a = sbox[b.to_u64()] ^ round_constant
+            b = sbox[c.to_u64()]
+            c = sbox[d.to_u64()]
+            d = sbox[first.to_u64()]
+            round_constant = times2(round_constant)
+        }
+        out.push(out[word * 4 - 16] ^ a)
+        out.push(out[word * 4 - 15] ^ b)
+        out.push(out[word * 4 - 14] ^ c)
+        out.push(out[word * 4 - 13] ^ d)
+    }
+    out
+}
+
+priv fn add_round_key(mut block: Vec<u8>, round_keys: Vec<u8>, round: u64) {
+    for i in 0..16u64 { block[i] = block[i] ^ round_keys[round * 16 + i] }
+}
+
+priv fn aes128_decrypt_block(mut block: Vec<u8>, round_keys: Vec<u8>, inverse_sbox: Vec<u8>) {
+    add_round_key(mut block, round_keys, 10)
+    for step in 0..10u64 {
+        let round = 9 - step
+        // Undo the row shifts and the substitution together.
+        let was = block.clone()
+        for col in 0..4u64 {
+            for row in 0..4u64 { block[((col + row) % 4) * 4 + row] = inverse_sbox[was[col * 4 + row].to_u64()] }
+        }
+        add_round_key(mut block, round_keys, round)
+        if round == 0 { return }
+        for col in 0..4u64 {
+            let a = block[col * 4]
+            let b = block[col * 4 + 1]
+            let c = block[col * 4 + 2]
+            let d = block[col * 4 + 3]
+            block[col * 4] = times(a, 14u8) ^ times(b, 11u8) ^ times(c, 13u8) ^ times(d, 9u8)
+            block[col * 4 + 1] = times(a, 9u8) ^ times(b, 14u8) ^ times(c, 11u8) ^ times(d, 13u8)
+            block[col * 4 + 2] = times(a, 13u8) ^ times(b, 9u8) ^ times(c, 14u8) ^ times(d, 11u8)
+            block[col * 4 + 3] = times(a, 11u8) ^ times(b, 13u8) ^ times(c, 9u8) ^ times(d, 14u8)
+        }
+    }
+}

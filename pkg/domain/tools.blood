@@ -1,0 +1,435 @@
+namespace penny.domain
+
+pub const FORT_INI_SECTION: str = "/Script/FortniteGame.FortGameUserSettings"
+pub const SCALABILITY_INI_SECTION: str = "ScalabilityGroups"
+pub const RHI_INI_SECTION: str = "D3DRHIPreference"
+
+/// Rendering API mode in `GameUserSettings.ini`.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum RenderMode {
+    Dx11
+    Dx12
+    Performance
+}
+
+pub fn RenderMode.label(m: RenderMode) -> str {
+    match m {
+        .Dx11 => "DirectX 11"
+        .Dx12 => "DirectX 12"
+        .Performance => "Performance (Lower Graphical Fidelity)"
+    }
+}
+
+/// Window display mode (`FullscreenMode` in Unreal Engine INI).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum DisplayMode {
+    Fullscreen
+    WindowedFullscreen
+    Windowed
+}
+
+pub fn DisplayMode.code(d: DisplayMode) -> u64 {
+    match d {
+        .Fullscreen => 0
+        .WindowedFullscreen => 1
+        .Windowed => 2
+    }
+}
+
+pub fn DisplayMode.from_code(c: u64) -> DisplayMode {
+    match c {
+        0 => .Fullscreen
+        1 => .WindowedFullscreen
+        _ => .Windowed
+    }
+}
+
+pub fn DisplayMode.label(d: DisplayMode) -> str {
+    match d {
+        .Fullscreen => "Fullscreen"
+        .WindowedFullscreen => "Windowed Fullscreen"
+        .Windowed => "Windowed"
+    }
+}
+
+/// Parsed subset of Fortnite's `GameUserSettings.ini`.
+@derive(Copy, Eq, Show, std.Json)
+pub struct GameUserSettings {
+    pub resolution_x: u64 = 1920
+    pub resolution_y: u64 = 1080
+    pub display_mode: DisplayMode = .WindowedFullscreen
+    pub frame_rate_limit: u64 = 120
+    pub vsync: bool = false
+    pub resolution_quality: u64 = 100
+    pub render_mode: RenderMode = .Dx12
+    pub view_distance: u8 = 2
+    pub shadows: u8 = 0
+    pub anti_aliasing: u8 = 2
+    pub textures: u8 = 2
+    pub effects: u8 = 1
+    pub post_process: u8 = 1
+    pub show_fps: bool = true
+}
+
+/// Parses an INI string into a `Map<str, Map<str, str>>` (`section -> key -> value`, first wins).
+pub fn parse_ini(content: str) -> Map<str, Map<str, str>> {
+    let sections: Map<str, Map<str, str>> = Map.new()
+    let current = ""
+    sections.insert("", Map.new())
+    for raw_line in content.lines() {
+        let line = raw_line.trim()
+        if line.is_empty() || line.starts_with(";") { continue }
+        if line.starts_with("[") && line.ends_with("]") && line.len() >= 2 {
+            let name = line[1..line.len() - 1].clone()
+            current = name.clone()
+            if !sections.contains(current) {
+                sections.insert(move name, Map.new())
+            }
+            continue
+        }
+        if (try line.find("=")) is .Ok(eq) && eq > 0 {
+            let key = line[..eq].clone()
+            let val = if eq + 1 < line.len() { line[eq + 1..].clone() } else { "" }
+            if sections.get_cloned(current) is .Some(sec) {
+                if !sec.contains(key) {
+                    sec.insert(move key, move val)
+                    sections.insert(current.clone(), move sec)
+                }
+            }
+        }
+    }
+    sections
+}
+
+/// Named patch specification for updating one key inside an INI section.
+@derive(Eq, Show)
+pub struct IniPatch {
+    pub section: str
+    pub key: str
+    pub value: str
+}
+
+/// Updates or inserts `patch.key=patch.value` under `[patch.section]` in an INI document,
+/// preserving all other lines.
+pub fn set_ini_value(content: str, patch: IniPatch) -> str {
+    let lines = content.lines()
+    let header = "[${patch.section}]"
+    let prefix = "${patch.key}="
+    let in_section = false
+    let section_start: Option<u64> = .None
+    let last_key_line: Option<u64> = .None
+
+    for i in 0..lines.len() {
+        let trimmed = lines[i].trim()
+        if trimmed.starts_with("[") && trimmed.ends_with("]") {
+            if in_section { break }
+            if trimmed == header {
+                in_section = true
+                section_start = .Some(i)
+            }
+            continue
+        }
+        if in_section && trimmed.starts_with(prefix) {
+            lines[i] = "${patch.key}=${patch.value}"
+            return std.text.join(lines, "\n")
+        }
+        if in_section && !trimmed.is_empty() && !trimmed.starts_with(";") {
+            last_key_line = .Some(i)
+        }
+    }
+
+    let out: Vec<str> = []
+    if section_start is .Some(start) {
+        let insert_after = last_key_line ?? start
+        for i in 0..lines.len() {
+            out.push(lines[i].clone())
+            if i == insert_after {
+                out.push("${patch.key}=${patch.value}")
+            }
+        }
+        std.text.join(out, "\n")
+    } else {
+        for l in lines { out.push(l.clone()) }
+        if !out.is_empty() { out.push("") }
+        out.push(header)
+        out.push("${patch.key}=${patch.value}")
+        std.text.join(out, "\n")
+    }
+}
+
+priv fn ini_str(sections: Map<str, Map<str, str>>, section: str, key: str, fallback: str) -> str {
+    if sections.get_view(section) is .Some(sec) {
+        sec.get_cloned(key) ?? fallback
+    } else {
+        fallback
+    }
+}
+
+priv fn ini_u64(sections: Map<str, Map<str, str>>, section: str, key: str, fallback: u64) -> u64 {
+    let raw = ini_str(sections, section, key, "")
+    if raw.is_empty() { return fallback }
+    let trimmed = if (try raw.find(".")) is .Ok(dot) { raw[..dot].clone() } else { raw }
+    std.num.parse_u64(trimmed) ?? fallback
+}
+
+priv fn ini_bool(sections: Map<str, Map<str, str>>, section: str, key: str, fallback: bool) -> bool {
+    let raw = to_ascii_lower(ini_str(sections, section, key, ""))
+    match raw {
+        "true" | "1" => true
+        "false" | "0" => false
+        _ => fallback
+    }
+}
+
+/// Reads structured `GameUserSettings` from raw INI text.
+pub fn read_game_settings(content: str) -> GameUserSettings {
+    let sec = parse_ini(content)
+    let prefer_dx12 = ini_bool(sec, RHI_INI_SECTION, "bPreferD3D12InGame", true)
+    let prefer_perf = ini_bool(sec, RHI_INI_SECTION, "bPreferFeatureLevelES31", false)
+    let render_mode = if prefer_perf {
+        RenderMode.Performance
+    } else if prefer_dx12 {
+        RenderMode.Dx12
+    } else {
+        RenderMode.Dx11
+    }
+    GameUserSettings {
+        resolution_x: clamp_u64(ini_u64(sec, FORT_INI_SECTION, "ResolutionSizeX", 1920), 640, 7680)
+        resolution_y: clamp_u64(ini_u64(sec, FORT_INI_SECTION, "ResolutionSizeY", 1080), 480, 4320)
+        display_mode: DisplayMode.from_code(ini_u64(sec, FORT_INI_SECTION, "FullscreenMode", 1))
+        frame_rate_limit: clamp_u64(ini_u64(sec, FORT_INI_SECTION, "FrameRateLimit", 120), 0, 1000)
+        vsync: ini_bool(sec, FORT_INI_SECTION, "bUseVSync", false)
+        resolution_quality: clamp_u64(ini_u64(sec, SCALABILITY_INI_SECTION, "sg.ResolutionQuality", 100), 25, 100)
+        render_mode
+        view_distance: clamp_u64(ini_u64(sec, SCALABILITY_INI_SECTION, "sg.ViewDistanceQuality", 2), 0, 3).to_u8()
+        shadows: clamp_u64(ini_u64(sec, SCALABILITY_INI_SECTION, "sg.ShadowQuality", 0), 0, 3).to_u8()
+        anti_aliasing: clamp_u64(ini_u64(sec, SCALABILITY_INI_SECTION, "sg.AntiAliasingQuality", 2), 0, 3).to_u8()
+        textures: clamp_u64(ini_u64(sec, SCALABILITY_INI_SECTION, "sg.TextureQuality", 2), 0, 3).to_u8()
+        effects: clamp_u64(ini_u64(sec, SCALABILITY_INI_SECTION, "sg.EffectsQuality", 1), 0, 3).to_u8()
+        post_process: clamp_u64(ini_u64(sec, SCALABILITY_INI_SECTION, "sg.PostProcessQuality", 1), 0, 3).to_u8()
+        show_fps: ini_bool(sec, FORT_INI_SECTION, "bShowFPS", true)
+    }
+}
+
+/// Applies `GameUserSettings` back into an INI string cleanly.
+pub fn apply_game_settings(content: str, s: GameUserSettings) -> str {
+    let out = set_ini_value(content, IniPatch { section: FORT_INI_SECTION, key: "ResolutionSizeX", value: "${s.resolution_x}" })
+    out = set_ini_value(out, IniPatch { section: FORT_INI_SECTION, key: "ResolutionSizeY", value: "${s.resolution_y}" })
+    out = set_ini_value(out, IniPatch { section: FORT_INI_SECTION, key: "FullscreenMode", value: "${s.display_mode.code()}" })
+    out = set_ini_value(out, IniPatch { section: FORT_INI_SECTION, key: "FrameRateLimit", value: "${s.frame_rate_limit}.000000" })
+    out = set_ini_value(out, IniPatch { section: FORT_INI_SECTION, key: "bUseVSync", value: if s.vsync { "True" } else { "False" } })
+    out = set_ini_value(out, IniPatch { section: FORT_INI_SECTION, key: "bShowFPS", value: if s.show_fps { "True" } else { "False" } })
+    out = set_ini_value(out, IniPatch { section: SCALABILITY_INI_SECTION, key: "sg.ResolutionQuality", value: "${s.resolution_quality}.000000" })
+    out = set_ini_value(out, IniPatch { section: SCALABILITY_INI_SECTION, key: "sg.ViewDistanceQuality", value: "${s.view_distance}" })
+    out = set_ini_value(out, IniPatch { section: SCALABILITY_INI_SECTION, key: "sg.ShadowQuality", value: "${s.shadows}" })
+    out = set_ini_value(out, IniPatch { section: SCALABILITY_INI_SECTION, key: "sg.AntiAliasingQuality", value: "${s.anti_aliasing}" })
+    out = set_ini_value(out, IniPatch { section: SCALABILITY_INI_SECTION, key: "sg.TextureQuality", value: "${s.textures}" })
+    out = set_ini_value(out, IniPatch { section: SCALABILITY_INI_SECTION, key: "sg.EffectsQuality", value: "${s.effects}" })
+    out = set_ini_value(out, IniPatch { section: SCALABILITY_INI_SECTION, key: "sg.PostProcessQuality", value: "${s.post_process}" })
+    let (dx12, perf) = match s.render_mode {
+        .Dx11 => ("False", "False")
+        .Dx12 => ("True", "False")
+        .Performance => ("False", "True")
+    }
+    out = set_ini_value(out, IniPatch { section: RHI_INI_SECTION, key: "bPreferD3D12InGame", value: dx12 })
+    set_ini_value(out, IniPatch { section: RHI_INI_SECTION, key: "bPreferFeatureLevelES31", value: perf })
+}
+
+/// Named parameters for launching the official Fortnite client.
+@derive(Eq, Show)
+pub struct LaunchRequest {
+    pub account_id: str
+    pub display_name: str
+    pub exchange_code: str
+    pub island_code: str = ""
+    pub extra_args: str = ""
+}
+
+/// An island id as Epic writes them: letters, digits, underscores and dashes.
+pub fn is_island_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 64 { return false }
+    for b in std.bytes.of_str(id) {
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+/// Splits typed arguments on spaces, keeping `"two words"` together and dropping the quotes.
+pub fn split_launch_args(raw: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = std.bytes.Bytes.new()
+    let quoted = false
+    for b in std.bytes.of_str(raw) {
+        if b == '"' {
+            quoted = !quoted
+        } else if (b == ' ' || b == 9 || b == 10 || b == 13) && !quoted {
+            if word.len() > 0 { out.push(word.to_str() ?? "") }
+            word = std.bytes.Bytes.new()
+        } else {
+            word.push_byte(b)
+        }
+    }
+    if word.len() > 0 { out.push(word.to_str() ?? "") }
+    out
+}
+
+/// Builds the official FortniteLauncher.exe command-line arguments.
+pub fn build_launch_args(req: LaunchRequest) -> Vec<str> {
+    let args: Vec<str> = [
+        "-AUTH_LOGIN=unused",
+        "-AUTH_PASSWORD=${req.exchange_code}",
+        "-AUTH_TYPE=exchangecode",
+        "-epicapp=Fortnite",
+        "-epicenv=Prod",
+        "-EpicPortal",
+        "-epicusername=${req.display_name}",
+        "-epicuserid=${req.account_id}",
+    ]
+    let island = req.island_code.trim()
+    if is_island_id(island) { args.push("-IslandOverride=$island") }
+    // The player's own arguments go last, so they win.
+    for extra in split_launch_args(req.extra_args) { args.push(extra.clone()) }
+    args
+}
+
+/// `.utoc` client file tweaks (with safe backup & revert state).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum FileTweakKind {
+    Airstrike
+    DevBuilds
+    DevStairs
+    TrapHeight
+    WorkerPower
+}
+
+pub fn FileTweakKind.label(t: FileTweakKind) -> str {
+    match t {
+        .Airstrike => "Airstrike visual tweak"
+        .DevBuilds => "Developer build preview"
+        .DevStairs => "Developer stair geometry"
+        .TrapHeight => "Trap & B.A.S.E. placement height"
+        .WorkerPower => "Worker power indicator"
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FileTweakEntry {
+    pub kind: FileTweakKind
+    pub enabled: bool = false
+    pub backed_up: bool = false
+    pub status: str = "Not applied"
+}
+
+/// Pure 64-bit FNV-1a / Utoc chunk hash helper for verifying pak chunk digests.
+@overflow(wrap)
+pub fn utoc_digest_64(data: [u8]) -> u64 {
+    let h: u64 = 14695981039346656037u64
+    for b in data {
+        h ^= b.to_u64()
+        h *= 1099511628211u64
+    }
+    h
+}
+
+/// Matchmaking session tracking entry.
+@derive(Eq, Show, std.Json)
+pub struct MatchmakingTrackEntry {
+    pub account_id: str
+    pub display_name: str
+    pub in_session: bool = false
+    pub session_id: str = ""
+    pub playlist: str = ""
+    pub zone_label: str = ""
+    pub power_level: u64 = 0
+}
+
+/// Epic Games Statuspage + Lightswitch health report.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum HealthState {
+    Operational
+    Degraded
+    PartialOutage
+    MajorOutage
+    Maintenance
+    Unknown
+}
+
+pub fn HealthState.label(h: HealthState) -> str {
+    match h {
+        .Operational => "Operational"
+        .Degraded => "Degraded performance"
+        .PartialOutage => "Partial outage"
+        .MajorOutage => "Major outage"
+        .Maintenance => "Under maintenance"
+        .Unknown => "Unavailable"
+    }
+}
+
+pub fn HealthState.tone(h: HealthState) -> Tone {
+    match h {
+        .Operational => .Success
+        .Degraded | .Maintenance => .Warning
+        .PartialOutage | .MajorOutage => .Danger
+        .Unknown => .Neutral
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ServiceComponent {
+    pub name: str
+    pub state: HealthState = .Operational
+    pub detail: str = ""
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ServerStatusReport {
+    pub overall: HealthState = .Operational
+    pub lightswitch_up: bool = true
+    pub message: str = "All systems operational"
+    pub updated_at: str = ""
+    pub components: Vec<ServiceComponent> = []
+}
+
+/// Saved World Info snapshot metadata.
+@derive(Eq, Show, std.Json)
+pub struct WorldInfoSnapshot {
+    pub filename: str
+    pub captured_at: str
+    pub alert_count: u64
+    pub size_bytes: u64
+}
+
+/// Creative / UEFN Island Discovery & Ecosystem entry.
+@derive(Eq, Show, std.Json)
+pub struct CreativeIsland {
+    pub code: str
+    pub title: str
+    pub creator: str
+    pub category: str
+    pub concurrent_players: u64 = 0
+    pub peak_24h: u64 = 0
+    pub watchlisted: bool = false
+}
+
+/// Sandboxed Add-on manifest & runtime status (cleaned up from `plugins`).
+@derive(Eq, Show, std.Json)
+pub struct AddonInfo {
+    pub id: str
+    pub name: str
+    pub version: str
+    pub author: str
+    pub summary: str
+    pub enabled: bool = false
+    pub verified: bool = true
+    pub permissions: Vec<str> = []
+}
+
+/// Fortnite News / MOTD card from Epic Content CMS.
+@derive(Eq, Show, std.Json)
+pub struct NewsEntry {
+    pub title: str
+    pub body: str
+    pub tag: str = "Save the World"
+    pub urgent: bool = false
+}

@@ -1,0 +1,527 @@
+namespace penny.domain
+
+test "exact_survivor_rating evaluates curve tables and falls back cleanly when unloaded" {
+    let curves: Map<str, Vec<(f64, f64)>> = Map.new()
+    let lead_curve: Vec<(f64, f64)> = [(1.0, 45.0), (50.0, 135.0), (60.0, 145.0)]
+    let sup_curve: Vec<(f64, f64)> = [(1.0, 40.0), (50.0, 130.0), (60.0, 140.0)]
+    curves.insert("manager_sr_t05", move lead_curve)
+    curves.insert("default_ur_t05", move sup_curve)
+
+    assert exact_survivor_rating("Worker:managerdoctor_sr_kingsly_t05", 50, curves) == 135.0
+    assert exact_survivor_rating("Worker:worker_karolina_ur_t05", 50, curves) == 130.0
+    assert exact_survivor_rating("invalid_template", 50, curves) == 0.0
+
+    let empty_curves: Map<str, Vec<(f64, f64)>> = Map.new()
+    let fallback = exact_survivor_rating("Worker:managerdoctor_sr_kingsly_t05", 50, empty_curves)
+    assert fallback == survivor_base_rating(true, .Legendary, 5, 50).to_f64()
+    assert fallback > 0.0
+}
+
+test "exact_squad_fort doubles job-matched leads and applies personality bonus and penalty" {
+    let curves: Map<str, Vec<(f64, f64)>> = Map.new()
+    let lead_curve: Vec<(f64, f64)> = [(1.0, 45.0), (50.0, 135.0)]
+    let sup_curve: Vec<(f64, f64)> = [(1.0, 40.0), (50.0, 130.0)]
+    let low_curve: Vec<(f64, f64)> = [(1.0, 2.0), (50.0, 2.0)]
+    curves.insert("manager_sr_t05", move lead_curve)
+    curves.insert("default_sr_t05", move sup_curve)
+    curves.insert("default_c_t01", move low_curve)
+
+    let survivors: Vec<Survivor> = [
+        Survivor {
+            item_id: "lead-doc"
+            name: "Dr. Kingsly"
+            template_id: "Worker:managerdoctor_sr_kingsly_t05"
+            is_lead: true
+            rarity: .Mythic
+            tier: 5
+            level: 50
+            rating: 135
+            personality: "Analytical"
+            synergy: "Homebase.Manager.IsDoctor"
+            squad: .Some(.EmtSquad)
+            slot: .Some(0)
+        },
+        Survivor {
+            item_id: "sup-match"
+            name: "Matched Support"
+            template_id: "Worker:workerbasic_sr_t05"
+            is_lead: false
+            rarity: .Legendary
+            tier: 5
+            level: 50
+            rating: 130
+            personality: "Analytical"
+            squad: .Some(.EmtSquad)
+            slot: .Some(1)
+        },
+        Survivor {
+            item_id: "sup-mismatch"
+            name: "Mismatched Support"
+            template_id: "Worker:workerbasic_sr_t05"
+            is_lead: false
+            rarity: .Legendary
+            tier: 5
+            level: 50
+            rating: 130
+            personality: "Dreamer"
+            squad: .Some(.EmtSquad)
+            slot: .Some(2)
+        },
+        Survivor {
+            item_id: "sup-floor"
+            name: "Low Common"
+            template_id: "Worker:workerbasic_c_t01"
+            is_lead: false
+            rarity: .Common
+            tier: 1
+            level: 1
+            rating: 2
+            personality: "Dreamer"
+            squad: .Some(.EmtSquad)
+            slot: .Some(3)
+        },
+        Survivor {
+            item_id: "lead-offjob"
+            name: "Off-Job Lead"
+            template_id: "Worker:managerdoctor_sr_kingsly_t05"
+            is_lead: true
+            rarity: .Mythic
+            tier: 5
+            level: 50
+            rating: 135
+            personality: "Dreamer"
+            synergy: "Homebase.Manager.IsDoctor"
+            squad: .Some(.FireTeamAlpha)
+            slot: .Some(0)
+        },
+    ]
+
+    let fort = exact_squad_fort(survivors, curves)
+    // EmtSquad: lead 135*2=270 + match (130+8=138) + mismatch (130-2=128) + low common (2+0=2) = 538
+    assert fort.fortitude == 538.0
+    // FireTeamAlpha: off-job lead gets 135 (not doubled)
+    assert fort.offense == 135.0
+    assert fort.resistance == 0.0
+    assert fort.tech == 0.0
+}
+
+test "auto_fill_squads_with_goal distinguishes MaxPower from TrapDurability and Balanced" {
+    let survivors: Vec<Survivor> = [
+        Survivor {
+            item_id: "lead-doc"
+            name: "Dr. Kingsly"
+            template_id: "Worker:managerdoctor_sr_kingsly_t05"
+            is_lead: true
+            rarity: .Mythic
+            tier: 5
+            level: 50
+            rating: 135
+            personality: "Analytical"
+            synergy: "Homebase.Manager.IsDoctor"
+        },
+        Survivor {
+            item_id: "sup-hi-1"
+            name: "High Power 1"
+            template_id: "Worker:workerbasic_sr_t05"
+            is_lead: false
+            rarity: .Legendary
+            tier: 5
+            level: 50
+            rating: 138
+            personality: "Analytical"
+            set_bonus: "RangedDamage"
+        },
+        Survivor {
+            item_id: "sup-hi-2"
+            name: "High Power 2"
+            template_id: "Worker:workerbasic_sr_t05"
+            is_lead: false
+            rarity: .Legendary
+            tier: 5
+            level: 50
+            rating: 137
+            personality: "Analytical"
+            set_bonus: "MeleeDamage"
+        },
+        Survivor {
+            item_id: "sup-hi-3"
+            name: "High Power 3"
+            template_id: "Worker:workerbasic_sr_t05"
+            is_lead: false
+            rarity: .Legendary
+            tier: 5
+            level: 50
+            rating: 136
+            personality: "Analytical"
+            set_bonus: "ShieldRegen"
+        },
+        Survivor {
+            item_id: "sup-hi-4"
+            name: "High Power 4"
+            template_id: "Worker:workerbasic_sr_t05"
+            is_lead: false
+            rarity: .Legendary
+            tier: 5
+            level: 50
+            rating: 135
+            personality: "Analytical"
+            set_bonus: "HealthBonus"
+        },
+        Survivor {
+            item_id: "sup-hi-5"
+            name: "High Power 5"
+            template_id: "Worker:workerbasic_sr_t05"
+            is_lead: false
+            rarity: .Legendary
+            tier: 5
+            level: 50
+            rating: 134
+            personality: "Analytical"
+            set_bonus: "AbilityDamage"
+        },
+        Survivor {
+            item_id: "sup-hi-6"
+            name: "High Power 6"
+            template_id: "Worker:workerbasic_sr_t05"
+            is_lead: false
+            rarity: .Legendary
+            tier: 5
+            level: 50
+            rating: 133
+            personality: "Analytical"
+            set_bonus: "ShieldBonus"
+        },
+        Survivor {
+            item_id: "sup-hi-7"
+            name: "High Power 7"
+            template_id: "Worker:workerbasic_sr_t05"
+            is_lead: false
+            rarity: .Legendary
+            tier: 5
+            level: 50
+            rating: 132
+            personality: "Analytical"
+            set_bonus: "TrapDamage"
+        },
+        Survivor {
+            item_id: "sup-td-1"
+            name: "Trap Dur 1"
+            template_id: "Worker:workerbasic_sr_t05"
+            is_lead: false
+            rarity: .Legendary
+            tier: 5
+            level: 45
+            rating: 120
+            personality: "Analytical"
+            set_bonus: "Homebase.SetBonus.IsTrapDurability"
+        },
+        Survivor {
+            item_id: "sup-td-2"
+            name: "Trap Dur 2"
+            template_id: "Worker:workerbasic_sr_t05"
+            is_lead: false
+            rarity: .Legendary
+            tier: 5
+            level: 45
+            rating: 120
+            personality: "Analytical"
+            set_bonus: "Trap Durability"
+        },
+    ]
+
+    let max_plan = auto_fill_squads_with_goal(survivors, .MaxPower)
+    let td_plan = auto_fill_squads_with_goal(survivors, .TrapDurability)
+    let bal_plan = auto_fill_squads_with_goal(survivors, .Balanced)
+
+    let max_emt_td: u64 = 0
+    for a in max_plan {
+        if (a.squad is .EmtSquad) && (a.item_id == "sup-td-1" || a.item_id == "sup-td-2") {
+            max_emt_td += 1
+        }
+    }
+    let td_emt_td: u64 = 0
+    for a in td_plan {
+        if (a.squad is .EmtSquad) && (a.item_id == "sup-td-1" || a.item_id == "sup-td-2") {
+            td_emt_td += 1
+        }
+    }
+    let max_emt_fort: i64 = 0
+    for a in max_plan {
+        if a.squad is .EmtSquad { max_emt_fort += a.effective_rating }
+    }
+    let td_emt_fort: i64 = 0
+    for a in td_plan {
+        if a.squad is .EmtSquad { td_emt_fort += a.effective_rating }
+    }
+    assert max_emt_td == 0
+    assert td_emt_td == 2
+    assert max_emt_fort > td_emt_fort
+    assert !bal_plan.is_empty()
+}
+
+test "diff_squad_assignments reports added, moved, unchanged, and fort delta" {
+    let current: Vec<SquadAssignment> = [
+        SquadAssignment { squad: .EmtSquad, slot: 0, item_id: "lead-1", effective_rating: 270, job_matched: true, personality_matched: true },
+        SquadAssignment { squad: .EmtSquad, slot: 1, item_id: "sup-1", effective_rating: 130, personality_matched: true },
+    ]
+    let proposed: Vec<SquadAssignment> = [
+        SquadAssignment { squad: .EmtSquad, slot: 0, item_id: "lead-1", effective_rating: 270, job_matched: true, personality_matched: true },
+        SquadAssignment { squad: .EmtSquad, slot: 2, item_id: "sup-1", effective_rating: 138, personality_matched: true },
+        SquadAssignment { squad: .EmtSquad, slot: 1, item_id: "sup-2", effective_rating: 138, personality_matched: true },
+    ]
+
+    let diff = diff_squad_assignments(current, proposed)
+    assert diff.unchanged == 1
+    assert diff.moved == 1
+    assert diff.added == 1
+    assert diff.fort_delta == 146
+}
+
+test "OutpostCamera.project handles isometric, 2D top-down, zoom, pan, and 4-way yaw" {
+    let iso_cam = OutpostCamera { pan_x: 10.0, pan_y: -5.0, zoom: 1.0, yaw_quarter_turns: 0, isometric: true }
+    let (ox, oy) = iso_cam.project(0, 0, 0, 800.0, 600.0)
+    assert ox == 410.0 && oy == 295.0
+
+    let (_, high_y) = iso_cam.project(0, 0, 2, 800.0, 600.0)
+    assert high_y < oy
+
+    let top_cam = OutpostCamera { zoom: 2.0, yaw_quarter_turns: 0, isometric: false }
+    let (tx0, ty0) = top_cam.project(1, 0, 0, 400.0, 400.0)
+    assert tx0 == 232.0 && ty0 == 200.0
+
+    let rot1 = OutpostCamera { zoom: 2.0, yaw_quarter_turns: 1, isometric: false }
+    let (tx1, ty1) = rot1.project(1, 0, 0, 400.0, 400.0)
+    assert tx1 == 200.0 && ty1 == 232.0
+
+    let rot4 = OutpostCamera { zoom: 2.0, yaw_quarter_turns: 4, isometric: false }
+    let (tx4, ty4) = rot4.project(1, 0, 0, 400.0, 400.0)
+    assert tx4 == tx0 && ty4 == ty0
+
+    let layers = OutpostLayers {}
+    assert layers.walls && layers.traps && layers.amplifiers
+}
+
+test "count_outpost_structures counts all piece types and falls back to summary" {
+    let detailed = OutpostReport {
+        zone: .TwinePeaks
+        pieces: [
+            OutpostPiece { x: 0, y: 0, z: 0, kind: .Wall },
+            OutpostPiece { x: 1, y: 0, z: 0, kind: .Wall },
+            OutpostPiece { x: 0, y: 1, z: 0, kind: .Floor },
+            OutpostPiece { x: 1, y: 1, z: 0, kind: .Stair },
+            OutpostPiece { x: 2, y: 0, z: 1, kind: .Roof },
+            OutpostPiece { x: 0, y: 1, z: 0, kind: .Trap },
+            OutpostPiece { x: 5, y: 5, z: 0, kind: .Amplifier },
+            OutpostPiece { x: 0, y: 0, z: 0, kind: .Homebase },
+        ]
+    }
+    let counts = count_outpost_structures(detailed)
+    assert counts.walls == 2
+    assert counts.floors == 1
+    assert counts.stairs == 1
+    assert counts.roofs == 1
+    assert counts.traps == 1
+    assert counts.amplifiers == 1
+    assert counts.total_builds == 6
+
+    let summary_only = OutpostReport {
+        zone: .Stonewood
+        build_count: 420
+        trap_count: 85
+        amplifier_count: 4
+    }
+    let fallback = count_outpost_structures(summary_only)
+    assert fallback.total_builds == 420
+    assert fallback.traps == 85
+    assert fallback.amplifiers == 4
+}
+
+test "audit_inventory_with_catalog detects legacy, double-element, and modded perks" {
+    let legacy: Set<str> = Set.new()
+    let _ = legacy.insert("alteration:aid_g_ranged_incendiaryaffliction")
+    let current: Set<str> = Set.new()
+    let _ = current.insert("alteration:aid_att_critchance_t05")
+
+    let items: Vec<StwItem> = [
+        StwItem {
+            id: "legacy-1"
+            template_id: "Weapon:wid_siegebreaker"
+            name: "Legacy Siegebreaker"
+            kind: .Weapon
+            rarity: .Legendary
+            power_level: 130
+            perks: [
+                PerkSlot { index: 0, name: "alteration:aid_g_ranged_incendiaryaffliction" },
+                PerkSlot { index: 1, name: "alteration:aid_att_critchance_t05" },
+            ]
+        },
+        StwItem {
+            id: "double-1"
+            template_id: "Weapon:wid_gravedigger"
+            name: "Double El Grave"
+            kind: .Weapon
+            rarity: .Legendary
+            power_level: 130
+            perks: [
+                PerkSlot { index: 0, name: "Element: Fire" },
+                PerkSlot { index: 1, name: "Element: Water" },
+            ]
+        },
+        StwItem {
+            id: "modded-1"
+            template_id: "Trap:tid_ceiling_gas"
+            name: "Modded Gas Trap"
+            kind: .Trap
+            rarity: .Legendary
+            power_level: 130
+            perks: [
+                PerkSlot { index: 0, name: "alteration:aid_unknown_modded_slot" },
+            ]
+        },
+        StwItem {
+            id: "clean-1"
+            template_id: "Defender:did_sniper"
+            name: "Val"
+            kind: .Defender
+            rarity: .Legendary
+            power_level: 130
+            perks: [
+                PerkSlot { index: 0, name: "Fire Rate" },
+                PerkSlot { index: 1, name: "alteration:aid_att_critchance_t05" },
+            ]
+        },
+        StwItem {
+            id: "resource-skip"
+            template_id: "AccountResource:reagent_c_t01"
+            name: "Pure Drop of Rain"
+            kind: .Resource
+            rarity: .Rare
+            perks: [PerkSlot { index: 0, name: "Element: Fire" }, PerkSlot { index: 1, name: "Element: Water" }]
+        },
+    ]
+
+    let findings = audit_inventory_with_catalog(items, legacy, current)
+    assert findings.len() == 3
+    assert findings[0].item_id == "legacy-1" && (findings[0].flag is .LegacyPerks)
+    assert findings[1].item_id == "double-1" && (findings[1].flag is .DoubleElement)
+    assert findings[2].item_id == "modded-1" && (findings[2].flag is .ConfirmedModded)
+}
+
+test "find_slottable_duplicates picks unslotted non-favourite lowest-level spares and computes XP" {
+    let slotted: Set<str> = Set.new()
+    let _ = slotted.insert("sid_already_slotted_sr_t01")
+
+    let items: Vec<StwItem> = [
+        StwItem {
+            id: "keep-fav"
+            template_id: "Schematic:sid_siegebreaker_sr_t05"
+            name: "Siegebreaker"
+            kind: .Schematic
+            rarity: .Legendary
+            tier: 5
+            level: 50
+            power_level: 130
+            favourite: true
+        },
+        StwItem {
+            id: "spare-hi"
+            template_id: "Schematic:sid_siegebreaker_sr_t05"
+            name: "Siegebreaker"
+            kind: .Schematic
+            rarity: .Legendary
+            tier: 3
+            level: 30
+            power_level: 77
+            favourite: false
+        },
+        StwItem {
+            id: "spare-lo"
+            template_id: "Schematic:sid_siegebreaker_sr_t05"
+            name: "Siegebreaker"
+            kind: .Schematic
+            rarity: .Legendary
+            tier: 1
+            level: 1
+            power_level: 20
+            favourite: false
+        },
+        StwItem {
+            id: "single-unslotted"
+            template_id: "Schematic:sid_unique_vr_t01"
+            name: "Unique Rifle"
+            kind: .Schematic
+            rarity: .Epic
+            tier: 1
+            level: 1
+            favourite: false
+        },
+        StwItem {
+            id: "slotted-dup-1"
+            template_id: "Schematic:sid_already_slotted_sr_t01"
+            name: "Already Slotted"
+            kind: .Schematic
+            rarity: .Legendary
+            tier: 1
+            level: 1
+            favourite: false
+        },
+        StwItem {
+            id: "slotted-dup-2"
+            template_id: "Schematic:sid_already_slotted_sr_t01"
+            name: "Already Slotted"
+            kind: .Schematic
+            rarity: .Legendary
+            tier: 1
+            level: 1
+            favourite: false
+        },
+    ]
+
+    let result = find_slottable_duplicates(items, slotted)
+    assert result.slottable.len() == 1
+    assert result.slottable[0].id == "spare-lo"
+    assert result.estimated_xp_gain == 5_000
+}
+
+test "summarize_sixth_perks computes owned coverage and core reperk totals" {
+    let entries: Vec<SixthPerkEntry> = [
+        SixthPerkEntry { weapon_name: "Xenon Bow", weapon_set: "Neon", perk_name: "Affliction", owned: true, core_reperk_needed: false },
+        SixthPerkEntry { weapon_name: "Vacuum Tube Bow", weapon_set: "Vacuum", perk_name: "Chain Lightning", owned: true, core_reperk_needed: true },
+        SixthPerkEntry { weapon_name: "Plasmatic Discharger", weapon_set: "Fortnitemares", perk_name: "Slow", owned: false, core_reperk_needed: true },
+        SixthPerkEntry { weapon_name: "Potshot", weapon_set: "Spy", perk_name: "Standing Still", owned: false, core_reperk_needed: false },
+    ]
+    let summary = summarize_sixth_perks(entries)
+    assert summary.total_weapons == 4
+    assert summary.owned_count == 2
+    assert summary.core_reperk_needed == 2
+    assert summary.completion_percent == 50
+
+    let empty_entries: Vec<SixthPerkEntry> = []
+    let empty_summary = summarize_sixth_perks(empty_entries)
+    assert empty_summary.total_weapons == 0 && empty_summary.completion_percent == 0
+}
+
+test "filter_items and paginate_bounds handle queries, rarity floors, favourites, and clamping" {
+    let items: Vec<StwItem> = [
+        StwItem { id: "1", template_id: "Schematic:sid_xenon", name: "Xenon Bow", kind: .Schematic, rarity: .Legendary, favourite: true },
+        StwItem { id: "2", template_id: "Schematic:sid_blue_bow", name: "Scrapper Bow", kind: .Schematic, rarity: .Rare, favourite: true },
+        StwItem { id: "3", template_id: "Schematic:sid_nocturno", name: "Nocturno", kind: .Schematic, rarity: .Legendary, favourite: false },
+    ]
+
+    let filtered = filter_items(items, "bow", .Some(.Epic), true)
+    assert filtered.len() == 1 && filtered[0].id == "1"
+
+    let all_leg = filter_items(items, "", .Some(.Legendary), false)
+    assert all_leg.len() == 2
+
+    let (s0, e0, p0) = paginate_bounds(0, 0, 20)
+    assert s0 == 0 && e0 == 0 && p0 == 1
+    let (s1, e1, p1) = paginate_bounds(50, 0, 20)
+    assert s1 == 0 && e1 == 20 && p1 == 3
+    let (s2, e2, p2) = paginate_bounds(50, 2, 20)
+    assert s2 == 40 && e2 == 50 && p2 == 3
+    let (s3, e3, p3) = paginate_bounds(50, 99, 20)
+    assert s3 == 40 && e3 == 50 && p3 == 3
+    let (s4, e4, p4) = paginate_bounds(10, 0, 0)
+    assert s4 == 0 && e4 == 1 && p4 == 10
+}

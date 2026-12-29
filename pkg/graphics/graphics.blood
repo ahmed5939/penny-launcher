@@ -1,0 +1,102 @@
+namespace penny.graphics
+
+/// Any of these means the player has already chosen, so Penny leaves the drivers alone.
+const PLAYER_CHOICES: [str; 6] = [
+    "VK_LOADER_DRIVERS_SELECT",
+    "VK_LOADER_DRIVERS_DISABLE",
+    "VK_DRIVER_FILES",
+    "VK_ICD_FILENAMES",
+    "__NV_PRIME_RENDER_OFFLOAD",
+    "DRI_PRIME",
+]
+const INTEL_DRIVERS: str = "intel_icd*,intel_hasvk_icd*"
+const AMD_DRIVERS: str = "radeon_icd*,amd_icd*"
+
+/// One graphics card: its PCI maker, and whether a screen is plugged into it.
+@derive(Eq)
+pub struct Card {
+    pub vendor: str
+    pub has_screen: bool
+}
+
+pub extern service Setting {
+    fn set(name: std.ffi.CStr, value: std.ffi.CStr, replace: i32) -> i32 = "setenv";
+}
+
+/// The drivers worth loading, or none to load them all. Only answers when an NVIDIA card has no
+/// screen on it and an Intel or AMD one does, so a desktop drawing on NVIDIA is never touched.
+pub fn pick_drivers(cards: Vec<Card>) -> Option<str> {
+    let idle_nvidia = false
+    let choice: Option<str> = .None
+    for c in cards {
+        match c.vendor {
+            "0x10de" => {
+                if c.has_screen { return .None }
+                idle_nvidia = true
+            }
+            "0x8086" => if c.has_screen { choice = .Some(INTEL_DRIVERS) }
+            "0x1002" => if c.has_screen { choice = .Some(AMD_DRIVERS) }
+            _ => {}
+        }
+    }
+    if idle_nvidia { choice } else { .None }
+}
+
+/// Loading NVIDIA's driver wakes its card and slows every start, even when Penny draws on the
+/// other one. Call before the first window opens and before any other thread starts, with
+/// `std.sys.Env.Snapshot`, so the change never shows in [[child_env]].
+pub fn skip_idle_card() needs { std.sys.Env, std.sys.Fs, Setting } {
+    if !(std.os.target() is .Linux) { return }
+    for name in PLAYER_CHOICES { if std.sys.Env.var(name).is_some() { return } }
+    let .Some(drivers) = pick_drivers(find_cards()) else { return }
+    if !is_installed(drivers) { return }
+    if drivers == INTEL_DRIVERS {
+        let _ = Setting.set(c"VK_LOADER_DRIVERS_SELECT", c"intel_icd*,intel_hasvk_icd*", 0)
+    } else {
+        let _ = Setting.set(c"VK_LOADER_DRIVERS_SELECT", c"radeon_icd*,amd_icd*", 0)
+    }
+}
+
+/// The environment for a program Penny starts: the one Penny was given, read through
+/// `std.sys.Env.Snapshot`. A browser or a game must still find every card. None means "same as Penny".
+pub fn child_env() -> Option<Vec<str>> needs { std.sys.Env } {
+    if !(std.os.target() is .Linux) { return .None }
+    let out: Vec<str> = []
+    for e in std.sys.Env.vars_bytes() {
+        let line = "${std.text.from_utf8_lossy(e.key)}=${std.text.from_utf8_lossy(e.value)}"
+        // A value that is not text cannot be passed on unchanged, so it is left out.
+        if !line.contains("\u{fffd}") { out.push(line) }
+    }
+    .Some(out)
+}
+
+const CARDS_DIR: str = "/sys/class/drm"
+
+/// Lists `card0` and its screens, `card0-eDP-1`, from the kernel.
+priv fn find_cards() -> Vec<Card> needs { std.sys.Fs } {
+    let out: Vec<Card> = []
+    let entries = std.sys.Fs.list(CARDS_DIR) ?? []
+    for card in entries {
+        if !card.name.starts_with("card") || card.name.contains("-") { continue }
+        let vendor = std.sys.Fs.read_text("$CARDS_DIR/${card.name}/device/vendor") ?? ""
+        let has_screen = false
+        for port in entries {
+            if !port.name.starts_with("${card.name}-") { continue }
+            if (std.sys.Fs.read_text("$CARDS_DIR/${port.name}/status") ?? "").trim() == "connected" { has_screen = true }
+        }
+        out.push(Card { vendor: vendor.trim().clone(), has_screen })
+    }
+    out
+}
+
+/// True when one of `drivers` is really there. Naming only missing ones would leave no driver at all.
+priv fn is_installed(drivers: str) -> bool needs { std.sys.Fs } {
+    for dir in ["/usr/share/vulkan/icd.d", "/etc/vulkan/icd.d"] {
+        for file in std.sys.Fs.list(dir) ?? [] {
+            for pattern in std.text.split(drivers, ",") {
+                if file.name.starts_with(std.text.split(pattern, "*")[0]) { return true }
+            }
+        }
+    }
+    false
+}

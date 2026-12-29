@@ -1,0 +1,127 @@
+namespace penny.epic
+
+/// Everything a finished sign-in leaves behind. `secret` is the long-lived credential: seal it
+/// before it goes anywhere near a file.
+pub struct LinkedAccount {
+    pub account_id: str
+    pub display_name: str
+    pub device_id: str
+    pub secret: str
+    pub access_token: str
+    pub expires_in: u64
+}
+
+/// A Quick Login waiting for the player to approve it in their browser.
+@derive(Eq, Show)
+pub struct QuickLogin {
+    pub device_code: str
+    pub user_code: str
+    pub url: str
+    pub interval_secs: u64
+    pub expires_secs: u64
+}
+
+/// What Epic says about a Quick Login that is still open.
+pub enum QuickLoginAnswer {
+    Waiting
+    SlowDown
+    Expired
+    Approved { token: str }
+}
+
+/// Opens a Quick Login. Epic only offers this grant to the Switch client.
+pub fn begin_quick_login() -> QuickLogin needs { http.Client } fails { Error } {
+    let bootstrap = token_client_credentials(switch_quick_login_client())?
+    let challenge = start_quick_login(bootstrap.access_token)?
+    if challenge.device_code.is_empty() || !is_epic_page(challenge.verification_uri_complete) {
+        fail Error.Decode { detail: "incomplete device authorization" }
+    }
+    QuickLogin {
+        device_code: challenge.device_code
+        user_code: challenge.user_code
+        url: challenge.verification_uri_complete
+        interval_secs: if challenge.interval == 0 { 10 } else { challenge.interval }
+        expires_secs: if challenge.expires_in == 0 || challenge.expires_in > 600 { 600 } else { challenge.expires_in }
+    }
+}
+
+/// Asks once whether the player has approved. A network blip is not an answer, so it keeps waiting.
+pub fn check_quick_login(device_code: str) -> QuickLoginAnswer needs { http.Client } fails { Error } {
+    match try poll_quick_login(device_code) {
+        .Ok(token) => .Approved { token: token.access_token }
+        .Err(e) => {
+            if e is .Network { .. } { return .Waiting }
+            let code = e.code()
+            if code.ends_with("authorization_pending") || code == "errors.com.epicgames.not_found" { return .Waiting }
+            if code.ends_with("slow_down") { return .SlowDown }
+            if code.contains("expired") { return .Expired }
+            fail e
+        }
+    }
+}
+
+/// Trades the approved Quick Login for a saved sign-in on this device.
+pub fn finish_quick_login(token: str) -> LinkedAccount needs { http.Client } fails { Error } {
+    link_with_exchange_code(create_quick_login_exchange(token)?.code)?
+}
+
+pub fn link_with_exchange_code(code: str) -> LinkedAccount needs { http.Client } fails { Error } {
+    remember_device(token_from_exchange_code(code.trim(), android_client())?)?
+}
+
+pub fn link_with_authorization_code(code: str) -> LinkedAccount needs { http.Client } fails { Error } {
+    remember_device(token_from_auth_code(code.trim())?)?
+}
+
+/// Checks credentials the player already has by signing in with them.
+pub fn link_with_device_auth(creds: penny.domain.DeviceCredentials) -> LinkedAccount needs { http.Client } fails { Error } {
+    let token = token_from_device_auth(creds)?
+    LinkedAccount {
+        account_id: creds.account_id.clone()
+        display_name: name_or_id(token)
+        device_id: creds.device_id.clone()
+        secret: creds.secret.clone()
+        access_token: token.access_token.clone()
+        expires_in: token.expires_in
+    }
+}
+
+priv fn remember_device(token: OAuthToken) -> LinkedAccount needs { http.Client } fails { Error } {
+    if token.account_id.is_empty() { fail Error.Decode { detail: "token without an account" } }
+    let device = create_device_auth(token.access_token, token.account_id)?
+    LinkedAccount {
+        account_id: token.account_id.clone()
+        display_name: name_or_id(token)
+        device_id: device.device_id.clone()
+        secret: device.secret.clone()
+        access_token: token.access_token.clone()
+        expires_in: token.expires_in
+    }
+}
+
+priv fn name_or_id(token: OAuthToken) -> str {
+    if token.display_name.is_empty() { token.account_id.clone() } else { token.display_name.clone() }
+}
+
+/// True only for an https page on epicgames.com: the one kind of link Penny opens for a sign-in.
+pub fn is_epic_page(url: str) -> bool {
+    if !url.starts_with("https://") { return false }
+    let rest = url["https://".len()..].clone()
+    let host_len = rest.len()
+    for i in 0..rest.len() {
+        let b = rest.byte(i)
+        if b == '/' || b == '?' || b == '#' {
+            host_len = i
+            break
+        }
+        // No user info, port, spaces or anything else that could disguise the host.
+        let ok = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '.' || b == '-'
+        if !ok { return false }
+    }
+    let host = rest[..host_len].clone()
+    for i in host_len..rest.len() {
+        let b = rest.byte(i)
+        if b <= 32 || b >= 127 || b == '"' || b == '\'' || b == '`' || b == '\\' { return false }
+    }
+    host == "epicgames.com" || host.ends_with(".epicgames.com")
+}

@@ -1,0 +1,64 @@
+namespace penny.epic
+
+const TOKEN: str = r#"{"access_token":"tok","expires_in":28800,"expires_at":"2026-12-28T10:00:00.000Z","token_type":"bearer","refresh_token":"r","refresh_expires":115200,"account_id":"a1","client_id":"c","internal_client":true,"client_service":"prod-fn","displayName":"Power Penny","app":"prod-fn","in_app_id":"a1"}"#
+
+test "Quick Login goes from code to a saved device sign-in" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/account/api/oauth/deviceAuthorization", 200, r#"{"user_code":"ABCD","device_code":"dc","verification_uri":"https://www.epicgames.com/activate","verification_uri_complete":"https://www.epicgames.com/activate?userCode=ABCD","prompt":"login","expires_in":600,"interval":10,"client_id":"c"}"#)
+        http.ClientStubCtrl.on_get("/account/api/oauth/exchange", 200, r#"{"expiresInSeconds":299,"code":"ex","creatingClientId":"c","consumingClientId":null}"#)
+        http.ClientStubCtrl.on_post("/account/api/oauth/token", 200, TOKEN)
+        http.ClientStubCtrl.on_post("/account/api/public/account/a1/deviceAuth", 200, r#"{"deviceId":"d1","accountId":"a1","secret":"s1","userAgent":"x","created":{"location":"x","ipAddress":"x","dateTime":"x"}}"#)
+        let started = begin_quick_login()?
+        assert started.device_code == "dc" && started.interval_secs == 10
+        let answer = check_quick_login(started.device_code)?
+        let token = if answer is .Approved { token } { token } else { "" }
+        assert token == "tok"
+        let linked = finish_quick_login(token)?
+        assert linked.account_id == "a1" && linked.display_name == "Power Penny"
+        assert linked.device_id == "d1" && linked.secret == "s1"
+    }
+}
+
+priv fn poll_with(status: u16, body: str) -> str needs { http.Client, http.ClientStubCtrl } {
+    http.ClientStubCtrl.on_post("/account/api/oauth/token", status, body)
+    let before = http.ClientStubCtrl.request_count()
+    let answer = try check_quick_login("dc")
+    assert http.ClientStubCtrl.request_count() == before + 1
+    match move answer {
+        .Ok(.Waiting) => "waiting"
+        .Ok(.SlowDown) => "slow"
+        .Ok(.Expired) => "expired"
+        .Ok(.Approved { .. }) => "approved"
+        .Err(e) => e.describe()
+    }
+}
+
+test "an open Quick Login waits, slows down, expires, or reports a refusal" {
+    provide { http.Client.Stub(.empty()) } {
+        assert poll_with(400, r#"{"errorCode":"errors.com.epicgames.account.oauth.authorization_pending","errorMessage":"wait"}"#) == "waiting"
+    }
+    provide { http.Client.Stub(.empty()) } {
+        assert poll_with(400, r#"{"errorCode":"errors.com.epicgames.account.oauth.slow_down"}"#) == "slow"
+    }
+    provide { http.Client.Stub(.empty()) } {
+        assert poll_with(400, r#"{"errorCode":"errors.com.epicgames.account.oauth.expired_token"}"#) == "expired"
+    }
+    provide { http.Client.Stub(.empty()) } {
+        assert poll_with(403, r#"{"errorCode":"errors.com.epicgames.denied","errorMessage":"You said no."}"#) == "You said no."
+    }
+}
+
+test "only real Epic pages open for a sign-in" {
+    assert is_epic_page("https://www.epicgames.com/activate?userCode=ABCD")
+    assert is_epic_page("https://epicgames.com/id")
+    assert !is_epic_page("http://www.epicgames.com/activate")
+    assert !is_epic_page("https://epicgames.com.evil.example/activate")
+    assert !is_epic_page("https://evilepicgames.com/activate")
+    assert !is_epic_page("https://user@epicgames.com/activate")
+    assert !is_epic_page("https://www.epicgames.com/a b")
+}
+
+test "a pasted code cannot add form fields" {
+    assert form_value("abc-123_~.") == "abc-123_~."
+    assert form_value("a&grant_type=x") == "a%26grant_type%3Dx"
+}

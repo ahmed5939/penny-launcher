@@ -1,0 +1,198 @@
+namespace penny.domain
+
+test "format_commas formats small and large integers cleanly" {
+    assert format_commas(0) == "0"
+    assert format_commas(42) == "42"
+    assert format_commas(1000) == "1,000"
+    assert format_commas(1250000) == "1,250,000"
+    assert format_signed_commas(-4200) == "-4,200"
+}
+
+test "homebase_power matches maxed pre-v39 PennyDB curve" {
+    let research = research_fort(ResearchLevels {
+        fortitude: 120
+        offense: 120
+        resistance: 120
+        tech: 120
+    })
+    let squads = FortExact {
+        fortitude: 2745.0
+        offense: 2745.0
+        resistance: 2745.0
+        tech: 2745.0
+    }
+    let power = homebase_power(squads, research)
+    assert power > 144.0 && power < 147.0
+    let zero_power = homebase_power(FortExact {}, FortExact {})
+    assert zero_power == 1.0
+}
+
+test "parse_survivor_template parses leads and support survivors" {
+    let lead = parse_survivor_template("Worker:managerdoctor_sr_kingsly_t05")
+    assert lead is .Some(p) && p.is_lead && (p.rarity is .Legendary) && p.tier == 5
+
+    let mythic = parse_survivor_template("Worker:worker_karolina_ur_t05")
+    assert mythic is .Some(p) && !p.is_lead && (p.rarity is .Mythic) && p.tier == 5
+
+    assert parse_survivor_template("invalid_id").is_none()
+}
+
+test "support_personality_bonus gives +8 match and -2 mismatch for mythic/legendary lead" {
+    assert support_personality_bonus(.Legendary, true, 130) == 8
+    assert support_personality_bonus(.Legendary, false, 130) == -2
+    assert support_personality_bonus(.Legendary, false, 2) == 0
+    assert support_personality_bonus(.Epic, true, 90) == 5
+    assert support_personality_bonus(.Epic, false, 90) == 0
+}
+
+test "auto_fill_squads pairs matching job lead and matching personality support" {
+    let survivors: Vec<Survivor> = [
+        Survivor {
+            item_id: "lead-doc"
+            name: "Dr. Kingsly"
+            template_id: "Worker:managerdoctor_sr_kingsly_t05"
+            is_lead: true
+            rarity: .Mythic
+            tier: 5
+            level: 50
+            rating: 135
+            personality: "Analytical"
+            synergy: "Homebase.Manager.IsDoctor"
+        },
+        Survivor {
+            item_id: "sup-match"
+            name: "Karolina"
+            template_id: "Worker:worker_karolina_ur_t05"
+            is_lead: false
+            rarity: .Mythic
+            tier: 5
+            level: 50
+            rating: 138
+            personality: "Analytical"
+        },
+        Survivor {
+            item_id: "sup-other"
+            name: "Joel"
+            template_id: "Worker:worker_joel_ur_t05"
+            is_lead: false
+            rarity: .Mythic
+            tier: 5
+            level: 50
+            rating: 138
+            personality: "Dreamer"
+        },
+    ]
+    let plan = auto_fill_squads(survivors)
+    assert plan.len() == 3
+    let fort = evaluate_squad_fort(plan)
+    assert fort.fortitude >= 270
+}
+
+test "item_upgrade_eligibility enforces tier caps and favourite safety" {
+    let maxed_t4 = StwItem {
+        id: "1"
+        template_id: "Schematic:sid_assault_sr_t04"
+        name: "Siegebreaker"
+        kind: .Schematic
+        rarity: .Legendary
+        tier: 4
+        level: 40
+        power_level: 106
+        favourite: true
+    }
+    let e = item_upgrade_eligibility(maxed_t4)
+    assert !e.can_level_up
+    assert e.can_evolve
+    assert !e.can_upgrade_rarity
+    assert !e.can_recycle
+}
+
+test "choose_daily_reroll picks lowest V-Buck quest under threshold" {
+    let quests: Vec<QuestEntry> = [
+        QuestEntry { id: "q1", template_id: "d1", title: "Daily 130", category: "Daily", progress: 0, target: 3, vbucks_reward: 130, is_daily: true },
+        QuestEntry { id: "q2", template_id: "d2", title: "Daily 80", category: "Daily", progress: 0, target: 3, vbucks_reward: 80, is_daily: true },
+        QuestEntry { id: "q3", template_id: "d3", title: "Daily 90", category: "Daily", progress: 0, target: 3, vbucks_reward: 90, is_daily: true },
+    ]
+    let policy = DailyRerollPolicy { enabled: true, min_vbucks: 90 }
+    assert choose_daily_reroll(quests, policy) == .Some("q2")
+    let off = DailyRerollPolicy { enabled: false, min_vbucks: 90 }
+    assert choose_daily_reroll(quests, off).is_none()
+}
+
+test "audit_rare_item flags double element and modded perks" {
+    let double_el = StwItem {
+        id: "w1"
+        template_id: "Weapon:wid_gravedigger"
+        name: "Grave Digger"
+        kind: .Weapon
+        rarity: .Legendary
+        perks: [
+            PerkSlot { index: 0, name: "Fire Element" },
+            PerkSlot { index: 1, name: "Water Element" },
+        ]
+    }
+    assert audit_rare_item(double_el) is .Some(f) && (f.flag is .DoubleElement)
+
+    let modded = StwItem {
+        id: "w2"
+        template_id: "Weapon:wid_nocturno"
+        name: "Nocturno"
+        kind: .Weapon
+        rarity: .Legendary
+        perks: [PerkSlot { index: 0, name: "Crit Rating", is_modded: true }]
+    }
+    assert audit_rare_item(modded) is .Some(f) && (f.flag is .ConfirmedModded)
+}
+
+test "GameUserSettings INI roundtrip preserves unrelated lines and applies edits" {
+    let sample = "[/Script/FortniteGame.FortGameUserSettings]\nResolutionSizeX=1920\nResolutionSizeY=1080\nFullscreenMode=1\nFrameRateLimit=144.000000\nbUseVSync=False\nCustomKey=KeepMe\n\n[ScalabilityGroups]\nsg.ResolutionQuality=100.000000\nsg.ShadowQuality=0\n"
+    let parsed = read_game_settings(sample)
+    assert parsed.resolution_x == 1920
+    assert parsed.frame_rate_limit == 144
+    assert parsed.display_mode is .WindowedFullscreen
+
+    let edited = GameUserSettings { resolution_x: 2560, resolution_y: 1440, frame_rate_limit: 240, vsync: true, ..parsed }
+    let written = apply_game_settings(sample, edited)
+    assert written.contains("CustomKey=KeepMe")
+    let reparsed = read_game_settings(written)
+    assert reparsed.resolution_x == 2560
+    assert reparsed.resolution_y == 1440
+    assert reparsed.frame_rate_limit == 240
+    assert reparsed.vsync
+}
+
+test "AccountScope manages primary and multi-account members" {
+    let scope = AccountScope {}
+    assert !scope.has_primary()
+    scope.select_primary("acc-1")
+    scope.toggle_member("acc-2")
+    assert scope.scoped_count() == 2
+    scope.toggle_member("acc-1")
+    assert scope.primary_id == .Some("acc-2")
+    assert scope.scoped_count() == 1
+}
+
+test "RecycleCeiling defaults off and enforces rarity bounds" {
+    assert !RecycleCeiling.Off.recycles(.Common)
+    assert RecycleCeiling.Rare.recycles(.Common)
+    assert RecycleCeiling.Rare.recycles(.Rare)
+    assert !RecycleCeiling.Rare.recycles(.Epic)
+}
+
+test "navigation registry covers all routes and safe area landings" {
+    assert area_landing(.Home, false) is .Home
+    assert area_landing(.Account, false) is .AddAccount
+    assert area_landing(.Account, true) is .AccountHub
+    assert nav_item(.RareItemFinder).read_only
+    assert area_items(.Stw).len() >= 20
+}
+
+test "launch arguments match the original launcher" {
+    let args = build_launch_args(LaunchRequest { account_id: "id1", display_name: "Power Penny", exchange_code: "code", island_code: "campaign", extra_args: "-d3d12  -KEY=\"two words\"" })
+    let want: Vec<str> = [
+        "-AUTH_LOGIN=unused", "-AUTH_PASSWORD=code", "-AUTH_TYPE=exchangecode", "-epicapp=Fortnite", "-epicenv=Prod", "-EpicPortal",
+        "-epicusername=Power Penny", "-epicuserid=id1", "-IslandOverride=campaign", "-d3d12", "-KEY=two words",
+    ]
+    assert args == want
+    assert !is_island_id("a b") && !is_island_id("")
+}

@@ -1,0 +1,683 @@
+namespace penny.platform
+
+// Google CityHash64 constants (github.com/google/cityhash, via CUE4Parse).
+priv const CITY_K0: u64 = 0xc3a5c85c97cb3127u64
+priv const CITY_K1: u64 = 0xb492b66fbe98f273u64
+priv const CITY_K2: u64 = 0x9ae16a3b2f90404fu64
+priv const CITY_K_MUL: u64 = 0x9ddfea08eb382d69u64
+
+// UE5 IoStore `.utoc` layout constants (FIoStoreTocHeader / FIoStoreTocResource).
+priv const UTOC_MAGIC: str = "-==--==--==--==-"
+priv const UTOC_VERSION_PERFECT_HASH: u8 = 4
+priv const UTOC_VERSION_PERFECT_HASH_OVERFLOW: u8 = 5
+priv const UTOC_VERSION_REPLACE_HASH: u8 = 8
+priv const UTOC_CONTAINER_SIGNED: u8 = 4
+priv const UTOC_CONTAINER_INDEXED: u8 = 8
+
+priv const UTOC_HDR_VERSION: u64 = 16
+priv const UTOC_HDR_HEADER_SIZE: u64 = 20
+priv const UTOC_HDR_ENTRY_COUNT: u64 = 24
+priv const UTOC_HDR_BLOCK_ENTRY_COUNT: u64 = 28
+priv const UTOC_HDR_METHOD_NAME_COUNT: u64 = 36
+priv const UTOC_HDR_METHOD_NAME_LENGTH: u64 = 40
+priv const UTOC_HDR_DIRECTORY_INDEX_SIZE: u64 = 48
+priv const UTOC_HDR_CONTAINER_FLAGS: u64 = 80
+priv const UTOC_HDR_ENCRYPTION_METHOD: u64 = 81
+priv const UTOC_HDR_PERFECT_HASH_SEEDS_COUNT: u64 = 84
+priv const UTOC_HDR_CHUNKS_WITHOUT_PERFECT_HASH_COUNT: u64 = 96
+
+priv fn city_rotate(val: u64, shift: u64) -> u64 {
+    if shift == 0 { val } else { val.rotate_right(shift) }
+}
+
+@overflow(wrap)
+priv fn city_shift_mix(val: u64) -> u64 {
+    val ^ (val >> 47)
+}
+
+priv fn fetch64_le(data: [u8], offset: u64) -> u64 {
+    data[offset].to_u64()
+        | (data[offset + 1].to_u64() << 8)
+        | (data[offset + 2].to_u64() << 16)
+        | (data[offset + 3].to_u64() << 24)
+        | (data[offset + 4].to_u64() << 32)
+        | (data[offset + 5].to_u64() << 40)
+        | (data[offset + 6].to_u64() << 48)
+        | (data[offset + 7].to_u64() << 56)
+}
+
+priv fn fetch32_le(data: [u8], offset: u64) -> u64 {
+    data[offset].to_u64()
+        | (data[offset + 1].to_u64() << 8)
+        | (data[offset + 2].to_u64() << 16)
+        | (data[offset + 3].to_u64() << 24)
+}
+
+priv fn read_u40_be(data: [u8], offset: u64) -> u64 {
+    (data[offset].to_u64() << 32)
+        | (data[offset + 1].to_u64() << 24)
+        | (data[offset + 2].to_u64() << 16)
+        | (data[offset + 3].to_u64() << 8)
+        | data[offset + 4].to_u64()
+}
+
+@overflow(wrap)
+priv fn city_hash_len_16_mul(u: u64, v: u64, mul: u64) -> u64 {
+    let a = (u ^ v) * mul
+    a ^= a >> 47
+    let b = (v ^ a) * mul
+    b ^= b >> 47
+    b * mul
+}
+
+priv fn city_hash_len_16(u: u64, v: u64) -> u64 {
+    city_hash_len_16_mul(u, v, CITY_K_MUL)
+}
+
+@overflow(wrap)
+priv fn weak_hash_len_32_at(data: [u8], offset: u64, a0: u64, b0: u64) -> (u64, u64) {
+    let w = fetch64_le(data, offset)
+    let x = fetch64_le(data, offset + 8)
+    let y = fetch64_le(data, offset + 16)
+    let z = fetch64_le(data, offset + 24)
+    let a = a0 + w
+    let b = city_rotate(b0 + a + z, 21)
+    let c = a
+    a += x
+    a += y
+    b += city_rotate(a, 44)
+    (a + z, b + c)
+}
+
+@overflow(wrap)
+priv fn city_hash_0_to_16(data: [u8]) -> u64 {
+    let len = data.len()
+    if len >= 8 {
+        let mul = CITY_K2 + len * 2
+        let a = fetch64_le(data, 0) + CITY_K2
+        let b = fetch64_le(data, len - 8)
+        let c = city_rotate(b, 37) * mul + a
+        let d = (city_rotate(a, 25) + b) * mul
+        return city_hash_len_16_mul(c, d, mul)
+    }
+    if len >= 4 {
+        let mul = CITY_K2 + len * 2
+        let a = fetch32_le(data, 0)
+        return city_hash_len_16_mul(len + (a << 3), fetch32_le(data, len - 4), mul)
+    }
+    if len > 0 {
+        let a = data[0].to_u64()
+        let b = data[len >> 1].to_u64()
+        let c = data[len - 1].to_u64()
+        let y = a + (b << 8)
+        let z = len + (c << 2)
+        return city_shift_mix((y * CITY_K2) ^ (z * CITY_K0)) * CITY_K2
+    }
+    CITY_K2
+}
+
+@overflow(wrap)
+priv fn city_hash_17_to_32(data: [u8]) -> u64 {
+    let len = data.len()
+    let mul = CITY_K2 + len * 2
+    let a = fetch64_le(data, 0) * CITY_K1
+    let b = fetch64_le(data, 8)
+    let c = fetch64_le(data, len - 8) * mul
+    let d = fetch64_le(data, len - 16) * CITY_K2
+    city_hash_len_16_mul(
+        city_rotate(a + b, 43) + city_rotate(c, 30) + d,
+        a + city_rotate(b + CITY_K2, 18) + c,
+        mul,
+    )
+}
+
+@overflow(wrap)
+priv fn city_hash_33_to_64(data: [u8]) -> u64 {
+    let len = data.len()
+    let mul = CITY_K2 + len * 2
+    let a = fetch64_le(data, 0) * CITY_K2
+    let b = fetch64_le(data, 8)
+    let c = fetch64_le(data, len - 24)
+    let d = fetch64_le(data, len - 32)
+    let e = fetch64_le(data, 16) * CITY_K2
+    let f = fetch64_le(data, 24) * 9u64
+    let g = fetch64_le(data, len - 8)
+    let h = fetch64_le(data, len - 16) * mul
+    let u = city_rotate(a + g, 43) + (city_rotate(b, 30) + c) * 9u64
+    let v = ((a + g) ^ d) + f + 1u64
+    let w = ((u + v) * mul).swap_bytes() + h
+    let x = city_rotate(e + f, 42) + c
+    let y = (((v + w) * mul).swap_bytes() + g) * mul
+    let z = e + f + c
+    a = ((x + z) * mul + y).swap_bytes() + b
+    b = city_shift_mix((z + a) * mul + d + h) * mul
+    b + x
+}
+
+/// Exact 1-to-1 Google CityHash64 implementation matching UE5 IoStore / CUE4Parse.
+@overflow(wrap)
+pub fn city_hash_64(data: [u8]) -> u64 {
+    let len = data.len()
+    if len == 0 { return CITY_K2 }
+    if len <= 16 { return city_hash_0_to_16(data) }
+    if len <= 32 { return city_hash_17_to_32(data) }
+    if len <= 64 { return city_hash_33_to_64(data) }
+
+    let x = fetch64_le(data, len - 40)
+    let y = fetch64_le(data, len - 16) + fetch64_le(data, len - 56)
+    let z = city_hash_len_16(fetch64_le(data, len - 48) + len, fetch64_le(data, len - 24))
+    let v = weak_hash_len_32_at(data, len - 64, len, z)
+    let w = weak_hash_len_32_at(data, len - 32, y + CITY_K1, x)
+    x = x * CITY_K1 + fetch64_le(data, 0)
+
+    let remaining = (len - 1) & 0xffffffffffffffc0u64
+    let offset: u64 = 0
+    while remaining > 0 {
+        x = city_rotate(x + y + v.0 + fetch64_le(data, offset + 8), 37) * CITY_K1
+        y = city_rotate(y + v.1 + fetch64_le(data, offset + 48), 42) * CITY_K1
+        x ^= w.1
+        y += v.0 + fetch64_le(data, offset + 40)
+        z = city_rotate(z + w.0, 33) * CITY_K1
+        v = weak_hash_len_32_at(data, offset, v.1 * CITY_K1, x + w.0)
+        w = weak_hash_len_32_at(data, offset + 32, z + w.1, y + fetch64_le(data, offset + 16))
+        let tmp = z
+        z = x
+        x = tmp
+        offset += 64
+        remaining -= 64
+    }
+
+    city_hash_len_16(
+        city_hash_len_16(v.0, w.0) + city_shift_mix(y) * CITY_K1 + z,
+        city_hash_len_16(v.1, w.1) + x,
+    )
+}
+
+/// Byte range of one IoStore chunk inside the paired `.ucas` container.
+@derive(Copy, Eq, Show)
+pub struct TocChunk {
+    pub offset: u64
+    pub length: u64
+}
+
+/// One compression block entry in an IoStore `.utoc`.
+@derive(Copy, Eq, Show)
+pub struct TocBlock {
+    pub offset: u64
+    pub compressed_size: u64
+    pub uncompressed_size: u64
+    pub method_index: u8
+}
+
+/// Parsed UE5 IoStore `.utoc` header, chunk offset table, compression blocks, and meta section.
+@derive(Eq, Show)
+pub struct TocLayout {
+    pub version: u8
+    pub chunks: Vec<TocChunk>
+    pub blocks: Vec<TocBlock>
+    pub meta_base_offset: u64
+    pub meta_entry_size: u64
+    pub sha1_chunks: bool
+}
+
+/// Returns the byte offset of chunk `index`'s hash entry inside the `.utoc` file.
+pub fn TocLayout.meta_offset_for(layout: TocLayout, index: u64) -> u64 {
+    layout.meta_base_offset + index * layout.meta_entry_size
+}
+
+/// Parses an unencrypted UE5 IoStore `.utoc` byte buffer into its chunk/block layout.
+pub fn parse_utoc_bytes(toc: [u8]) -> TocLayout fails { Error } {
+    if toc.len() < 100 {
+        fail Error.Decode { detail: "Not a valid .utoc file (buffer shorter than header)" }
+    }
+    for i in 0..16 {
+        if toc[i] != UTOC_MAGIC.byte(i) {
+            fail Error.Decode { detail: "Not a .utoc file (bad IoStore magic)" }
+        }
+    }
+
+    let version = toc[UTOC_HDR_VERSION]
+    if toc[UTOC_HDR_ENCRYPTION_METHOD] != 0 {
+        fail Error.Decode { detail: "Encrypted .utoc containers are not supported" }
+    }
+
+    let header_size = fetch32_le(toc, UTOC_HDR_HEADER_SIZE)
+    if header_size < 100 || header_size > toc.len() {
+        fail Error.Decode { detail: "Invalid .utoc header size" }
+    }
+
+    let entry_count = fetch32_le(toc, UTOC_HDR_ENTRY_COUNT)
+    let block_entry_count = fetch32_le(toc, UTOC_HDR_BLOCK_ENTRY_COUNT)
+    let method_name_count = fetch32_le(toc, UTOC_HDR_METHOD_NAME_COUNT)
+    let method_name_length = fetch32_le(toc, UTOC_HDR_METHOD_NAME_LENGTH)
+    let directory_index_size = fetch32_le(toc, UTOC_HDR_DIRECTORY_INDEX_SIZE)
+    let container_flags = toc[UTOC_HDR_CONTAINER_FLAGS]
+    let perfect_hash_seeds_count = fetch32_le(toc, UTOC_HDR_PERFECT_HASH_SEEDS_COUNT)
+    let chunks_without_perfect_hash_count = fetch32_le(toc, UTOC_HDR_CHUNKS_WITHOUT_PERFECT_HASH_COUNT)
+
+    let pos = header_size
+
+    // Chunk IDs (12 bytes each).
+    let chunk_ids_bytes = entry_count * 12
+    if pos + chunk_ids_bytes > toc.len() {
+        fail Error.Decode { detail: "Truncated .utoc chunk ID table" }
+    }
+    pos += chunk_ids_bytes
+
+    // Chunk offset/length pairs (10 bytes each: 40-bit BE offset, 40-bit BE length).
+    let chunk_offsets_bytes = entry_count * 10
+    if pos + chunk_offsets_bytes > toc.len() {
+        fail Error.Decode { detail: "Truncated .utoc chunk offset table" }
+    }
+    let chunks: Vec<TocChunk> = Vec.with_capacity(entry_count)
+    for i in 0..entry_count {
+        let base = pos + i * 10
+        chunks.push(TocChunk {
+            offset: read_u40_be(toc, base)
+            length: read_u40_be(toc, base + 5)
+        })
+    }
+    pos += chunk_offsets_bytes
+
+    // Perfect-hash lookup tables (UE5 v4/v5+).
+    if version >= UTOC_VERSION_PERFECT_HASH {
+        let seeds_bytes = perfect_hash_seeds_count * 4
+        if pos + seeds_bytes > toc.len() {
+            fail Error.Decode { detail: "Truncated .utoc perfect hash seeds table" }
+        }
+        pos += seeds_bytes
+    }
+    if version >= UTOC_VERSION_PERFECT_HASH_OVERFLOW {
+        let overflow_bytes = chunks_without_perfect_hash_count * 4
+        if pos + overflow_bytes > toc.len() {
+            fail Error.Decode { detail: "Truncated .utoc perfect hash overflow table" }
+        }
+        pos += overflow_bytes
+    }
+
+    // Compression block entries (12 bytes each).
+    let blocks_bytes = block_entry_count * 12
+    if pos + blocks_bytes > toc.len() {
+        fail Error.Decode { detail: "Truncated .utoc compression block table" }
+    }
+    let blocks: Vec<TocBlock> = Vec.with_capacity(block_entry_count)
+    for i in 0..block_entry_count {
+        let base = pos + i * 12
+        let raw = fetch64_le(toc, base)
+        let raw_meta = fetch32_le(toc, base + 8)
+        blocks.push(TocBlock {
+            offset: raw & 0xffffffffffu64
+            compressed_size: (raw >> 40) & 0xffffffu64
+            uncompressed_size: raw_meta & 0xffffffu64
+            method_index: ((raw_meta >> 24) & 0xffu64).to_u8()
+        })
+    }
+    pos += blocks_bytes
+
+    // Compression method names.
+    let method_names_bytes = method_name_count * method_name_length
+    if pos + method_names_bytes > toc.len() {
+        fail Error.Decode { detail: "Truncated .utoc compression method names" }
+    }
+    pos += method_names_bytes
+
+    // Signed containers carry block signatures.
+    if (container_flags & UTOC_CONTAINER_SIGNED) != 0 {
+        if pos + 4 > toc.len() {
+            fail Error.Decode { detail: "Truncated .utoc signature header" }
+        }
+        let hash_size = fetch32_le(toc, pos)
+        let sig_bytes = 4 + hash_size + hash_size + 20 * block_entry_count
+        if pos + sig_bytes > toc.len() {
+            fail Error.Decode { detail: "Truncated .utoc signature section" }
+        }
+        pos += sig_bytes
+    }
+
+    // Directory index.
+    if version >= 2 && (container_flags & UTOC_CONTAINER_INDEXED) != 0 {
+        if pos + directory_index_size > toc.len() {
+            fail Error.Decode { detail: "Truncated .utoc directory index" }
+        }
+        pos += directory_index_size
+    }
+
+    let sha1_chunks = version >= UTOC_VERSION_REPLACE_HASH
+    let meta_entry_size: u64 = if sha1_chunks { 24 } else { 9 }
+    let meta_bytes = entry_count * meta_entry_size
+    if pos + meta_bytes > toc.len() {
+        fail Error.Decode { detail: "Truncated .utoc chunk metadata array" }
+    }
+
+    TocLayout {
+        version
+        chunks
+        blocks
+        meta_base_offset: pos
+        meta_entry_size
+        sha1_chunks
+    }
+}
+
+/// Scans `haystack` for the first exact occurrence of `needle`.
+pub fn find_byte_needle(haystack: [u8], needle: [u8]) -> Option<u64> {
+    let nlen = needle.len()
+    let hlen = haystack.len()
+    if nlen == 0 || nlen > hlen {
+        return .None
+    }
+    let first = needle[0]
+    let last = needle[nlen - 1]
+    let limit = hlen - nlen + 1
+    for i in 0..limit {
+        if haystack[i] != first || haystack[i + nlen - 1] != last {
+            continue
+        }
+        let matched = for j in 1..nlen {
+            if haystack[i + j] != needle[j] {
+                break false
+            }
+        } else {
+            true
+        }
+        if matched {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Binary patch specification for a supported `.ucas` file tweak.
+@derive(Eq, Show)
+pub struct TweakSpec {
+    pub kind: penny.domain.FileTweakKind
+    pub chunk_file: str
+    pub original_needle: Vec<u8>
+    pub patched_needle: Vec<u8>
+    pub supported: bool
+    pub summary: str
+}
+
+priv fn str_to_bytes(s: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(s.len())
+    for i in 0..s.len() {
+        out.push(s.byte(i))
+    }
+    out
+}
+
+priv fn hex_bytes(hex: str) -> Vec<u8> {
+    match try std.text.from_hex(hex) {
+        .Ok(v) => move v
+        .Err(_) => []
+    }
+}
+
+/// Returns the exact pakchunk filename and byte needles for each file tweak.
+pub fn tweak_spec(kind: penny.domain.FileTweakKind) -> TweakSpec {
+    match kind {
+        .Airstrike => TweakSpec {
+            kind
+            chunk_file: "pakchunk30-WindowsClient.ucas"
+            original_needle: hex_bytes("000A0C039A99193F")
+            patched_needle: hex_bytes("000A0C0300008060")
+            supported: true
+            summary: "Airstrike impact radius needle in pakchunk30"
+        }
+        .DevBuilds => TweakSpec {
+            kind
+            chunk_file: "pakchunk10-WindowsClient.ucas"
+            original_needle: str_to_bytes("PBWA_BG_ArchwayLargeSu")
+            patched_needle: str_to_bytes("@@@@_BG_ArchwayLargeSu")
+            supported: true
+            summary: "Developer build archway asset needle in pakchunk10"
+        }
+        .DevStairs => {
+            let prefix = "263C2F47616D652F4275696C64696E672F4163746F72426C75657072696E74732F4E617669676174696F6E4C696E6B5F537461697252417468656E61506C61796572576F6F6431547970652E2E416C2E466C6F6F725374616943757276656444656661756C745363656E65526F6F745F434E6F6E6553697A3653746169634D7368436F6D706F6E656E7430"
+            let orig_tail = "504257415F57315F5F505343535F4E6F646553696D"
+            let patch_tail = "000000000000005F5F505343535F4E6F646553696D"
+            TweakSpec {
+                kind
+                chunk_file: "pakchunk30-WindowsClient.ucas"
+                original_needle: hex_bytes("${prefix}${orig_tail}")
+                patched_needle: hex_bytes("${prefix}${patch_tail}")
+                supported: true
+                summary: "Developer wood stair blueprint needle in pakchunk30"
+            }
+        }
+        .TrapHeight => {
+            let base_prefix = "05300012"
+            let base_suffix = "0F004201011F00005F00F20600B1F0051800310323"
+            TweakSpec {
+                kind
+                chunk_file: "pakchunk11-WindowsClient.ucas"
+                original_needle: hex_bytes("${base_prefix}74C2${base_suffix}")
+                patched_needle: hex_bytes("${base_prefix}0000${base_suffix}")
+                supported: true
+                summary: "B.A.S.E. placement height needle in pakchunk11"
+            }
+        }
+        .WorkerPower => TweakSpec {
+            kind
+            chunk_file: ""
+            original_needle: []
+            patched_needle: []
+            supported: false
+            summary: "Profile JSON generator (no .ucas file patch required)"
+        }
+    }
+}
+
+priv fn utoc_path_for(ucas_path: str) -> str {
+    let lower = penny.domain.to_ascii_lower(ucas_path)
+    if lower.ends_with(".ucas") && ucas_path.len() >= 5 {
+        let stem = ucas_path[..ucas_path.len() - 5].clone()
+        "${stem}.utoc"
+    } else {
+        "${ucas_path}.utoc"
+    }
+}
+
+priv fn is_chunk_uncompressed(chunk: TocChunk, blocks: [TocBlock]) -> bool {
+    let chunk_end = chunk.offset + chunk.length
+    for block in blocks {
+        let overlaps = block.offset < chunk_end && (block.offset + block.compressed_size) > chunk.offset
+        if overlaps && block.method_index != 0 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn find_chunk_index(chunks: [TocChunk], patch_offset: u64) -> Option<u64> {
+    for i in 0..chunks.len() {
+        let c = chunks[i]
+        if patch_offset >= c.offset && patch_offset < c.offset + c.length {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+/// Inspects `paks_dir` to determine whether `kind` is currently active, ready, or missing.
+pub fn detect_tweak_state(paks_dir: str, kind: penny.domain.FileTweakKind) -> penny.domain.FileTweakEntry needs { std.sys.Fs } {
+    let spec = tweak_spec(kind)
+    if !spec.supported {
+        return penny.domain.FileTweakEntry {
+            kind
+            enabled: false
+            backed_up: false
+            status: spec.summary
+        }
+    }
+    let ucas_path = std.path.join(paks_dir, spec.chunk_file)
+    if !(std.sys.Fs.exists(ucas_path) ?? false) {
+        return penny.domain.FileTweakEntry {
+            kind
+            enabled: false
+            backed_up: false
+            status: "${spec.chunk_file} not found"
+        }
+    }
+    let ucas_bytes = match try std.sys.Fs.read(ucas_path) {
+        .Ok(b) => move b
+        .Err(_) => return penny.domain.FileTweakEntry {
+            kind
+            enabled: false
+            backed_up: false
+            status: "Could not read ${spec.chunk_file}"
+        }
+    }
+    let utoc_path = utoc_path_for(ucas_path)
+    let has_utoc = std.sys.Fs.exists(utoc_path) ?? false
+    if find_byte_needle(ucas_bytes, spec.patched_needle).is_some() {
+        return penny.domain.FileTweakEntry {
+            kind
+            enabled: true
+            backed_up: has_utoc
+            status: "Active (${spec.chunk_file})"
+        }
+    }
+    if find_byte_needle(ucas_bytes, spec.original_needle).is_some() {
+        return penny.domain.FileTweakEntry {
+            kind
+            enabled: false
+            backed_up: has_utoc
+            status: "Ready (${spec.chunk_file})"
+        }
+    }
+    penny.domain.FileTweakEntry {
+        kind
+        enabled: false
+        backed_up: has_utoc
+        status: "Target signature not found in ${spec.chunk_file}"
+    }
+}
+
+priv fn patch_utoc_chunk_hash(
+    mut utoc_bytes: Vec<u8>,
+    layout: TocLayout,
+    chunk_idx: u64,
+    chunk_data: [u8],
+) -> str fails { Error } {
+    let meta_off = layout.meta_offset_for(chunk_idx)
+    if layout.sha1_chunks {
+        if meta_off + 20 > utoc_bytes.len() {
+            fail Error.Decode { detail: "Chunk SHA-1 metadata offset out of bounds" }
+        }
+        if chunk_data.len() >= (1u64 << 61) {
+            fail Error.Decode { detail: "Chunk exceeds SHA-1 maximum length" }
+        }
+        let digest = std.crypto.sha1(chunk_data)
+        for i in 0..20 {
+            utoc_bytes[meta_off + i] = digest[i]
+        }
+        "SHA-1"
+    } else {
+        if meta_off + 8 > utoc_bytes.len() {
+            fail Error.Decode { detail: "Chunk CityHash64 metadata offset out of bounds" }
+        }
+        let hash = city_hash_64(chunk_data)
+        for i in 0..8 {
+            utoc_bytes[meta_off + i] = ((hash >> (i * 8)) & 0xffu64).to_u8()
+        }
+        "CityHash64"
+    }
+}
+
+/// Safely toggles `kind` inside `paks_dir`, repairing the paired `.utoc` chunk hash
+/// (SHA-1 on TOC v8+, CityHash64 on older TOCs) so the IoStore container stays intact.
+pub fn toggle_tweak_file(paks_dir: str, kind: penny.domain.FileTweakKind) -> penny.domain.FileTweakEntry needs { std.sys.Fs } fails { Error } {
+    let spec = tweak_spec(kind)
+    if !spec.supported {
+        fail Error.InvalidPath { detail: spec.summary }
+    }
+
+    let ucas_path = std.path.join(paks_dir, spec.chunk_file)
+    let utoc_path = utoc_path_for(ucas_path)
+    if !(std.sys.Fs.exists(ucas_path) ?? false) {
+        fail Error.Io { path: ucas_path, detail: "${spec.chunk_file} not found" }
+    }
+    if !(std.sys.Fs.exists(utoc_path) ?? false) {
+        fail Error.Io { path: utoc_path, detail: "Paired .utoc file not found next to ${spec.chunk_file}" }
+    }
+
+    let ucas_bytes = try {
+        std.sys.Fs.read(ucas_path)?
+    } catch {
+        e => fail Error.Io { path: ucas_path.clone(), detail: "$e" }
+    }
+    let utoc_bytes = try {
+        std.sys.Fs.read(utoc_path)?
+    } catch {
+        e => fail Error.Io { path: utoc_path.clone(), detail: "$e" }
+    }
+
+    let patch_offset: u64 = 0
+    let next_enabled = false
+    let replacement: Vec<u8> = []
+    if find_byte_needle(ucas_bytes, spec.patched_needle) is .Some(off) {
+        patch_offset = off
+        next_enabled = false
+        replacement = spec.original_needle.clone()
+    } else if find_byte_needle(ucas_bytes, spec.original_needle) is .Some(off) {
+        patch_offset = off
+        next_enabled = true
+        replacement = spec.patched_needle.clone()
+    } else {
+        fail Error.Decode { detail: "Target signature not found in ${spec.chunk_file}" }
+    }
+
+    let layout = parse_utoc_bytes(utoc_bytes)?
+    let .Some(chunk_idx) = find_chunk_index(layout.chunks, patch_offset) else {
+        fail Error.Decode { detail: "Patched offset does not belong to any chunk in the .utoc" }
+    }
+    let chunk = layout.chunks[chunk_idx]
+    if patch_offset + replacement.len() > chunk.offset + chunk.length {
+        fail Error.Decode { detail: "Patch range crosses an IoStore chunk boundary" }
+    }
+    if chunk.offset + chunk.length > ucas_bytes.len() {
+        fail Error.Decode { detail: "Chunk bounds exceed .ucas file size" }
+    }
+    if !is_chunk_uncompressed(chunk, layout.blocks) {
+        fail Error.Decode { detail: "Affected IoStore chunk is compressed and cannot be patched safely" }
+    }
+
+    let original_ucas = ucas_bytes.clone()
+    for i in 0..replacement.len() {
+        ucas_bytes[patch_offset + i] = replacement[i]
+    }
+
+    let hash_label = patch_utoc_chunk_hash(
+        mut utoc_bytes,
+        layout,
+        chunk_idx,
+        ucas_bytes[chunk.offset..chunk.offset + chunk.length],
+    )?
+
+    try {
+        std.sys.Fs.write(ucas_path, ucas_bytes)?
+    } catch {
+        e => fail Error.Io { path: ucas_path.clone(), detail: "$e" }
+    }
+
+    let utoc_write = try std.sys.Fs.write(utoc_path, utoc_bytes)
+    if utoc_write is .Err(err) {
+        // Restore original .ucas bytes so the container is never left half-patched.
+        if (try std.sys.Fs.write(ucas_path, original_ucas)) is .Err(restore_err) {
+            fail Error.Io {
+                path: utoc_path
+                detail: "Failed to write .utoc ($err) and failed to restore .ucas ($restore_err)"
+            }
+        }
+        fail Error.Io { path: utoc_path, detail: "$err" }
+    }
+
+    let action = if next_enabled { "Activated" } else { "Reverted" }
+    penny.domain.FileTweakEntry {
+        kind
+        enabled: next_enabled
+        backed_up: true
+        status: "${action} (TOC ${hash_label} refreshed)"
+    }
+}

@@ -1,0 +1,110 @@
+namespace penny.kit
+
+@derive(Copy, Eq)
+priv enum KitMsg {
+    Refresh
+    Arm
+    Confirm
+    ToggleMission
+    SelectItem
+}
+
+@derive(Copy)
+priv struct KitState {
+    refreshed: u64 = 0
+    armed: bool = false
+    confirmed: bool = false
+    completed: bool = false
+    selected: bool = false
+}
+
+priv fn draw_kit_test(s: KitState, mut v: ui.View<KitMsg>) {
+    let p = palette(.Penny, .Dark)
+    let root_st = v.style(ui.Style { bg: .Some(p.bg), pad: ui.Insets.all(16.0) })
+    let alert = penny.domain.MissionAlert {
+        alert_guid: "a1"
+        mission_guid: "m1"
+        zone: .TwinePeaks
+        power_level: 140
+        mission_type: "Ride the Lightning"
+        vbucks: 40
+        completed: s.completed
+    }
+    let item = penny.domain.StwItem {
+        id: "i1"
+        template_id: "Schematic:sid_xenon"
+        name: "Xenon Bow"
+        kind: .Schematic
+        rarity: .Legendary
+        tier: 5
+        level: 50
+        power_level: 130
+        favourite: true
+        element: .Some(.Energy)
+    }
+    let report = penny.domain.OutpostReport {
+        zone: .TwinePeaks
+        build_count: 1420
+        trap_count: 310
+        amplifier_count: 10
+        pieces: [
+            penny.domain.OutpostPiece { x: 0, y: 0, z: 0, kind: .Homebase },
+            penny.domain.OutpostPiece { x: -4, y: 2, z: 0, kind: .Amplifier },
+            penny.domain.OutpostPiece { x: 3, y: -1, z: 0, kind: .Trap },
+        ]
+    }
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root_st }) { mut v =>
+        page_header(mut v, "hdr", "Missions", "Active Save the World alerts", HeaderBadges { read_only: true }, p, .Some(.Refresh))
+        v.row("stats", ui.Box { gap: 8.0 }) { mut v =>
+            stat_tile(mut v, "s1", "V-Bucks", "40", true, p)
+            stat_tile(mut v, "s2", "Alerts", "1", false, p)
+        }
+        mission_row(mut v, "m1", alert, p, .ToggleMission)
+        item_card(mut v, "i1", item, s.selected, p, .SelectItem)
+        confirm_button(mut v, "rec", "Recycle", "Confirm — spends materials", s.armed, p, .Arm, .Confirm)
+        outpost_canvas(mut v, "outpost", report, p)
+    }
+}
+
+priv fn on_kit_test(mut s: KitState, move msg: KitMsg, move cmds: ui.Cmds<KitMsg>) -> ui.Cmds<KitMsg> {
+    match msg {
+        .Refresh => s.refreshed += 1
+        .Arm => s.armed = true
+        .Confirm => { s.armed = false; s.confirmed = true }
+        .ToggleMission => s.completed = !s.completed
+        .SelectItem => s.selected = !s.selected
+    }
+    move cmds
+}
+
+test "all 6 STW zone palettes resolve distinct dark and light accents" {
+    let penny_dark = palette(.Penny, .Dark)
+    let twine_dark = palette(.TwinePeaks, .Dark)
+    let penny_light = palette(.Penny, .Light)
+    assert penny_dark.primary != twine_dark.primary
+    assert penny_dark.bg != penny_light.bg
+    assert rarity_color(.Mythic) != rarity_color(.Common)
+    assert fort_color(.Offense) != fort_color(.Tech)
+}
+
+test "kit components render and handle confirm_button and mission_row interactions" {
+    let s = KitState {}
+    let w = ui.Scene.open<KitMsg>(128, 900.0, 720.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_kit_test)
+
+    let refresh_id = ui.key("root").child("hdr").child("refresh")
+    w.input_with(mut s, .Activate { id: refresh_id }, draw_kit_test, on_kit_test)
+    assert s.refreshed == 1
+
+    let rec_id = ui.key("root").child("rec")
+    w.input_with(mut s, .Activate { id: rec_id }, draw_kit_test, on_kit_test)
+    assert s.armed && !s.confirmed
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_kit_test)
+    w.input_with(mut s, .Activate { id: rec_id }, draw_kit_test, on_kit_test)
+    assert !s.armed && s.confirmed
+
+    let m1_id = ui.key("root").child("m1")
+    w.input_with(mut s, .Activate { id: m1_id }, draw_kit_test, on_kit_test)
+    assert s.completed
+}

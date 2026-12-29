@@ -1,0 +1,153 @@
+namespace penny.domain
+
+/// Sign-in method used when linking an Epic Games account.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum AuthMethod {
+    QuickLogin
+    AuthorizationCode
+    ExchangeCode
+    DeviceAuth
+    LegacyImport
+}
+
+pub fn AuthMethod.label(m: AuthMethod) -> str {
+    match m {
+        .QuickLogin => "Quick login"
+        .AuthorizationCode => "Authorization code"
+        .ExchangeCode => "Exchange code"
+        .DeviceAuth => "Device auth"
+        .LegacyImport => "From the old Penny"
+    }
+}
+
+/// Current authentication state of a linked account.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum AuthStatus {
+    Ready
+    Refreshing
+    Expired
+    Unreadable
+    Offline
+}
+
+pub fn AuthStatus.label(s: AuthStatus) -> str {
+    match s {
+        .Ready => "Ready"
+        .Refreshing => "Refreshing"
+        .Expired => "Sign-in expired"
+        .Unreadable => "Locked on another machine"
+        .Offline => "Offline"
+    }
+}
+
+/// Device-auth credentials stored encrypted at rest (`enc:v1:` envelope).
+@derive(Eq, Show, std.Json)
+pub struct DeviceCredentials {
+    pub account_id: str
+    pub device_id: str
+    pub secret: str
+}
+
+/// Linked Fortnite / Epic Games account.
+@derive(Eq, Show, std.Json)
+pub struct Account {
+    pub id: str
+    pub display_name: str
+    pub custom_name: str = ""
+    pub device_id: str = ""
+    pub encrypted_secret: str = ""
+    pub avatar_id: str = ""
+    pub tags: Vec<str> = []
+    pub auth_status: AuthStatus = .Ready
+    pub power_level: u64 = 0
+    pub vbucks: u64 = 0
+    pub founder: bool = false
+    pub order: u64 = 0
+}
+
+/// Returns the user-visible label: custom alias when set, else Epic display name.
+pub fn Account.visible_name(a: Account) -> str {
+    let trimmed = a.custom_name.trim()
+    if !trimmed.is_empty() { trimmed } else { a.display_name.clone() }
+}
+
+/// Two-letter monogram used in avatars when no image is loaded.
+pub fn Account.initials(a: Account) -> str {
+    let name = a.visible_name()
+    let n = name.len()
+    if n == 0 { return "?" }
+    if n == 1 { return name }
+    let first = name.floor_char_boundary(2)
+    if first == 0 {
+        let one = name.floor_char_boundary(1)
+        if one == 0 { "?" } else { name[..one].clone() }
+    } else {
+        name[..first].clone()
+    }
+}
+
+/// Primary active account plus optional multi-account scope for bulk tools.
+@derive(Eq, Show, std.Json)
+pub struct AccountScope {
+    pub primary_id: Option<str> = .None
+    pub member_ids: Vec<str> = []
+}
+
+pub fn AccountScope.has_primary(scope: AccountScope) -> bool {
+    scope.primary_id.is_some()
+}
+
+pub fn AccountScope.select_primary(mut scope: AccountScope, move account_id: str) {
+    let has = scope.member_ids.contains(account_id)
+    if !has {
+        scope.member_ids.push(account_id.clone())
+    }
+    scope.primary_id = .Some(move account_id)
+}
+
+pub fn AccountScope.toggle_member(mut scope: AccountScope, move account_id: str) {
+    if scope.member_ids.contains(account_id) {
+        let next: Vec<str> = []
+        for id in scope.member_ids {
+            if id != account_id {
+                next.push(id.clone())
+            }
+        }
+        scope.member_ids = move next
+        if scope.primary_id is .Some(p) && p == account_id {
+            scope.primary_id = scope.member_ids.get_cloned(0)
+        }
+    } else {
+        if scope.primary_id.is_none() {
+            scope.primary_id = .Some(account_id.clone())
+        }
+        scope.member_ids.push(move account_id)
+    }
+}
+
+pub fn AccountScope.scoped_count(scope: AccountScope) -> u64 {
+    if !scope.member_ids.is_empty() {
+        scope.member_ids.len()
+    } else if scope.primary_id.is_some() {
+        1
+    } else {
+        0
+    }
+}
+
+/// User-defined coloured label attached to accounts for grouping.
+@derive(Eq, Show, std.Json)
+pub struct AccountTag {
+    pub name: str
+    pub color_hex: str = "#e84a90"
+}
+
+/// Account standing / social ban summary.
+@derive(Eq, Show, std.Json)
+pub struct AccountStanding {
+    pub account_id: str
+    pub active_bans: u64 = 0
+    pub warning_count: u64 = 0
+    pub two_factor_enabled: bool = false
+    pub email_verified: bool = false
+}

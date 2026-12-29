@@ -1,0 +1,40 @@
+namespace penny.platform
+
+/// Marks a value sealed with AES-256-GCM. `enc:v1:` values come from the Electron app or an early
+/// build of this one and cannot be opened here.
+pub const SEALED_PREFIX: str = "enc:v2:"
+const NONCE_LEN: u64 = 12
+
+/// True when `stored` was sealed by this version of Penny.
+pub fn is_sealed(stored: str) -> bool { stored.starts_with(SEALED_PREFIX) }
+
+/// Encrypts `plaintext` for `account_id`. The account id is authenticated too, so a sealed secret
+/// moved to another account does not open.
+pub fn seal_secret(key: [u8], account_id: str, plaintext: str) -> str needs { std.sys.Random } fails { Error } {
+    let nonce = try { std.sys.Random.bytes(NONCE_LEN)? } catch { _ => fail Error.Sealing }
+    let cipher = try { std.crypto.AesGcmKey.new(key)? } catch { _ => fail Error.Sealing }
+    defer cipher.wipe()
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(nonce)
+    try {
+        cipher.seal(nonce, std.bytes.of_str(account_id), std.bytes.of_str(plaintext), mut out)?
+    } catch { _ => fail Error.Sealing }
+    "$SEALED_PREFIX${std.enc.base64_str(out.view_of(), .Standard)}"
+}
+
+/// Opens a value made by `seal_secret` with the same key and account. `.None` when it was sealed
+/// elsewhere, changed, or never sealed.
+pub fn open_secret(key: [u8], account_id: str, stored: str) -> Option<str> {
+    if !is_sealed(stored) { return .None }
+    let raw = try { std.enc.base64_decode_vec(std.bytes.of_str(stored[SEALED_PREFIX.len()..]), .Standard)? } catch { std.Malformed { .. } => return .None }
+    if raw.len() <= NONCE_LEN { return .None }
+    let cipher = match try std.crypto.AesGcmKey.new(key) {
+        .Ok(k) => move k
+        .Err(_) => return .None
+    }
+    defer cipher.wipe()
+    let out = std.bytes.Bytes.new()
+    let opened = try cipher.open(raw[0..NONCE_LEN], std.bytes.of_str(account_id), raw[NONCE_LEN..], mut out)
+    if opened is .Err(_) { return .None }
+    if (try out.to_str()) is .Ok(text) { .Some(text) } else { .None }
+}

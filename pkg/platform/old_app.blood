@@ -1,0 +1,153 @@
+namespace penny.platform
+
+/// The Electron version of Penny, as it is installed on this computer. Penny only ever reads it.
+@derive(Eq, Show)
+pub struct OldApp {
+    /// Accounts and settings.
+    pub data: str
+    /// Electron's own folder, where Windows keeps the sealed key.
+    pub profile: str
+}
+
+const OLD_PROFILE_DIR: str = "Penny"
+const OLD_SEALED: str = "enc:v1:"
+
+/// Where the old app would be: Electron's `appData` folder on each system.
+pub fn old_app() -> Option<OldApp> needs { std.sys.Env } {
+    let root = match std.os.target() {
+        .Windows => std.sys.Env.var("APPDATA") ?? ""
+        .MacOs => match std.sys.Env.var("HOME") {
+            .Some(home) => std.path.join(std.path.join(home, "Library"), "Application Support")
+            .None => ""
+        }
+        _ => {
+            let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? ""
+            if !config.trim().is_empty() { config } else if std.sys.Env.var("HOME") is .Some(home) { std.path.join(home, ".config") } else { "" }
+        }
+    }
+    if root.trim().is_empty() { return .None }
+    .Some(OldApp { data: std.path.join(root, LEGACY_PENNY_DIR), profile: std.path.join(root, OLD_PROFILE_DIR) })
+}
+
+/// The old app's accounts, still sealed. A developer build kept its own list, used when there is no other.
+pub fn old_accounts(old: OldApp) -> Vec<penny.domain.Account> needs { std.sys.Fs } {
+    for name in ["accounts.json", "dev-accounts.json"] {
+        let text = std.sys.Fs.read_text(std.path.join(old.data, name)) ?? ""
+        if text.is_empty() { continue }
+        let found = import_legacy_accounts_json(text) ?? []
+        // Without both halves there is no sign-in to bring over.
+        found.retain { a => !a.device_id.is_empty() && !a.encrypted_secret.is_empty() }
+        if !found.is_empty() { return found }
+    }
+    []
+}
+
+/// True when opening `stored` takes the old app's key.
+pub fn needs_old_key(stored: str) -> bool { stored.starts_with(OLD_SEALED) }
+
+/// Opens one value from the old app's `accounts.json`. `key` comes from `penny.secrets.Store.old_key`.
+pub fn open_old_value(stored: str, key: [u8]) -> Option<str> {
+    if is_sealed(stored) || stored.is_empty() { return .None }
+    // The old app saved plain text on a computer that could not encrypt.
+    if !stored.starts_with(OLD_SEALED) { return .Some(stored.clone()) }
+    let .Some(raw) = old_bytes(stored) else { return .None }
+    if raw.len() <= 3 { return .None }
+    let body = raw[3..]
+    let version = std.text.from_utf8_lossy(raw[0..3])
+    if std.os.target() is .Windows {
+        if version != "v10" || body.len <= 28 { return .None }
+        return open_gcm(key, body)
+    }
+    if version != "v10" && version != "v11" { return .None }
+    open_cbc(key, body)
+}
+
+priv fn old_bytes(stored: str) -> Option<Vec<u8>> {
+    match try std.enc.base64_decode_vec(std.bytes.of_str(stored[OLD_SEALED.len()..]), .Standard) {
+        .Ok(b) => .Some(move b)
+        .Err(_) => .None
+    }
+}
+
+/// Windows: AES-256-GCM, with the 12-byte nonce in front.
+pub fn open_gcm(key: [u8], body: [u8]) -> Option<str> {
+    if body.len <= 28 { return .None }
+    let cipher = match try std.crypto.AesGcmKey.new(key) {
+        .Ok(k) => move k
+        .Err(_) => return .None
+    }
+    defer cipher.wipe()
+    let out = std.bytes.Bytes.new()
+    if (try cipher.open(body[0..12], [], body[12..], mut out)) is .Err(_) { return .None }
+    if (try out.to_str()) is .Ok(text) { .Some(text) } else { .None }
+}
+
+/// Linux and macOS: AES-128-CBC with a fixed vector of spaces and PKCS#7 padding.
+pub fn open_cbc(key: [u8], body: [u8]) -> Option<str> {
+    if key.len != 16 || body.len == 0 || body.len % 16 != 0 { return .None }
+    let round_keys = aes128_round_keys(key)
+    let sbox = aes_sbox()
+    let inverse = std.Vec.zeroed_u8(256)
+    for i in 0..256u64 { inverse[sbox[i].to_u64()] = i.to_u8() }
+    let out = std.Vec.zeroed_u8(body.len)
+    for at in 0..body.len / 16 {
+        let block = body[at * 16..at * 16 + 16].to_vec()
+        aes128_decrypt_block(mut block, round_keys, inverse)
+        for i in 0..16u64 {
+            let before = if at == 0 { 0x20u8 } else { body[(at - 1) * 16 + i] }
+            out[at * 16 + i] = block[i] ^ before
+        }
+    }
+    // A wrong key almost never leaves valid padding and valid text.
+    let pad = out[out.len() - 1].to_u64()
+    if pad == 0 || pad > 16 { return .None }
+    for i in out.len() - pad..out.len() { if out[i].to_u64() != pad { return .None } }
+    let text = std.bytes.Bytes.new()
+    text.push_bytes(out[0..out.len() - pad])
+    if (try text.to_str()) is .Ok(t) { .Some(t) } else { .None }
+}
+
+/// Settings the old app and this one share, laid over `now`. Anything missing stays as it is.
+pub fn old_settings(old: OldApp, move now: penny.domain.AppSettings) -> penny.domain.AppSettings needs { std.sys.Fs } {
+    let out = move now
+    if read_old(old, "settings.json") is .Some(v) {
+        if v.get_view("systemTray") is .Some(b) { out.minimize_to_tray = b.as_bool() ?? out.minimize_to_tray }
+        if v.get_view("discordRichPresence") is .Some(b) { out.discord_rpc = b.as_bool() ?? out.discord_rpc }
+        let process = json_field_str(v, "customProcess", "")
+        if !process.is_empty() { out.launch.custom_process_name = process }
+        let folder = install_folder(json_field_str(v, "path", ""))
+        if std.os.target() is .Windows && !folder.is_empty() { out.launch.install_path = folder }
+    }
+    if read_old(old, "fn-launch.json") is .Some(v) {
+        let args = json_field_str(v, "launchArgs", "")
+        if !args.is_empty() { out.launch.extra_args = args }
+    }
+    if read_old(old, "appearance.json") is .Some(v) {
+        match json_field_str(v, "theme", "") {
+            "light" => out.color_mode = .Light
+            "dark" => out.color_mode = .Dark
+            _ => {}
+        }
+    }
+    if read_old(old, "i18n.json") is .Some(v) {
+        let code = json_field_str(v, "i18n", "")
+        for lang in [penny.domain.LanguageCode.EnUs, .Es419, .ItIt, .PlPl, .PtBr, .RuRu, .ZhCn] {
+            if lang.code() == code { out.language = lang }
+        }
+    }
+    out
+}
+
+priv fn read_old(old: OldApp, name: str) -> Option<std.json.Value> needs { std.sys.Fs } {
+    match try std.json.Value.parse(std.sys.Fs.read_text(std.path.join(old.data, name)) ?? "") {
+        .Ok(v) => .Some(move v)
+        .Err(_) => .None
+    }
+}
+
+/// The old app stored the folder of the game's program; this one stores the install folder above it.
+pub fn install_folder(path: str) -> str {
+    let tail = "\\FortniteGame\\Binaries\\Win64"
+    let trimmed = path.trim()
+    if trimmed.ends_with(tail) { trimmed[..trimmed.len() - tail.len()].clone() } else { trimmed.clone() }
+}

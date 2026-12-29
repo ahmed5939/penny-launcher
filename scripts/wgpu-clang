@@ -1,0 +1,7 @@
+#!/bin/sh
+# Compiler for Linux builds: links Penny's own slim wgpu-native, and makes the program look for it
+# in `lib/` beside itself. Headers come from the system's wgpu-native v29, because Blood refuses
+# headers outside its own folders (anomalyco/blood#5959). The name has no suffix so Blood
+# recognizes it as Clang.
+lib="$(cd "$(dirname "$0")/.." && pwd)/target/wgpu/lib"
+exec clang -L"$lib" -Wl,-rpath,'$ORIGIN/lib' "$@"

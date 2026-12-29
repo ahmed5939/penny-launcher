@@ -1,0 +1,612 @@
+namespace penny
+
+/// Width of the page column: the window minus the rail, the tool list and the friends panel.
+pub fn content_width(s: AppState, mut v: ui.View<Msg>) -> f32 {
+    let w = v.width() - RAIL_W
+    if shows_pane(s) { w -= PANE_W }
+    if s.friends_drawer_open { w -= 248.0 }
+    w
+}
+
+pub const RAIL_W: f32 = 76.0
+pub const PANE_W: f32 = 218.0
+pub const PAGE_PAD: f32 = 32.0
+
+/// Home and Add-ons are one screen each, so they get the whole window.
+priv fn shows_pane(s: AppState) -> bool {
+    let area = penny.domain.nav_item(s.route).area
+    s.sidebar_open && !(area is .Home) && !(area is .Addons)
+}
+
+/// Draws the main window: key art, scrims and embers, then see-through chrome over them.
+pub fn draw_main(s: AppState, mut v: ui.View<Msg>) {
+    let p = penny.kit.palette(s.settings.theme, s.settings.color_mode)
+    let root_st = v.style(ui.Style { bg: .Some(p.bg), clip_children: true })
+
+    v.stack("root", ui.Box { h: .Fill, style: root_st }) { mut v =>
+        v.key(ui.KeyIn.Char { ch: 'k' }, ui.Mods { cmd: true }, .OpenPalette)
+        v.key(ui.KeyIn.Char { ch: 'b' }, ui.Mods { cmd: true }, .ToggleSidebar)
+        v.key(ui.KeyIn.Char { ch: 'q' }, ui.Mods { cmd: true, shift: true }, .ToggleOverlay)
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .ClosePalette)
+
+        draw_backdrop(s, mut v, p)
+        // A low glow in the theme colour, over everything behind the interface so it has no edge.
+        let glow = ui.Color.with_alpha(p.primary, 0.018)
+        let glow_st = v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.with_alpha(p.primary, 0.0), to: glow, vertical: true }) })
+        v.rect("glow", ui.Box { w: .Fill, h: .Fill, style: glow_st })
+
+        v.col("frame", ui.Box { h: .Fill }) { mut v =>
+            draw_header(s, mut v, p)
+            v.row("workspace", ui.Box { h: .Fill }) { mut v =>
+                draw_area_rail(s, mut v, p)
+                if shows_pane(s) { draw_area_pane(s, mut v, p) }
+                v.scroll("content", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: PAGE_PAD, top: 0.0, right: PAGE_PAD, bottom: 32.0, specified: true }, gap: 18.0 }) { mut v =>
+                    draw_active_route(s, mut v, p)
+                }
+                if s.friends_drawer_open { draw_friends_drawer(s, mut v, p) }
+            }
+            draw_status_bar(s, mut v, p)
+        }
+
+        if s.palette_open { draw_command_palette(s, mut v, p) }
+        if !s.toast_message.is_empty() { draw_toast_overlay(s, mut v, p) }
+    }
+}
+
+/// The page's key art behind the whole window, sunk into the page colour at the bottom and
+/// behind the text on the left.
+priv fn draw_backdrop(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    let vw = v.width()
+    let vh = v.height()
+    let home = s.route is .Home
+    let pic = s.art.image(backdrop_key(s.route, s.settings.theme))
+    // On Home the art slides right, so the heroes stand clear of the title.
+    let shift = if home { vw * 0.13 } else { 0.0 }
+    let art_w = vw
+    let art_h = art_w * pic.h / pic.w
+    let reach = art_h
+    let clear = ui.Color.with_alpha(p.bg, 0.0)
+    let art_st = v.style(ui.Style { opacity: if home { 1.0 } else { 0.88 }, fade_enter: s.moved_page })
+    let clip_st = v.style(ui.Style { clip_children: true })
+    // Inner pages put text all over the art, so the whole strip is dimmed a step.
+    let dim_st = v.style(ui.Style { bg: .Some(ui.Color.with_alpha(p.bg, if home { 0.0 } else { 0.30 })) })
+    let down_st = v.style(ui.Style { gradient: .Some(ui.Gradient { from: clear, to: p.bg, vertical: true }) })
+    let left_st = v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.with_alpha(p.bg, if home { 1.0 } else { 0.86 }), to: clear, vertical: false }) })
+    let top_st = v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.with_alpha(p.bg, 0.72), to: clear, vertical: true }) })
+
+    v.stack("backdrop", ui.Box { w: .Fill, h: .Fixed { pt: reach }, style: clip_st }) { mut v =>
+        v.row("shift", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("lead", .Fixed { pt: shift }, .Fill)
+            v.image_styled("art", ui.Size { w: art_w, h: art_h }, pic.id, art_st)
+        }
+        // Two fades over each other ease out of the solid edge, so no seam shows.
+        for i in 0..2u64 {
+            v.row_at("left_shade", i, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.spacer("solid", .Fixed { pt: shift }, .Fill)
+                v.rect("fade", ui.Box { w: .Fixed { pt: vw * if home { 0.46 } else { 0.72 } }, h: .Fill, style: left_st })
+            }
+        }
+        v.rect("dim", ui.Box { w: .Fill, h: .Fill, style: dim_st })
+        v.rect("top_shade", ui.Box { w: .Fill, h: .Fixed { pt: 120.0 }, style: top_st })
+        for i in 0..2u64 {
+            v.col_at("down_wrap", i, ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+                v.rect("down", ui.Box { w: .Fill, h: .Fixed { pt: reach * 0.68 - i.to_f32() * reach * 0.26 }, style: down_st })
+            }
+        }
+    }
+    if home && s.settings.animate { draw_embers(mut v, vw, vh * 0.56, p, s.ember_ms) }
+}
+
+/// How far apart two steps of the embers are. A spark moves under a pixel per step, so drawing
+/// more often would only cost power.
+pub const EMBER_STEP_MS: u64 = 33
+
+/// True while the embers should move: on Home, with the window in front.
+pub fn embers_moving(s: AppState) -> bool {
+    (s.route is .Home) && s.settings.animate && s.window_focused
+}
+
+/// Sparks drifting up through the storm, `at_ms` into their climb.
+priv fn draw_embers(mut v: ui.View<Msg>, w: f32, h: f32, p: penny.kit.Palette, at_ms: u64) {
+    let hot = ui.Color.over_srgb(p.primary, ui.Color.from_rgb(0xffd9a0, 1.0), 0.55)
+    let cool = p.primary
+    v.canvas("embers", ui.Size { w, h }) { mut c, _ =>
+        for i in 0..46u64 {
+            // Low-discrepancy scatter: even cover, no visible grid.
+            let fx = fract(i.to_f32() * 0.61803 + 0.13)
+            let fy = fract(i.to_f32() * 0.75488 + 0.41)
+            let fz = fract(i.to_f32() * 0.56984 + 0.77)
+            let x = w * (0.34 + 0.66 * fx)
+            let y = h * (0.72 + 0.28 * fy)
+            let rise = h * (0.40 + 0.32 * fz)
+            let sway = 60.0 + 110.0 * fy
+            let ink = ui.Color.with_alpha(if i % 3 == 0 { hot } else { cool }, 0.35 + 0.50 * fz)
+            let climb_ms = 9_000 + (fy * 11.0).to_u64() * 1_000
+            let start_ms = (fract(fx + fz) * climb_ms.to_f32()).to_u64()
+            let len = 0.012 + 0.014 * fz
+            let head = ((at_ms + start_ms) % climb_ms).to_f32() / climb_ms.to_f32() * (1.0 + len)
+            let st = ui.canvas.StrokeStyle {
+                width: 1.2 + 1.9 * fz
+                ink
+                s0: std.num.max<f32>(head - len, 0.0)
+                s1: std.num.min<f32>(head, 1.0)
+                caps: ui.CAP_ROUND
+            }
+            c.quad_bezier(
+                ui.canvas.Pt.new(x, y),
+                ui.canvas.Pt.new(x + sway, y - rise * 0.5),
+                ui.canvas.Pt.new(x + sway * 0.35, y - rise),
+                st,
+            )
+        }
+    }
+}
+
+priv fn fract(x: f32) -> f32 { x - std.f32.floor(x) }
+
+priv fn draw_header(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    let hdr_st = v.style(ui.Style { pad: ui.Insets.xy(20.0, 0.0) })
+    let brand_st = v.style(ui.Style { color: .Some(p.text), font: penny.kit.display_font(27.0) })
+    let head_st = v.style(ui.Style {
+        bg: .Some(ui.Color.over_srgb(p.bg, p.primary, 0.45))
+        corners: ui.CornerShape.Circle
+        radius: 99.0
+        clip_children: true
+    })
+    let icon_btn_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(p.elevated)
+        pressed_bg: .Some(p.accent)
+        corners: ui.CornerShape.Squircle
+        radius: 7.0
+        pad: ui.Insets.xy(7.0, 0.0)
+    })
+    let search_st = v.style(ui.Style {
+        bg: .Some(ui.Color.with_alpha(p.bg, 0.55))
+        hover_bg: .Some(ui.Color.with_alpha(p.elevated, 0.90))
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 0.0)
+    })
+    let acc_st = v.style(ui.Style {
+        bg: .Some(ui.Color.with_alpha(p.bg, 0.55))
+        hover_bg: .Some(ui.Color.with_alpha(p.elevated, 0.90))
+        radius: 6.0
+        pad: ui.Insets.xy(12.0, 0.0)
+    })
+    let dot_st = v.style(ui.Style {
+        bg: .Some(if s.primary_account().is_some() { p.success } else { p.muted })
+        corners: ui.CornerShape.Circle
+        radius: 99.0
+    })
+    let muted_st = v.style(ui.Style { color: .Some(penny.kit.dim_text(p, 0.72)), font: ui.Font.sized(penny.kit.SIZE_XS, penny.kit.FACE_REGULAR) })
+    let txt_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(penny.kit.SIZE_XS, penny.kit.FACE_MEDIUM) })
+    let ghost_lbl = v.style(ui.Style {
+        color: .Some(penny.kit.dim_text(p, 0.80))
+        hover_color: .Some(p.text)
+        inherit_hover: true
+        font: ui.Font.sized(penny.kit.SIZE_XS, penny.kit.FACE_MEDIUM)
+    })
+    let acc_label = if s.primary_account() is .Some(a) { a.visible_name() } else { "Sign in" }
+
+    v.row("header", ui.Box { h: .Fixed { pt: 60.0 }, align: .Center, gap: 10.0, style: hdr_st }) { mut v =>
+        // Brand emblem + title
+        v.row("brand_wrap", ui.Box { w: .Hug, align: .Center, gap: 9.0 }) { mut v =>
+            v.on_click(.DismissToast)
+            v.stack("emblem", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, style: head_st }) { mut v =>
+                v.image("face", ui.Size { w: 32.0, h: 32.0 }, s.art.image(ART_PENNY_HEAD).id)
+            }
+            v.text("brand", "Penny", brand_st)
+        }
+
+        // Command palette trigger bar
+        v.row("search_btn", ui.Box { w: .Fixed { pt: 268.0 }, h: .Fixed { pt: 31.0 }, align: .Center, gap: 8.0, style: search_st }) { mut v =>
+            v.on_click(.OpenPalette)
+            penny.kit.search_icon(mut v, "ic", p.muted)
+            v.text("q", "Jump to any tool…", muted_st)
+            v.space()
+            penny.kit.kbd_chip(mut v, "kbd", "Ctrl+K", p)
+        }
+
+        v.space()
+
+        // Active account pill with online indicator
+        v.row("acc_pill", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, gap: 7.0, style: acc_st }) { mut v =>
+            v.on_click(.Navigate(if s.primary_account().is_some() { .AccountHub } else { .AddAccount }))
+            v.rect("dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: dot_st })
+            v.text("nm", acc_label, txt_st)
+        }
+
+        // Quick Launch button (hidden on Home where the hero Play card lives)
+        if !(s.route is .Home) && s.primary_account().is_some() {
+            penny.kit.play_button(mut v, "launch_hdr", if s.launching { "Starting…" } else { "Play Fortnite" }, false, p, .LaunchGame)
+        }
+
+        // Overlay HUD toggle
+        v.row("overlay_btn", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, gap: 6.0, style: icon_btn_st }) { mut v =>
+            v.on_click(.ToggleOverlay)
+            penny.kit.overlay_icon(mut v, "ic", if s.overlay_open { p.primary } else { p.text })
+            v.text("lbl", "Overlay", if s.overlay_open {
+                v.style(ui.Style { color: .Some(p.primary), font: ui.Font.sized(penny.kit.SIZE_XS, penny.kit.FACE_SEMIBOLD) })
+            } else {
+                ghost_lbl
+            })
+        }
+
+        // Friends drawer toggle
+        v.row("friends_btn", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, gap: 6.0, style: icon_btn_st }) { mut v =>
+            v.on_click(.ToggleFriendsDrawer)
+            penny.kit.friends_icon(mut v, "ic", if s.friends_drawer_open { p.primary } else { p.text })
+            v.text("lbl", "Friends", if s.friends_drawer_open {
+                v.style(ui.Style { color: .Some(p.primary), font: ui.Font.sized(penny.kit.SIZE_XS, penny.kit.FACE_SEMIBOLD) })
+            } else {
+                ghost_lbl
+            })
+        }
+    }
+}
+
+priv fn draw_area_rail(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    let active_area = penny.domain.nav_item(s.route).area
+    let rail_st = v.style(ui.Style {
+        pad: ui.Insets.xy(8.0, 10.0)
+    })
+
+    v.col("area_rail", ui.Box { w: .Fixed { pt: RAIL_W }, h: .Fill, gap: 4.0, style: rail_st }) { mut v =>
+        let areas = penny.domain.Area.all_primary()
+        for i in 0..6u64 {
+            let area = areas[i]
+            let is_active = area == active_area
+            draw_rail_item(mut v, "area_$i", area, is_active, p)
+        }
+        v.space()
+        let is_set = active_area is .Settings
+        draw_rail_item(mut v, "settings_btn", .Settings, is_set, p)
+    }
+}
+
+priv fn draw_rail_item(mut v: ui.View<Msg>, key: str, area: penny.domain.Area, active: bool, p: penny.kit.Palette) {
+    let item_st = v.style(ui.Style {
+        bg: if active { .Some(p.primary) } else { .Some(ui.Color.clear()) }
+        hover_bg: .Some(if active { p.primary } else { ui.Color.with_alpha(p.elevated, 0.80) })
+        radius: 8.0
+        pad: ui.Insets.xy(4.0, 9.0)
+    })
+    let idle = penny.kit.dim_text(p, 0.74)
+    let ink = if active { p.primary_fg } else { idle }
+    let txt_st = v.style(ui.Style {
+        color: .Some(ink)
+        hover_color: .Some(if active { p.primary_fg } else { p.text })
+        inherit_hover: true
+        font: ui.Font.sized(11.5, penny.kit.FACE_SEMIBOLD)
+    })
+    v.col(key, ui.Box { w: .Fill, align: .Center, gap: 4.0, style: item_st }) { mut v =>
+        v.on_click(.SelectArea(area))
+        penny.kit.area_icon(mut v, "ic", area, ink)
+        v.text("lbl", area.short_label(), txt_st)
+    }
+}
+
+priv fn draw_area_pane(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    let active_area = penny.domain.nav_item(s.route).area
+    let items = penny.domain.area_items(active_area)
+    let pane_st = v.style(ui.Style {
+        pad: ui.Insets { left: 6.0, top: 8.0, right: 10.0, bottom: 14.0, specified: true }
+    })
+    let hdr_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: penny.kit.display_font(22.0)
+        pad: ui.Insets { left: 8.0, top: 0.0, right: 4.0, bottom: 6.0, specified: true }
+    })
+    let grp_st = v.style(ui.Style {
+        color: .Some(penny.kit.dim_text(p, 0.52))
+        font: ui.Font.sized(penny.kit.SIZE_CAPTION, penny.kit.FACE_SEMIBOLD)
+        pad: ui.Insets { left: 8.0, top: 10.0, right: 4.0, bottom: 3.0, specified: true }
+    })
+
+    v.scroll("area_pane", ui.Box { w: .Fixed { pt: PANE_W }, h: .Fill, gap: 1.0, style: pane_st }) { mut v =>
+        v.text("area_title", active_area.label(), hdr_st)
+        let last_group = ""
+        for i in 0..items.len() {
+            let it = items[i].clone()
+            if !it.group.is_empty() && it.group != last_group {
+                v.text("grp_$i", it.group, grp_st)
+                last_group = it.group.clone()
+            }
+            let selected = it.route == s.route
+            let row_st = v.style(ui.Style {
+                bg: .Some(if selected { ui.Color.with_alpha(p.primary, 0.24) } else { ui.Color.clear() })
+                hover_bg: .Some(if selected { ui.Color.with_alpha(p.primary, 0.32) } else { ui.Color.with_alpha(p.elevated, 0.80) })
+                radius: 6.0
+                pad: ui.Insets.xy(9.0, 6.5)
+            })
+            let txt_st = v.style(ui.Style {
+                color: .Some(if selected { p.text } else { penny.kit.dim_text(p, 0.76) })
+                hover_color: .Some(p.text)
+                inherit_hover: true
+                font: ui.Font.sized(penny.kit.SIZE_UI, if selected { penny.kit.FACE_SEMIBOLD } else { penny.kit.FACE_REGULAR })
+            })
+            v.row_ix(i, ui.Box { align: .Center, gap: 7.0, style: row_st }) { mut v =>
+                v.on_click(.Navigate(it.route))
+                v.text("lbl", it.title, txt_st)
+                v.space()
+                if it.beta {
+                    v.text("b", "Beta", v.style(ui.Style { color: .Some(penny.kit.dim_text(p, 0.45)), font: ui.Font.sized(11.0, penny.kit.FACE_MEDIUM) }))
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_friends_drawer(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.with_alpha(p.bg, 0.82))
+        pad: ui.Insets.all(14.0)
+    })
+    let title_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(penny.kit.SIZE_TITLE, penny.kit.FACE_SEMIBOLD) })
+    let name_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(penny.kit.SIZE_UI, penny.kit.FACE_MEDIUM) })
+    let sub_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(penny.kit.SIZE_CAPTION, penny.kit.FACE_REGULAR) })
+
+    v.scroll("friends_drawer", ui.Box { w: .Fixed { pt: 248.0 }, h: .Fill, gap: 8.0, style: st }) { mut v =>
+        v.row("hdr", ui.Box { align: .Center }) { mut v =>
+            v.text("t", "Friends", title_st)
+            v.space()
+            penny.kit.button(mut v, "close", "×", .Ghost, .Sm, p, .ToggleFriendsDrawer)
+        }
+        for i in 0..s.friends.len() {
+            let f = s.friends[i].clone()
+            let row_st = v.style(ui.Style {
+                bg: .Some(p.card)
+                border: .Some(ui.Color.with_alpha(p.border, 0.45))
+                border_w: 1.0
+                corners: ui.CornerShape.Squircle
+                radius: 8.0
+                pad: ui.Insets.xy(10.0, 8.0)
+            })
+            v.col_ix(i, ui.Box { gap: 3.0, style: row_st }) { mut v =>
+                v.row("top", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    v.text("n", f.display_name, name_st)
+                    v.space()
+                    if f.online {
+                        penny.kit.pill(mut v, "on", "Online", p.success, p)
+                    }
+                }
+                v.text("s", f.status_text, sub_st)
+            }
+        }
+    }
+}
+
+priv fn draw_status_bar(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    let st = v.style(ui.Style { bg: .Some(ui.Color.with_alpha(p.bg, 0.78)), pad: ui.Insets.xy(20.0, 0.0) })
+    let dot_st = v.style(ui.Style {
+        bg: .Some(if s.primary_account().is_some() { p.teal } else { p.muted })
+        corners: ui.CornerShape.Circle
+        radius: 99.0
+    })
+    let teal_st = v.style(ui.Style { color: .Some(p.teal), font: ui.Font.sized(penny.kit.SIZE_CAPTION, penny.kit.FACE_SEMIBOLD) })
+    let muted_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(penny.kit.SIZE_CAPTION, penny.kit.FACE_REGULAR) })
+    let scope_text = if s.primary_account() is .Some(a) {
+        let count = s.scope.scoped_count()
+        if count > 1 { "${a.visible_name()} (+${count - 1} scoped)" } else { a.visible_name() }
+    } else {
+        "Not signed in"
+    }
+    let active_jobs: u64 = 0
+    if s.auto_expeditions.enabled { active_jobs += 1 }
+    if s.auto_llamas.enabled { active_jobs += 1 }
+    if s.daily_reroll.enabled { active_jobs += 1 }
+    if s.quest_pins.enabled { active_jobs += 1 }
+    if s.mission_watcher.enabled { active_jobs += 1 }
+
+    v.row("status_bar", ui.Box { h: .Fixed { pt: 28.0 }, align: .Center, gap: 14.0, style: st }) { mut v =>
+        v.row("sc_wrap", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+            v.rect("d", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: dot_st })
+            v.text("scope", scope_text, teal_st)
+        }
+        v.text("jobs", if active_jobs == 1 { "1 automation on" } else { "$active_jobs automations on" }, muted_st)
+        if s.presence.active {
+            v.text("pres", "Presence: ${s.presence.message}", muted_st)
+        }
+        v.space()
+        v.text("ver", "v${penny.domain.APP_VERSION}", muted_st)
+    }
+}
+
+priv fn draw_command_palette(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    let backdrop_st = v.style(ui.Style {
+        bg: .Some(ui.Color.with_alpha(ui.Color.from_rgb(0x000000, 1.0), 0.60))
+        overlay: true
+        pad: ui.Insets { left: 180.0, top: 72.0, right: 180.0, bottom: 72.0, specified: true }
+    })
+    let card_st = v.style(ui.Style {
+        bg: .Some(p.card)
+        border: .Some(ui.Color.with_alpha(p.primary, 0.35))
+        border_w: 1.0
+        corners: ui.CornerShape.Squircle
+        radius: 14.0
+        pad: ui.Insets.all(16.0)
+        shadow_blur: 28.0
+        shadow_dy: 10.0
+        shadow_alpha: 0.45
+    })
+    let title_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(penny.kit.SIZE_TITLE, penny.kit.FACE_SEMIBOLD) })
+    let sub_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(penny.kit.SIZE_CAPTION, penny.kit.FACE_REGULAR) })
+    let query_lower = penny.domain.to_ascii_lower(s.palette_query.trim())
+
+    v.col("palette_backdrop", ui.Box { h: .Fill, style: backdrop_st }) { mut v =>
+        v.col("palette_card", ui.Box { gap: 10.0, style: card_st }) { mut v =>
+            v.row("top", ui.Box { align: .Center }) { mut v =>
+                v.text("t", "Command palette", title_st)
+                v.space()
+                penny.kit.button(mut v, "close", "Esc", .Ghost, .Sm, p, .ClosePalette)
+            }
+            penny.kit.search_filter_bar(
+                mut v,
+                "query_bar",
+                penny.kit.SearchFilterProps { query: s.palette_query.clone(), placeholder_label: "Filter tools and actions…", count_text: "" },
+                p,
+            ) { move text =>
+                .PaletteQuery(move text)
+            }
+            v.scroll("results", ui.Box { h: .Fixed { pt: 320.0 }, gap: 4.0 }) { mut v =>
+                let shown: u64 = 0
+                for i in 0..penny.domain.NAV_ITEMS.len() {
+                    if shown >= 12 { break }
+                    let it = penny.domain.NAV_ITEMS[i].clone()
+                    let matched = query_lower.is_empty()
+                        || penny.domain.to_ascii_lower(it.title).contains(query_lower)
+                        || penny.domain.to_ascii_lower(it.subtitle).contains(query_lower)
+                        || fuzzy.is_subseq(s.palette_query, it.title, fuzzy.fold_of(.Insensitive, s.palette_query))
+                    if !matched { continue }
+                    let row_st = v.style(ui.Style {
+                        bg: .Some(p.surface)
+                        hover_bg: .Some(p.accent)
+                        corners: ui.CornerShape.Squircle
+                        radius: 7.0
+                        pad: ui.Insets.xy(11.0, 8.0)
+                    })
+                    v.row_ix(i, ui.Box { align: .Center, gap: 8.0, style: row_st }) { mut v =>
+                        v.on_click(.Navigate(it.route))
+                        v.text("n", it.title, v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(penny.kit.SIZE_UI, penny.kit.FACE_MEDIUM) }))
+                        v.space()
+                        v.text("a", it.area.label(), sub_st)
+                    }
+                    shown += 1
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_toast_overlay(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    let tint = penny.kit.tone_color(p, s.toast_tone)
+    let wrap = v.style(ui.Style {
+        overlay: true
+        blocks_input: false
+        pad: ui.Insets { left: 20.0, top: 0.0, right: 20.0, bottom: 40.0, specified: true }
+    })
+    let pill_st = v.style(ui.Style {
+        bg: .Some(p.elevated)
+        border: .Some(ui.Color.with_alpha(tint, 0.70))
+        border_w: 1.0
+        corners: ui.CornerShape.Squircle
+        radius: 10.0
+        pad: ui.Insets.xy(14.0, 8.0)
+        shadow_blur: 18.0
+        shadow_dy: 6.0
+        shadow_alpha: 0.35
+    })
+    let txt_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(penny.kit.SIZE_UI, penny.kit.FACE_MEDIUM) })
+    v.col("toast_wrap", ui.Box { h: .Fill, justify: .End, align: .Center, style: wrap }) { mut v =>
+        v.row("toast", ui.Box { w: .Hug, align: .Center, gap: 10.0, style: pill_st }) { mut v =>
+            v.text("msg", s.toast_message, txt_st)
+            penny.kit.button(mut v, "dismiss", "Dismiss", .Ghost, .Sm, p, .DismissToast)
+        }
+    }
+}
+
+/// Secondary Quest Overlay HUD window (`WinId.Overlay`, toggled via `Ctrl+Shift+Q`).
+pub fn draw_overlay(s: AppState, mut v: ui.View<Msg>) {
+    let p = penny.kit.palette(s.settings.theme, .Dark)
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.with_alpha(p.bg, 0.92))
+        border: .Some(ui.Color.with_alpha(p.primary, 0.65))
+        border_w: 1.0
+        corners: ui.CornerShape.Squircle
+        radius: 12.0
+        pad: ui.Insets.all(14.0)
+    })
+    let title_st = v.style(ui.Style { color: .Some(p.primary), font: ui.Font.sized(penny.kit.SIZE_TITLE, penny.kit.FACE_SEMIBOLD) })
+    let row_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(penny.kit.SIZE_UI, penny.kit.FACE_REGULAR) })
+    let sub_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(penny.kit.SIZE_CAPTION, penny.kit.FACE_REGULAR) })
+
+    v.col("overlay_root", ui.Box { h: .Fill, gap: 8.0, style: st }) { mut v =>
+        v.row("hdr", ui.Box { align: .Center }) { mut v =>
+            v.text("t", "Penny Quest Overlay", title_st)
+            v.space()
+            v.text("v", "Ventures Lv.${s.ventures.level}", sub_st)
+        }
+        for i in 0..s.quests.len() {
+            let q = s.quests[i].clone()
+            if !q.pinned { continue }
+            v.row_ix(i, ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                v.text("qt", q.title, row_st)
+                v.space()
+                v.text("qp", "${q.progress}/${q.target}", sub_st)
+            }
+        }
+    }
+}
+
+/// Dispatches the active `Route` to its screen renderer.
+priv fn draw_active_route(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    if page_waits_for(s) is .Some(what) {
+        penny.kit.page_header(mut v, "hdr", penny.domain.nav_item(s.route).title, "", penny.kit.HeaderBadges {}, p, .None)
+        penny.kit.panel(mut v, "wait", p) { mut v =>
+            if s.syncing {
+                penny.kit.empty_state(mut v, "empty", "Loading $what", "", p)
+            } else {
+                penny.kit.empty_state(mut v, "empty", "Could not load $what", "Epic did not answer.", p)
+                v.row("act", ui.Box { justify: .Center }) { mut v =>
+                    penny.kit.button(mut v, "retry", "Try again", .Primary, .Md, p, .RefreshCurrent)
+                }
+            }
+        }
+        return
+    }
+    match s.route {
+        .Home => draw_home(s, mut v, p)
+        .AlertsDone => draw_alerts_done(s, mut v, p)
+        .Expeditions => draw_expeditions(s, mut v, p)
+        .AutoLlamas => draw_auto_llamas(s, mut v, p)
+        .RewardsLedger => draw_rewards_ledger(s, mut v, p)
+        .DailyQuests => draw_daily_quests(s, mut v, p)
+        .QuestPins => draw_quest_pins(s, mut v, p)
+        .MissionWatcher => draw_mission_watcher(s, mut v, p)
+        .Missions => draw_missions(s, mut v, p)
+        .CommanderProfile => draw_commander_profile(s, mut v, p)
+        .Heroes => draw_vault_screen(s, mut v, p, .Hero, "Heroes", "Inspect, upgrade, evolve, and recycle your Hero roster")
+        .Survivors => draw_survivors(s, mut v, p)
+        .Defenders => draw_defenders(s, mut v, p)
+        .Squads => draw_squads(s, mut v, p)
+        .Loadouts => draw_loadouts(s, mut v, p)
+        .Schematics => draw_vault_screen(s, mut v, p, .Schematic, "Schematics", "Manage weapon and trap schematics, evolution, and recycling")
+        .BackpackStorage => draw_backpack_storage(s, mut v, p)
+        .CollectionBook => draw_collection_book(s, mut v, p)
+        .RareItemFinder => draw_rare_item_finder(s, mut v, p)
+        .SixthPerks => draw_sixth_perks(s, mut v, p)
+        .Codex => draw_codex(s, mut v, p)
+        .Quests => draw_quests(s, mut v, p)
+        .Ventures => draw_ventures(s, mut v, p)
+        .XpBoosts => draw_xp_boosts(s, mut v, p)
+        .Outpost => draw_outpost(s, mut v, p)
+        .Shop => draw_shop(s, mut v, p)
+        .OpenLlamas => draw_open_llamas(s, mut v, p)
+        .Leaderboards => draw_leaderboards(s, mut v, p)
+        .Timeline => draw_timeline(s, mut v, p)
+        .AccountHub => draw_account_hub(s, mut v, p)
+        .Friends => draw_friends(s, mut v, p)
+        .Presence => draw_presence(s, mut v, p)
+        .Locker => draw_locker(s, mut v, p)
+        .TerminalCodes => draw_terminal_codes(s, mut v, p)
+        .Relics => draw_relics(s, mut v, p)
+        .Library => draw_library(s, mut v, p)
+        .AccountHistory => draw_account_history(s, mut v, p)
+        .Vbucks => draw_vbucks(s, mut v, p)
+        .Gifts => draw_gifts(s, mut v, p)
+        .RedeemCodes => draw_redeem_codes(s, mut v, p)
+        .EpicSettings => draw_epic_settings(s, mut v, p)
+        .Eula => draw_eula(s, mut v, p)
+        .AddAccount => draw_add_account(s, mut v, p)
+        .RemoveAccount => draw_remove_account(s, mut v, p)
+        .Matchmaking => draw_matchmaking(s, mut v, p)
+        .ServerStatus => draw_server_status(s, mut v, p)
+        .WorldInfo => draw_world_info(s, mut v, p)
+        .Islands => draw_islands(s, mut v, p)
+        .GameSettings => draw_game_settings(s, mut v, p)
+        .Addons => draw_addons(s, mut v, p)
+        .Settings => draw_settings(s, mut v, p)
+        .FileTweaks => draw_file_tweaks(s, mut v, p)
+        .Credits => draw_credits(s, mut v, p)
+    }
+}

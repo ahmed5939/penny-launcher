@@ -1,0 +1,214 @@
+namespace penny.domain
+
+pub const SQUAD_COUNT: u64 = 8
+pub const SQUAD_SLOT_COUNT: u64 = 8
+
+/// The eight official Save the World survivor squads.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum SquadId {
+    EmtSquad
+    TrainingTeam
+    FireTeamAlpha
+    CloseAssaultSquad
+    Gadgeteers
+    ScoutingParty
+    CorpsOfEngineering
+    TheThinkTank
+}
+
+pub fn SquadId.all() -> [SquadId; 8] {
+    [
+        .EmtSquad,
+        .TrainingTeam,
+        .FireTeamAlpha,
+        .CloseAssaultSquad,
+        .Gadgeteers,
+        .ScoutingParty,
+        .CorpsOfEngineering,
+        .TheThinkTank,
+    ]
+}
+
+pub fn SquadId.epic_id(s: SquadId) -> str {
+    match s {
+        .EmtSquad => "Squad_Attribute_Medicine_EMTSquad"
+        .TrainingTeam => "Squad_Attribute_Medicine_TrainingTeam"
+        .FireTeamAlpha => "Squad_Attribute_Arms_FireTeamAlpha"
+        .CloseAssaultSquad => "Squad_Attribute_Arms_CloseAssaultSquad"
+        .Gadgeteers => "Squad_Attribute_Scavenging_Gadgeteers"
+        .ScoutingParty => "Squad_Attribute_Scavenging_ScoutingParty"
+        .CorpsOfEngineering => "Squad_Attribute_Synthesis_CorpsofEngineering"
+        .TheThinkTank => "Squad_Attribute_Synthesis_TheThinkTank"
+    }
+}
+
+pub fn SquadId.label(s: SquadId) -> str {
+    match s {
+        .EmtSquad => "EMT Squad"
+        .TrainingTeam => "Training Team"
+        .FireTeamAlpha => "Fire Team Alpha"
+        .CloseAssaultSquad => "Close Assault Squad"
+        .Gadgeteers => "Gadgeteers"
+        .ScoutingParty => "Scouting Party"
+        .CorpsOfEngineering => "Corps of Engineering"
+        .TheThinkTank => "The Think Tank"
+    }
+}
+
+pub fn SquadId.fort_stat(s: SquadId) -> FortStat {
+    match s {
+        .EmtSquad | .TrainingTeam => .Fortitude
+        .FireTeamAlpha | .CloseAssaultSquad => .Offense
+        .Gadgeteers | .ScoutingParty => .Resistance
+        .CorpsOfEngineering | .TheThinkTank => .Tech
+    }
+}
+
+pub fn SquadId.lead_job(s: SquadId) -> str {
+    match s {
+        .EmtSquad => "IsDoctor"
+        .TrainingTeam => "IsTrainer"
+        .FireTeamAlpha => "IsSoldier"
+        .CloseAssaultSquad => "IsMartialArtist"
+        .Gadgeteers => "IsGadgeteer"
+        .ScoutingParty => "IsExplorer"
+        .CorpsOfEngineering => "IsEngineer"
+        .TheThinkTank => "IsInventor"
+    }
+}
+
+/// A survivor card (either a squad lead or a support survivor).
+@derive(Eq, Show, std.Json)
+pub struct Survivor {
+    pub item_id: str
+    pub name: str
+    pub template_id: str
+    pub is_lead: bool
+    pub rarity: Rarity
+    pub tier: u8
+    pub level: u64
+    pub rating: i64
+    pub personality: str
+    pub synergy: str = ""
+    pub set_bonus: str = ""
+    pub squad: Option<SquadId> = .None
+    pub slot: Option<u8> = .None
+}
+
+/// One proposed or current slot assignment for `AssignWorkerToSquadBatch`.
+@derive(Eq, Show, std.Json)
+pub struct SquadAssignment {
+    pub squad: SquadId
+    pub slot: u8
+    pub item_id: str
+    pub effective_rating: i64
+    pub job_matched: bool = false
+    pub personality_matched: bool = false
+}
+
+/// Saved survivor squad preset / lineup.
+@derive(Eq, Show, std.Json)
+pub struct SquadLineup {
+    pub id: str
+    pub name: str
+    pub assignments: Vec<SquadAssignment> = []
+    pub total_fort: Fort = Fort {}
+}
+
+/// Evaluates effective F.O.R.T. contributed by a set of squad assignments.
+pub fn evaluate_squad_fort(assignments: [SquadAssignment]) -> Fort {
+    let f: i64 = 0
+    let o: i64 = 0
+    let r: i64 = 0
+    let t: i64 = 0
+    for a in assignments {
+        match a.squad.fort_stat() {
+            .Fortitude => f += a.effective_rating
+            .Offense => o += a.effective_rating
+            .Resistance => r += a.effective_rating
+            .Tech => t += a.effective_rating
+        }
+    }
+    Fort { fortitude: f, offense: o, resistance: r, tech: t }
+}
+
+/// Greedy optimal Survivor Squad Auto-Fill:
+/// 1. Assigns the highest effective-rating lead (with 2x job-match bonus) to each of the 8 squads.
+/// 2. Fills the 7 support slots per squad by choosing the unassigned non-lead survivor with the
+///    highest effective rating under that squad's lead personality.
+pub fn auto_fill_squads(survivors: [Survivor]) -> Vec<SquadAssignment> {
+    let used: Vec<bool> = Vec.filled(survivors.len(), false)
+    let out: Vec<SquadAssignment> = []
+    let lead_indices: Vec<Option<u64>> = Vec.filled(8, .None)
+
+    // Pass 1: choose best lead per squad.
+    let squads = SquadId.all()
+    for sq_ix in 0..8u64 {
+        let squad = squads[sq_ix]
+        let wanted_job = squad.lead_job()
+        let best_ix: Option<u64> = .None
+        let best_score: i64 = -1
+        let best_match = false
+        for i in 0..survivors.len() {
+            if used[i] || !survivors[i].is_lead { continue }
+            let matched = !wanted_job.is_empty() && survivors[i].synergy.ends_with(wanted_job)
+            let score = if matched { survivors[i].rating * 2 } else { survivors[i].rating }
+            if score > best_score {
+                best_score = score
+                best_ix = .Some(i)
+                best_match = matched
+            }
+        }
+        if best_ix is .Some(ix) {
+            used[ix] = true
+            lead_indices[sq_ix] = .Some(ix)
+            out.push(SquadAssignment {
+                squad
+                slot: 0
+                item_id: survivors[ix].item_id.clone()
+                effective_rating: best_score
+                job_matched: best_match
+                personality_matched: true
+            })
+        }
+    }
+
+    // Pass 2: fill 7 support slots per squad, prioritizing squads with highest-rarity leads.
+    for sq_ix in 0..8u64 {
+        let squad = squads[sq_ix]
+        let lead_opt = lead_indices[sq_ix]
+        for slot in 1u8..8u8 {
+            let best_ix: Option<u64> = .None
+            let best_score: i64 = -1000
+            let best_match = false
+            for i in 0..survivors.len() {
+                if used[i] || survivors[i].is_lead { continue }
+                let (score, p_match) = if lead_opt is .Some(l_ix) {
+                    let matched = !survivors[l_ix].personality.is_empty()
+                        && survivors[i].personality == survivors[l_ix].personality
+                    let bonus = support_personality_bonus(survivors[l_ix].rarity, matched, survivors[i].rating)
+                    (survivors[i].rating + bonus, matched)
+                } else {
+                    (survivors[i].rating, false)
+                }
+                if score > best_score {
+                    best_score = score
+                    best_ix = .Some(i)
+                    best_match = p_match
+                }
+            }
+            if best_ix is .Some(ix) {
+                used[ix] = true
+                out.push(SquadAssignment {
+                    squad
+                    slot
+                    item_id: survivors[ix].item_id.clone()
+                    effective_rating: best_score
+                    job_matched: false
+                    personality_matched: best_match
+                })
+            }
+        }
+    }
+    out
+}

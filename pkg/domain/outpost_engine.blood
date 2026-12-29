@@ -1,0 +1,106 @@
+namespace penny.domain
+
+/// Layer visibility toggles for the Storm Shield Outpost blueprint viewer.
+@derive(Copy, Eq, Show)
+pub struct OutpostLayers {
+    pub walls: bool = true
+    pub floors: bool = true
+    pub stairs: bool = true
+    pub roofs: bool = true
+    pub traps: bool = true
+    pub amplifiers: bool = true
+}
+
+/// Camera state for 2D top-down and 4-way rotated isometric Storm Shield Outpost projection.
+@derive(Copy, Show)
+pub struct OutpostCamera {
+    pub pan_x: f32 = 0.0
+    pub pan_y: f32 = 0.0
+    pub zoom: f32 = 1.0
+    pub yaw_quarter_turns: u8 = 0
+    pub isometric: bool = true
+}
+
+/// Projects an outpost grid coordinate `(x, y, z)` into viewport pixel coordinates `(sx, sy)`
+/// using either 4-way rotated 2:1 isometric projection or 2D top-down projection with zoom and pan.
+pub fn OutpostCamera.project(cam: OutpostCamera, x: i64, y: i64, z: i64, width: f32, height: f32) -> (f32, f32) {
+    let fx = x.to_f32()
+    let fy = y.to_f32()
+    let fz = z.to_f32()
+
+    let (rx, ry) = match cam.yaw_quarter_turns % 4 {
+        0 => (fx, fy)
+        1 => (0.0 - fy, fx)
+        2 => (0.0 - fx, 0.0 - fy)
+        _ => (fy, 0.0 - fx)
+    }
+
+    let zscale: f32 = if cam.zoom < 0.1 { 0.1 } else { cam.zoom }
+    let tile: f32 = 16.0 * zscale
+    let cx: f32 = width * 0.5 + cam.pan_x
+    let cy: f32 = height * 0.5 + cam.pan_y
+
+    if cam.isometric {
+        let sx = cx + (rx - ry) * tile
+        let sy = cy + (rx + ry) * (tile * 0.5) - fz * (tile * 0.75)
+        (sx, sy)
+    } else {
+        let sx = cx + rx * tile
+        let sy = cy + ry * tile
+        (sx, sy)
+    }
+}
+
+/// Per-structure breakdown for a Storm Shield Outpost report.
+@derive(Copy, Eq, Show)
+pub struct OutpostStructureCounts {
+    pub walls: u64 = 0
+    pub floors: u64 = 0
+    pub stairs: u64 = 0
+    pub roofs: u64 = 0
+    pub traps: u64 = 0
+    pub amplifiers: u64 = 0
+    pub total_builds: u64 = 0
+}
+
+/// Aggregates structure, trap, and amplifier counts from an `OutpostReport`.
+/// Falls back to report summary counters when piece-level geometry is not populated.
+pub fn count_outpost_structures(report: OutpostReport) -> OutpostStructureCounts {
+    if report.pieces.is_empty() {
+        return OutpostStructureCounts {
+            traps: report.trap_count
+            amplifiers: report.amplifier_count
+            total_builds: report.build_count
+        }
+    }
+
+    let walls: u64 = 0
+    let floors: u64 = 0
+    let stairs: u64 = 0
+    let roofs: u64 = 0
+    let traps: u64 = 0
+    let amplifiers: u64 = 0
+
+    for piece in report.pieces {
+        match piece.kind {
+            .Wall => walls += 1
+            .Floor => floors += 1
+            .Stair => stairs += 1
+            .Roof => roofs += 1
+            .Trap => traps += 1
+            .Amplifier => amplifiers += 1
+            .Homebase => ()
+        }
+    }
+
+    let total_builds = walls + floors + stairs + roofs + traps
+    OutpostStructureCounts {
+        walls
+        floors
+        stairs
+        roofs
+        traps
+        amplifiers
+        total_builds
+    }
+}

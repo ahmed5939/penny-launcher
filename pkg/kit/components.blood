@@ -1,0 +1,894 @@
+namespace penny.kit
+
+/// Visual emphasis for themed Penny buttons.
+@derive(Copy, Eq, Show)
+pub enum BtnKind {
+    Primary
+    Secondary
+    Ghost
+    Danger
+}
+
+/// Height, padding, and type scale preset for themed Penny buttons.
+@derive(Copy, Eq, Show)
+pub enum BtnSize {
+    Sm
+    Md
+    Lg
+}
+
+/// Themed native push button using the active Penny zone `Palette` (never hardcoded red).
+pub fn button<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    kind: BtnKind,
+    size: BtnSize,
+    p: Palette,
+    move msg: Msg,
+) {
+    button_opt(mut v, key, label, kind, size, false, p, move msg)
+}
+
+/// Themed native push button with explicit `disabled` state.
+pub fn button_opt<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    kind: BtnKind,
+    size: BtnSize,
+    disabled: bool,
+    p: Palette,
+    move msg: Msg,
+) {
+    let (h, px, font_pt, rad): (f32, f32, f32, f32) = match size {
+        .Sm => (28.0, 11.0, 12.0, 6.0)
+        .Md => (34.0, 14.0, 13.0, 7.0)
+        .Lg => (42.0, 20.0, 14.0, 8.0)
+    }
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let black = ui.Color.from_rgb(0x000000, 1.0)
+    let (bg, hover_bg, pressed_bg, fg, border, border_w, grad, shadow_a): (ui.Color, ui.Color, ui.Color, ui.Color, ui.Color, f32, Option<ui.Gradient>, f32) = match kind {
+        .Primary => {
+            let hi = ui.Color.over_srgb(p.primary, white, if p.dark { 0.14 } else { 0.10 })
+            let lo = ui.Color.over_srgb(p.primary, black, 0.12)
+            let hov = ui.Color.over_srgb(p.primary, white, 0.20)
+            let prs = ui.Color.over_srgb(p.primary, black, 0.16)
+            (
+                p.primary,
+                hov,
+                prs,
+                p.primary_fg,
+                ui.Color.with_alpha(hi, 0.45),
+                1.0,
+                Option<ui.Gradient>.Some(ui.Gradient { from: hi, to: lo, vertical: true, rim_alpha: 0.25 }),
+                0.28,
+            )
+        }
+        .Secondary => (
+            ui.Color.over_srgb(p.elevated, p.text, 0.09),
+            ui.Color.over_srgb(p.elevated, p.text, 0.18),
+            ui.Color.over_srgb(p.elevated, p.primary, 0.14),
+            p.text,
+            ui.Color.with_alpha(p.border, 0.80),
+            1.0,
+            Option<ui.Gradient>.None,
+            0.0,
+        )
+        .Ghost => (
+            ui.Color.clear(),
+            ui.Color.with_alpha(p.elevated, 0.85),
+            p.accent,
+            p.muted,
+            ui.Color.clear(),
+            0.0,
+            Option<ui.Gradient>.None,
+            0.0,
+        )
+        .Danger => (
+            ui.Color.over_srgb(p.card, p.danger, 0.22),
+            ui.Color.over_srgb(p.card, p.danger, 0.34),
+            ui.Color.over_srgb(p.card, p.danger, 0.42),
+            p.danger,
+            ui.Color.with_alpha(p.danger, 0.50),
+            1.0,
+            Option<ui.Gradient>.None,
+            0.0,
+        )
+    }
+
+    let box_st = v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: if disabled { .None } else { .Some(hover_bg) }
+        pressed_bg: if disabled { .None } else { .Some(pressed_bg) }
+        border: if border_w > 0.0 { .Some(border) } else { .None }
+        border_w
+        corners: ui.CornerShape.Squircle
+        radius: rad
+        pad: ui.Insets.xy(px, 0.0)
+        opacity: if disabled { 0.42 } else { 1.0 }
+        gradient: if disabled { .None } else { grad }
+        shadow_blur: if shadow_a > 0.0 && !disabled { 10.0 } else { 0.0 }
+        shadow_dy: if shadow_a > 0.0 && !disabled { 3.0 } else { 0.0 }
+        shadow_alpha: if disabled { 0.0 } else { shadow_a }
+    })
+    let lbl_st = v.style(ui.Style {
+        color: .Some(fg)
+        hover_color: if kind is .Ghost { .Some(p.text) } else { .None }
+        inherit_hover: true
+        font: ui.Font.sized(font_pt, if kind is .Primary { FACE_SEMIBOLD } else { FACE_MEDIUM })
+    })
+
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: h }, align: .Center, justify: .Center, style: box_st }) { mut v =>
+        if disabled {
+            let _ = move msg
+            v.describe(ui.DISABLED, "")
+        } else {
+            v.on_click(move msg)
+        }
+        v.text("lbl", label, lbl_st)
+    }
+}
+
+/// Primary hero Play CTA with crisp vector Play triangle icon and themed gradient elevation.
+pub fn play_button<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    large: bool,
+    p: Palette,
+    move msg: Msg,
+) {
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let black = ui.Color.from_rgb(0x000000, 1.0)
+    let hi = ui.Color.over_srgb(p.primary, white, 0.16)
+    let lo = ui.Color.over_srgb(p.primary, black, 0.14)
+    let h: f32 = if large { 58.0 } else { 32.0 }
+    let px: f32 = if large { 38.0 } else { 14.0 }
+    let fpt: f32 = if large { 28.0 } else { 17.0 }
+    let isz: f32 = if large { 20.0 } else { 12.0 }
+    let st = v.style(ui.Style {
+        bg: .Some(p.primary)
+        hover_bg: .Some(ui.Color.over_srgb(p.primary, white, 0.22))
+        pressed_bg: .Some(ui.Color.over_srgb(p.primary, black, 0.15))
+        border: .Some(ui.Color.with_alpha(hi, 0.55))
+        border_w: 1.0
+        corners: ui.CornerShape.Squircle
+        radius: 6.0
+        pad: ui.Insets.xy(px, 0.0)
+        gradient: .Some(ui.Gradient { from: hi, to: lo, vertical: true, rim_alpha: 0.30 })
+        shadow_blur: if large { 30.0 } else { 8.0 }
+        shadow_dy: if large { 8.0 } else { 2.0 }
+        shadow_alpha: if large { 0.55 } else { 0.24 }
+    })
+    let txt_st = v.style(ui.Style {
+        color: .Some(p.primary_fg)
+        font: display_font(fpt)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: h }, align: .Center, justify: .Center, gap: if large { 8.0 } else { 6.0 }, style: st }) { mut v =>
+        v.on_click(move msg)
+        play_icon(mut v, "ic", isz, p.primary_fg)
+        v.text("lbl", label, txt_st)
+    }
+}
+
+/// Sleek filter / tab / layer chip tinted with `tint` when active (replaces harsh solid primary buttons).
+pub fn chip<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    active: bool,
+    tint: ui.Color,
+    p: Palette,
+    move msg: Msg,
+) {
+    let bg = if active {
+        ui.Color.over_srgb(p.card, tint, 0.24)
+    } else {
+        ui.Color.over_srgb(p.surface, p.elevated, 0.55)
+    }
+    let hov = if active {
+        ui.Color.over_srgb(p.card, tint, 0.32)
+    } else {
+        p.elevated
+    }
+    let bdr = if active {
+        ui.Color.with_alpha(tint, 0.65)
+    } else {
+        ui.Color.clear()
+    }
+    let fg = if active {
+        if p.dark { ui.Color.over_srgb(tint, p.text, 0.45) } else { tint }
+    } else {
+        p.muted
+    }
+    let st = v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: .Some(hov)
+        pressed_bg: .Some(ui.Color.over_srgb(p.card, tint, 0.36))
+        border: .Some(bdr)
+        border_w: 1.0
+        corners: ui.CornerShape.Capsule
+        radius: 99.0
+        pad: ui.Insets.xy(11.0, 0.0)
+    })
+    let lbl_st = v.style(ui.Style {
+        color: .Some(fg)
+        hover_color: .Some(if active { fg } else { p.text })
+        inherit_hover: true
+        font: ui.Font.sized(SIZE_XS, if active { FACE_SEMIBOLD } else { FACE_MEDIUM })
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 27.0 }, align: .Center, gap: 6.0, style: st }) { mut v =>
+        v.on_click(move msg)
+        if active {
+            let dot_st = v.style(ui.Style { bg: .Some(tint), corners: ui.CornerShape.Circle, radius: 99.0 })
+            v.rect("dot", ui.Box { w: .Fixed { pt: 5.5 }, h: .Fixed { pt: 5.5 }, style: dot_st })
+        }
+        v.text("lbl", label, lbl_st)
+    }
+}
+
+/// Sleek native themed pill toggle switch with optional inline label.
+pub fn toggle<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    checked: bool,
+    p: Palette,
+    move msg: Msg,
+) {
+    let track_bg = if checked { p.primary } else { ui.Color.over_srgb(p.elevated, p.border, 0.45) }
+    let track_hov = if checked {
+        ui.Color.over_srgb(p.primary, ui.Color.from_rgb(0xffffff, 1.0), 0.12)
+    } else {
+        ui.Color.over_srgb(p.elevated, p.text, 0.14)
+    }
+    let track_st = v.style(ui.Style {
+        bg: .Some(track_bg)
+        hover_bg: .Some(track_hov)
+        border: .Some(if checked { ui.Color.with_alpha(p.primary, 0.8) } else { ui.Color.with_alpha(p.border, 0.9) })
+        border_w: 1.0
+        corners: ui.CornerShape.Capsule
+        radius: 99.0
+        pad: ui.Insets.xy(3.0, 0.0)
+    })
+    let thumb_color = if checked { p.primary_fg } else { p.text }
+    let thumb_st = v.style(ui.Style {
+        bg: .Some(thumb_color)
+        corners: ui.CornerShape.Circle
+        radius: 99.0
+        shadow_blur: 3.0
+        shadow_dy: 1.0
+        shadow_alpha: 0.28
+    })
+    let lbl_st = v.style(ui.Style {
+        color: .Some(if checked { p.text } else { soft_text(p) })
+        font: ui.Font.sized(SIZE_XS, FACE_SEMIBOLD)
+    })
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+        v.on_click(move msg)
+        v.text("lbl", if !label.is_empty() { label } else if checked { "On" } else { "Off" }, lbl_st)
+        v.row("track", ui.Box {
+            w: .Fixed { pt: 38.0 }
+            h: .Fixed { pt: 21.0 }
+            align: .Center
+            justify: if checked { .End } else { .Start }
+            style: track_st
+        }) { mut v =>
+            v.rect("thumb", ui.Box { w: .Fixed { pt: 15.0 }, h: .Fixed { pt: 15.0 }, style: thumb_st })
+        }
+    }
+}
+
+/// Themed capsule progress bar with gradient fill.
+pub fn progress_bar<Msg>(mut v: ui.View<Msg>, key: str, ratio: f32, tint: ui.Color, p: Palette) {
+    let clamped: f32 = if !std.f32.is_finite(ratio) || ratio < 0.0 {
+        0.0
+    } else if ratio > 1.0 {
+        1.0
+    } else {
+        ratio
+    }
+    let rest: f32 = 1.0 - clamped
+    let cols: [ui.GridTrack; 2] = if clamped <= 0.005 {
+        [.Fixed { pt: 0.0 }, .Fr { n: 1.0 }]
+    } else if rest <= 0.005 {
+        [.Fr { n: 1.0 }, .Fixed { pt: 0.0 }]
+    } else {
+        [.Fr { n: clamped }, .Fr { n: rest }]
+    }
+    let track_st = v.style(ui.Style {
+        bg: .Some(p.elevated)
+        corners: ui.CornerShape.Capsule
+        radius: 99.0
+        clip_children: true
+    })
+    let fill_hi = ui.Color.over_srgb(tint, ui.Color.from_rgb(0xffffff, 1.0), 0.18)
+    let fill_st = v.style(ui.Style {
+        bg: .Some(tint)
+        gradient: .Some(ui.Gradient { from: tint, to: fill_hi, vertical: false })
+        corners: ui.CornerShape.Capsule
+        radius: 99.0
+        opacity: if clamped > 0.005 { 1.0 } else { 0.0 }
+    })
+    v.grid(key, ui.Box { w: .Fill, h: .Fixed { pt: 7.0 }, style: track_st }, cols) { mut v =>
+        v.rect("fill", ui.Box { w: .Fill, h: .Fixed { pt: 7.0 }, style: fill_st })
+        v.spacer("rest", .Fill, .Fixed { pt: 7.0 })
+    }
+}
+
+/// Themed keyboard shortcut keycap chip (e.g. `Ctrl+K`).
+pub fn kbd_chip<Msg>(mut v: ui.View<Msg>, key: str, text: str, p: Palette) {
+    let st = v.style(ui.Style {
+        bg: .Some(p.surface)
+        border: .Some(ui.Color.with_alpha(p.border, 0.85))
+        border_w: 1.0
+        corners: ui.CornerShape.Rounded
+        radius: 4.0
+        pad: ui.Insets.xy(6.0, 2.0)
+    })
+    let txt_st = v.style(ui.Style {
+        color: .Some(p.muted)
+        font: ui.Font.sized(10.5, FACE_MEDIUM)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, style: st }) { mut v =>
+        v.text("k", text, txt_st)
+    }
+}
+
+/// Compact coloured pill badge (used for Beta, Read-only, Rarity, Zone, and status chips).
+pub fn pill<Msg>(mut v: ui.View<Msg>, key: str, label: str, tint: ui.Color, p: Palette) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.with_alpha(tint, 0.26))
+        radius: 4.0
+        pad: ui.Insets.xy(7.0, 2.0)
+    })
+    let fg = if p.dark { ui.Color.over_srgb(tint, p.text, 0.55) } else { tint }
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, style: st }) { mut v =>
+        v.text("t", label, v.style(ui.Style {
+            color: .Some(fg)
+            font: ui.Font.sized(SIZE_CAPTION, FACE_MEDIUM)
+        }))
+    }
+}
+
+/// Optional header status badges shown beside a page title.
+@derive(Copy, Eq, Show)
+pub struct HeaderBadges {
+    pub beta: bool = false
+    pub read_only: bool = false
+}
+
+/// Page title set straight on the key art the shell draws behind it.
+pub fn page_header<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    title: str,
+    description: str,
+    badges: HeaderBadges,
+    p: Palette,
+    move refresh_msg: Option<Msg>,
+) {
+    let hdr_st = v.style(ui.Style {
+        pad: ui.Insets { left: 0.0, top: 54.0, right: 0.0, bottom: 10.0, specified: true }
+    })
+    let title_st = v.style(ui.Style { color: .Some(p.text), font: display_font(50.0) })
+    let desc_st = v.style(ui.Style {
+        color: .Some(dim_text(p, 0.90))
+        font: ui.Font.sized(SIZE_UI, FACE_MEDIUM)
+    })
+    let ref_st = v.style(ui.Style {
+        bg: .Some(glass(p, 0.62))
+        hover_bg: .Some(ui.Color.over_srgb(p.elevated, p.primary, 0.22))
+        radius: 6.0
+        pad: ui.Insets.xy(12.0, 0.0)
+    })
+    let ref_txt = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(SIZE_XS, FACE_SEMIBOLD) })
+
+    v.row(key, ui.Box { align: .End, gap: 14.0, style: hdr_st }) { mut v =>
+        v.col("text", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            v.row("top", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                v.text("title", title, title_st)
+                if badges.beta { pill(mut v, "beta", "Beta", p.warning, p) }
+                if badges.read_only { pill(mut v, "ro", "Read-only", p.muted, p) }
+            }
+            v.text("desc", description, desc_st)
+        }
+        if move refresh_msg is .Some(msg) {
+            v.row("refresh", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .Center, gap: 7.0, style: ref_st }) { mut v =>
+                v.on_click(move msg)
+                refresh_icon(mut v, "ic", p.text)
+                v.text("lbl", "Refresh", ref_txt)
+            }
+        }
+    }
+}
+
+/// One headline figure in a row of figures. No box: the number is the design.
+pub fn stat_tile<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, accent: bool, p: Palette) {
+    let lbl_st = v.style(ui.Style {
+        color: .Some(dim_text(p, 0.86))
+        font: ui.Font.sized(SIZE_XS, FACE_MEDIUM)
+    })
+    let val_st = v.style(ui.Style {
+        color: .Some(if accent { p.primary } else { p.text })
+        font: figure_font(38.0)
+    })
+    v.col(key, ui.Box { w: .Fill, gap: 0.0 }) { mut v =>
+        v.text("val", value, val_st)
+        v.text("lbl", label, lbl_st)
+    }
+}
+
+/// A surface grouped by tone, see-through enough for the key art to colour it.
+pub fn panel<Msg>(mut v: ui.View<Msg>, key: str, p: Palette, body: (mut ui.View<Msg>) -> ()) {
+    let st = v.style(ui.Style {
+        bg: .Some(glass(p, 0.80))
+        radius: 12.0
+        pad: ui.Insets.xy(20.0, 18.0)
+    })
+    v.col(key, ui.Box { gap: 12.0, style: st }) { mut v =>
+        body(mut v)
+    }
+}
+
+/// Section header inside a panel.
+pub fn panel_header<Msg>(mut v: ui.View<Msg>, key: str, title: str, meta: str, p: Palette) {
+    let title_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: display_font(25.0)
+    })
+    let meta_st = v.style(ui.Style {
+        color: .Some(soft_text(p))
+        font: ui.Font.sized(SIZE_CAPTION, FACE_MEDIUM)
+    })
+    v.row(key, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        v.text("t", title, title_st)
+        v.space()
+        if !meta.is_empty() {
+            v.text("m", meta, meta_st)
+        }
+    }
+}
+
+/// Semantic alert / info / warning / danger callout.
+pub fn callout<Msg>(mut v: ui.View<Msg>, key: str, tone: penny.domain.Tone, title: str, message: str, p: Palette) {
+    let tint = tone_color(p, tone)
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.over_srgb(p.card, tint, 0.22))
+        corners: ui.CornerShape.Squircle
+        radius: 10.0
+        pad: ui.Insets.xy(14.0, 11.0)
+    })
+    let bar_st = v.style(ui.Style { bg: .Some(tint), corners: ui.CornerShape.Capsule, radius: 99.0 })
+    let t_st = v.style(ui.Style { color: .Some(tint), font: ui.Font.sized(SIZE_UI, FACE_SEMIBOLD) })
+    let m_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(SIZE_XS, FACE_REGULAR) })
+    v.row(key, ui.Box { align: .Center, gap: 12.0, style: st }) { mut v =>
+        v.rect("rail", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 30.0 }, style: bar_st })
+        v.col("body", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+            v.text("t", title, t_st)
+            v.text("m", message, m_st)
+        }
+    }
+}
+
+/// Calm empty state inside a panel.
+pub fn empty_state<Msg>(mut v: ui.View<Msg>, key: str, title: str, detail: str, p: Palette) {
+    let t_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(SIZE_TITLE, FACE_SEMIBOLD) })
+    let d_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(SIZE_UI, FACE_REGULAR) })
+    let st = v.style(ui.Style { pad: ui.Insets.xy(16.0, 26.0) })
+    v.col(key, ui.Box { align: .Center, gap: 6.0, style: st }) { mut v =>
+        v.text("t", title, t_st)
+        v.text("d", detail, d_st)
+    }
+}
+
+/// Label / value row for copyable IDs or summary attributes.
+pub fn key_value<Msg>(mut v: ui.View<Msg>, key: str, label: str, value: str, p: Palette) {
+    let row_st = v.style(ui.Style { bg: .Some(row_fill(p)), radius: 8.0, pad: ui.Insets.xy(14.0, 10.0) })
+    let l_st = v.style(ui.Style { color: .Some(soft_text(p)), font: ui.Font.sized(SIZE_UI, FACE_MEDIUM) })
+    let v_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(SIZE_UI, FACE_SEMIBOLD) })
+    v.row(key, ui.Box { align: .Center, gap: 14.0, style: row_st }) { mut v =>
+        v.text("l", label, l_st)
+        v.space()
+        v.text("v", value, v_st)
+    }
+}
+
+/// Settings field row with title, hint, and right-aligned control slot.
+pub fn field_row<Msg>(mut v: ui.View<Msg>, key: str, title: str, hint: str, p: Palette, control: (mut ui.View<Msg>) -> ()) {
+    let t_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(SIZE_UI, FACE_SEMIBOLD) })
+    let h_st = v.style(ui.Style { color: .Some(soft_text(p)), font: ui.Font.sized(SIZE_XS, FACE_REGULAR) })
+    let row_st = v.style(ui.Style {
+        bg: .Some(row_fill(p))
+        radius: 8.0
+        pad: ui.Insets.xy(14.0, 11.0)
+    })
+    v.row(key, ui.Box { align: .Center, gap: 14.0, style: row_st }) { mut v =>
+        v.col("meta", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            v.text("t", title, t_st)
+            if !hint.is_empty() {
+                v.text("h", hint, h_st)
+            }
+        }
+        control(mut v)
+    }
+}
+
+/// Two-step destructive confirmation button (UX-STANDARD §7: "Confirm — spends materials").
+pub fn confirm_button<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    idle_label: str,
+    confirm_label: str,
+    armed: bool,
+    p: Palette,
+    move arm_msg: Msg,
+    move confirm_msg: Msg,
+) {
+    if armed {
+        button(mut v, key, confirm_label, .Danger, .Sm, p, move confirm_msg)
+    } else {
+        button(mut v, key, idle_label, .Secondary, .Sm, p, move arm_msg)
+    }
+}
+
+/// Save the World Mission Brief row with glowing 3.5px zone rail, tinted power badge,
+/// modifiers, faceted V-Bucks/rarity reward pill, and completion indicator.
+pub fn mission_row<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    m: penny.domain.MissionAlert,
+    p: Palette,
+    move on_toggle: Msg,
+) {
+    let zc = zone_color(m.zone)
+    let row_bg = if m.completed {
+        ui.Color.over_srgb(p.surface, p.success, 0.08)
+    } else {
+        ui.Color.over_srgb(p.surface, p.card, 0.45)
+    }
+    let row_st = v.style(ui.Style {
+        bg: .Some(row_bg)
+        hover_bg: .Some(ui.Color.over_srgb(row_bg, zc, 0.10))
+        pressed_bg: .Some(ui.Color.over_srgb(row_bg, zc, 0.16))
+        border: .Some(if m.completed { ui.Color.with_alpha(p.success, 0.35) } else { ui.Color.with_alpha(p.border, 0.40) })
+        border_w: 1.0
+        corners: ui.CornerShape.Squircle
+        radius: 9.0
+        pad: ui.Insets.xy(11.0, 9.0)
+    })
+    let rail_st = v.style(ui.Style { bg: .Some(zc), corners: ui.CornerShape.Capsule, radius: 99.0 })
+    let pl_box_st = v.style(ui.Style {
+        bg: .Some(ui.Color.over_srgb(p.card, zc, 0.16))
+        border: .Some(ui.Color.with_alpha(zc, 0.32))
+        border_w: 1.0
+        corners: ui.CornerShape.Squircle
+        radius: 7.0
+        pad: ui.Insets.xy(6.0, 3.0)
+    })
+    let power_st = v.style(ui.Style { color: .Some(p.text), font: figure_font(14.0) })
+    let tag_st = v.style(ui.Style { color: .Some(zc), font: ui.Font.sized(9.5, FACE_SEMIBOLD) })
+    let title_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(SIZE_UI, FACE_SEMIBOLD) })
+    let meta_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(SIZE_CAPTION, FACE_REGULAR) })
+    let mods_text = if m.modifiers.is_empty() {
+        m.zone.label()
+    } else {
+        "${m.zone.label()} · ${std.text.join(m.modifiers, ", ")}"
+    }
+    let reward_label = if m.vbucks > 0 {
+        "${m.vbucks} V-Bucks"
+    } else if m.rewards.get_view(0) is .Some(r) {
+        if r.quantity > 1 { "${r.quantity}× ${r.name}" } else { r.name.clone() }
+    } else {
+        "Alert reward"
+    }
+    let reward_tint = if m.vbucks > 0 {
+        p.teal
+    } else if m.rewards.get_view(0) is .Some(r) {
+        rarity_color(r.rarity)
+    } else {
+        p.muted
+    }
+    let check_bg = if m.completed { p.success } else { ui.Color.clear() }
+    let check_st = v.style(ui.Style {
+        bg: .Some(check_bg)
+        border: .Some(if m.completed { p.success } else { ui.Color.with_alpha(p.border, 0.85) })
+        border_w: 1.25
+        corners: ui.CornerShape.Circle
+        radius: 99.0
+    })
+
+    v.row(key, ui.Box { align: .Center, gap: 11.0, style: row_st }) { mut v =>
+        v.on_click(move on_toggle)
+        v.rect("rail", ui.Box { w: .Fixed { pt: 3.5 }, h: .Fixed { pt: 34.0 }, style: rail_st })
+        v.col("pl", ui.Box { w: .Fixed { pt: 50.0 }, align: .Center, style: pl_box_st }) { mut v =>
+            v.text("num", "${m.power_level}", power_st)
+            v.text("tag", if m.is_group { "4-P" } else { "PL" }, tag_st)
+        }
+        v.col("info", ui.Box { w: .Fill, gap: 2.5 }) { mut v =>
+            v.text("type", m.mission_type, title_st)
+            v.text("mods", mods_text, meta_st)
+        }
+        if m.vbucks > 0 {
+            let vb_st = v.style(ui.Style {
+                bg: .Some(ui.Color.over_srgb(p.card, p.teal, 0.18))
+                border: .Some(ui.Color.with_alpha(p.teal, 0.45))
+                border_w: 1.0
+                corners: ui.CornerShape.Capsule
+                radius: 99.0
+                pad: ui.Insets.xy(9.0, 3.0)
+            })
+            v.row("rew_vb", ui.Box { w: .Hug, align: .Center, gap: 5.0, style: vb_st }) { mut v =>
+                vbucks_icon(mut v, "ic", 13.0, p.teal)
+                v.text("t", reward_label, v.style(ui.Style { color: .Some(ui.Color.over_srgb(p.teal, p.text, 0.25)), font: ui.Font.sized(SIZE_CAPTION, FACE_SEMIBOLD) }))
+            }
+        } else {
+            pill(mut v, "rew", reward_label, reward_tint, p)
+        }
+        v.row("chk", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: check_st }) { mut v =>
+            if m.completed {
+                check_icon(mut v, "ok", 12.0, p.primary_fg)
+            }
+        }
+    }
+}
+
+/// An inventory item lit by its rarity colour.
+pub fn item_card<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    item: penny.domain.StwItem,
+    selected: bool,
+    p: Palette,
+    move on_click: Msg,
+) {
+    let rc = rarity_color(item.rarity)
+    let lit = ui.Color.over_srgb(p.card, rc, if selected { 0.62 } else { 0.42 })
+    let base = ui.Color.over_srgb(p.card, rc, 0.08)
+    let st = v.style(ui.Style {
+        bg: .Some(base)
+        gradient: .Some(ui.Gradient { from: lit, to: base, vertical: false })
+        border: if selected { .Some(rc) } else { .None }
+        border_w: if selected { 2.0 } else { 0.0 }
+        radius: 8.0
+        pad: ui.Insets.xy(18.0, 8.0)
+    })
+    let name_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(SIZE_TITLE, FACE_BOLD) })
+    let sub_st = v.style(ui.Style { color: .Some(dim_text(p, 0.78)), font: ui.Font.sized(SIZE_XS, FACE_MEDIUM) })
+    let pl_st = v.style(ui.Style { color: .Some(p.text), font: display_font(34.0) })
+    let sub = if item.element is .Some(el) {
+        "${item.rarity.label()} · Tier ${item.tier} · Level ${item.level} · ${el.label()}"
+    } else {
+        "${item.rarity.label()} · Tier ${item.tier} · Level ${item.level}"
+    }
+
+    v.row(key, ui.Box { h: .Fixed { pt: 66.0 }, align: .Center, gap: 14.0, style: st }) { mut v =>
+        v.on_click(move on_click)
+        v.col("body", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+            v.text("name", item.name, name_st)
+            v.text("sub", sub, sub_st)
+        }
+        if item.favourite { pill(mut v, "fav", "Favourite", p.warning, p) }
+        v.text("pl", "${item.power_level}", pl_st)
+    }
+}
+
+/// What a squad poster says about its squad.
+@derive(Copy)
+pub struct SquadPosterProps {
+    pub count: u64
+    pub fort: i64
+    pub has_lead: bool
+    pub lead_matched: bool
+}
+
+/// A survivor squad with its lead standing in the squad's F.O.R.T. colour. With no lead
+/// assigned the figure is only a shadow.
+pub fn squad_poster<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    squad: penny.domain.SquadId,
+    props: SquadPosterProps,
+    lead: ui.ImageId,
+    badge: ui.ImageId,
+    w: f32,
+    p: Palette,
+) {
+    let fc = fort_color(squad.fort_stat())
+    let ink = ui.Color.from_rgb(0x0c080b, 1.0)
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let h: f32 = 236.0
+    let deep = ui.Color.over_srgb(ink, fc, 0.16)
+    let glow = ui.Color.over_srgb(ink, fc, if props.has_lead { 0.78 } else { 0.34 })
+    let card_st = v.style(ui.Style {
+        bg: .Some(deep)
+        gradient: .Some(ui.Gradient { from: glow, to: deep, vertical: true })
+        radius: 12.0
+        clip_children: true
+    })
+    let lead_st = v.style(ui.Style { opacity: if props.has_lead { 1.0 } else { 0.16 } })
+    let fade_st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: ui.Color.with_alpha(deep, 0.0), to: deep, vertical: true })
+    })
+    let num_st = v.style(ui.Style { color: .Some(white), font: display_font(40.0) })
+    let name_st = v.style(ui.Style { color: .Some(white), font: ui.Font.sized(SIZE_TITLE, FACE_BOLD) })
+    let sub_st = v.style(ui.Style { color: .Some(ui.Color.with_alpha(white, 0.82)), font: ui.Font.sized(SIZE_XS, FACE_MEDIUM) })
+    let lead_text = if !props.has_lead { "No lead" } else if props.lead_matched { "Lead matched" } else { "Wrong lead" }
+
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: card_st }) { mut v =>
+        v.row("figure", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+            v.image_styled("lead", ui.Size { w: 206.0, h: 206.0 }, lead, lead_st)
+        }
+        v.col("fade_wrap", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+            v.rect("fade", ui.Box { w: .Fill, h: .Fixed { pt: 130.0 }, style: fade_st })
+        }
+        v.col("copy", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(16.0, 14.0) }) { mut v =>
+            v.image("badge", ui.Size { w: 34.0, h: 34.0 }, badge)
+            v.spacer("push", .Fill, .Fill)
+            v.text("n", "+${penny.domain.format_signed_commas(props.fort)}", num_st)
+            v.text("name", squad.label(), name_st)
+            v.text("sub", "${props.count}/8 · $lead_text", sub_st)
+            v.spacer("g", .Fill, .Fixed { pt: 8.0 })
+            progress_bar(mut v, "bar", props.count.to_f32() / 8.0, fc, p)
+        }
+    }
+}
+
+/// Interactive GPU `ui.canvas` 2D/isometric Storm Shield Outpost map rendering structures,
+/// traps, Homebase, and amplifiers cleanly within canvas stroke budgets.
+pub fn outpost_canvas<Msg>(mut v: ui.View<Msg>, key: str, report: penny.domain.OutpostReport, p: Palette) {
+    let zc = zone_color(report.zone)
+    let grid_ink = ui.Color.with_alpha(p.border, 0.65)
+    let trap_ink = p.warning
+    let amp_ink = p.teal
+    let hb_ink = p.primary
+    let build_ink = zc
+
+    let wrap_st = v.style(ui.Style {
+        bg: .Some(p.surface)
+        border: .Some(ui.Color.with_alpha(p.border, 0.55))
+        border_w: 1.0
+        corners: ui.CornerShape.Squircle
+        radius: 10.0
+        pad: ui.Insets.all(10.0)
+        clip_children: true
+    })
+    v.col(key, ui.Box { style: wrap_st }) { mut v =>
+        v.canvas("map", ui.Size { w: 540.0, h: 240.0 }) { mut c, _ =>
+            let grid = ui.canvas.StrokeStyle { width: 1.0, ink: grid_ink }
+            for gx in 0..9u64 {
+                let x = 30.0 + gx.to_f32() * 60.0
+                c.line(ui.canvas.Pt.new(x, 12.0), ui.canvas.Pt.new(x, 228.0), grid)
+            }
+            for gy in 0..5u64 {
+                let y = 20.0 + gy.to_f32() * 50.0
+                c.line(ui.canvas.Pt.new(16.0, y), ui.canvas.Pt.new(524.0, y), grid)
+            }
+            let drawn: u64 = 0
+            for piece in report.pieces {
+                if drawn >= 180 { break }
+                let px = 270.0 + piece.x.to_f32() * 14.0
+                let py = 120.0 + piece.y.to_f32() * 10.0
+                let ink = match piece.kind {
+                    .Homebase => hb_ink
+                    .Amplifier => amp_ink
+                    .Trap => trap_ink
+                    _ => build_ink
+                }
+                let radius = match piece.kind {
+                    .Homebase => 12.0
+                    .Amplifier => 8.0
+                    .Trap => 4.0
+                    _ => 5.0
+                }
+                let st = ui.canvas.StrokeStyle { width: 2.5, ink, caps: ui.CAP_ROUND }
+                c.arc(ui.canvas.Pt.new(px, py), radius, 0.0, 6.28, st)
+                drawn += 1
+            }
+        }
+    }
+}
+
+/// One Penny Rewind slide: the year's figure set huge on the key art behind the page.
+pub fn rewind_slide_card<Msg>(mut v: ui.View<Msg>, key: str, slide: penny.domain.RewindSlide, p: Palette) {
+    let hero_st = v.style(ui.Style { color: .Some(p.text), font: display_font(112.0) })
+    let eye_st = v.style(ui.Style { color: .Some(p.primary), font: display_font(28.0) })
+    let cap_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(20.0, FACE_SEMIBOLD) })
+    let foot_st = v.style(ui.Style { color: .Some(dim_text(p, 0.66)), font: ui.Font.sized(SIZE_XS, FACE_MEDIUM) })
+    v.col(key, ui.Box { pad: ui.Insets.xy(0.0, 34.0) }) { mut v =>
+        v.text("eye", slide.eyebrow, eye_st)
+        v.text("hero", slide.headline_figure, hero_st)
+        v.text("cap", slide.caption, cap_st)
+        if !slide.footnote.is_empty() { v.text("foot", slide.footnote, foot_st) }
+    }
+}
+
+/// Pictures a mission poster draws. Ids that are still loading draw nothing.
+@derive(Copy)
+pub struct PosterArt {
+    pub zone: ui.ImageId
+    pub icon: ui.ImageId
+    pub reward: ui.ImageId
+}
+
+/// A mission alert as a game poster: zone art edge to edge, the reward as the hero, the power
+/// level as the biggest number, and a zone-coloured glow rising from the bottom.
+pub fn mission_poster<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    m: penny.domain.MissionAlert,
+    art: PosterArt,
+    w: f32,
+    h: f32,
+    p: Palette,
+    move on_toggle: Msg,
+) {
+    let zc = zone_color(m.zone)
+    let ink = ui.Color.from_rgb(0x0a0609, 1.0)
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let deep = ui.Color.over_srgb(ink, zc, 0.20)
+    let id = v.scope_id().child(key)
+    let lifted = v.hover_within(id)
+    let card_st = v.style(ui.Style {
+        bg: .Some(deep)
+        radius: 12.0
+        clip_children: true
+        scale: if lifted { 1.025 } else { 1.0 }
+        animate: true
+        shadow_blur: 22.0
+        shadow_dy: 8.0
+        shadow_alpha: 0.45
+    })
+    let art_st = v.style(ui.Style { opacity: if m.completed { 0.35 } else { 1.0 } })
+    let fade_st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: ui.Color.with_alpha(deep, 0.0), to: ui.Color.with_alpha(deep, 0.97), vertical: true })
+    })
+    let top_st = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: ui.Color.with_alpha(ink, 0.62), to: ui.Color.with_alpha(ink, 0.0), vertical: true })
+    })
+    let edge_st = v.style(ui.Style { bg: .Some(zc) })
+    let pl_st = v.style(ui.Style { color: .Some(white), font: display_font(42.0) })
+    let grp_st = v.style(ui.Style { color: .Some(ui.Color.with_alpha(white, 0.85)), font: ui.Font.sized(SIZE_CAPTION, FACE_SEMIBOLD) })
+    let name_st = v.style(ui.Style { color: .Some(white), font: ui.Font.sized(SIZE_TITLE, FACE_BOLD) })
+    let zone_st = v.style(ui.Style { color: .Some(ui.Color.over_srgb(zc, white, 0.35)), font: ui.Font.sized(SIZE_XS, FACE_SEMIBOLD) })
+    let rew_st = v.style(ui.Style { color: .Some(white), font: ui.Font.sized(SIZE_XS, FACE_SEMIBOLD) })
+    let reward_text = if m.vbucks > 0 {
+        "${m.vbucks} V-Bucks"
+    } else if m.rewards.get_view(0) is .Some(r) {
+        if r.quantity > 1 { "${r.quantity} ${r.name}" } else { r.name.clone() }
+    } else {
+        "Alert reward"
+    }
+    let side = if w > h { w } else { h }
+
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: card_st }) { mut v =>
+        v.on_click(move on_toggle)
+        v.image_styled("zone", ui.Size { w: side, h: side }, art.zone, art_st)
+        v.rect("shade", ui.Box { w: .Fill, h: .Fixed { pt: 96.0 }, style: top_st })
+        v.col("fade_wrap", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+            v.rect("fade", ui.Box { w: .Fill, h: .Fixed { pt: h * 0.72 }, style: fade_st })
+        }
+        v.col("copy", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(16.0, 12.0) }) { mut v =>
+            v.row("top", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.text("pl", "${m.power_level}", pl_st)
+                if m.is_group { v.text("grp", "4-player", grp_st) }
+                v.space()
+                if m.completed {
+                    check_icon(mut v, "done", 22.0, p.success)
+                } else {
+                    v.image("icon", ui.Size { w: 28.0, h: 28.0 }, art.icon)
+                }
+            }
+            v.spacer("gap", .Fill, .Fill)
+            v.image("reward", ui.Size { w: 64.0, h: 64.0 }, art.reward)
+            v.spacer("g2", .Fill, .Fixed { pt: 6.0 })
+            v.text("rew", reward_text, rew_st)
+            v.text("name", m.mission_type, name_st)
+            v.text("zone_name", m.zone.label(), zone_st)
+        }
+        v.col("edge_wrap", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+            v.rect("edge", ui.Box { w: .Fill, h: .Fixed { pt: 3.0 }, style: edge_st })
+        }
+    }
+}

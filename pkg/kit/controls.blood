@@ -1,0 +1,560 @@
+namespace penny.kit
+
+/// Pagination metadata for `pager` (`page` is 0-indexed across `0 .. total_pages`).
+@derive(Copy, Eq, Show)
+pub struct PagerProps {
+    pub page: u64 = 0
+    pub total_pages: u64 = 1
+    pub total_items: u64 = 0
+}
+
+/// UX-STANDARD pagination footer with item count, page indicator, and disabled bounds.
+pub fn pager<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    props: PagerProps,
+    p: Palette,
+    move prev_msg: Msg,
+    move next_msg: Msg,
+) {
+    let pages = if props.total_pages == 0 { 1 } else { props.total_pages }
+    let current = if props.page >= pages { pages - 1 } else { props.page }
+    let at_first = current == 0
+    let at_last = current + 1 >= pages
+
+    let bar_st = v.style(ui.Style {
+        bg: .Some(p.card)
+        corners: ui.CornerShape.Squircle
+        radius: 10.0
+        pad: ui.Insets.xy(14.0, 9.0)
+    })
+    let meta_st = v.style(ui.Style {
+        color: .Some(p.muted)
+        font: ui.Font.sized(SIZE_XS, FACE_REGULAR)
+    })
+    let page_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: figure_font(SIZE_XS)
+    })
+    let items_label = if props.total_items == 1 {
+        "1 item"
+    } else {
+        "${penny.domain.format_commas(props.total_items)} items"
+    }
+    let page_label = "Page ${current + 1} of ${pages}"
+
+    v.row(key, ui.Box { align: .Center, gap: 8.0, style: bar_st }) { mut v =>
+        v.text("count", items_label, meta_st)
+        v.space()
+        button_opt(mut v, "prev", "Previous", .Secondary, .Sm, at_first, p, move prev_msg)
+        v.text("page", page_label, page_st)
+        button_opt(mut v, "next", "Next", .Secondary, .Sm, at_last, p, move next_msg)
+    }
+}
+
+/// Configuration for `search_filter_bar`.
+@derive(Eq, Show)
+pub struct SearchFilterProps {
+    pub query: str = ""
+    pub placeholder_label: str = "Filter items"
+    pub count_text: str = ""
+}
+
+/// UX-STANDARD FilterBar search input: magnifier icon + labelled `ui.View.field` + count pill.
+pub fn search_filter_bar<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    props: SearchFilterProps,
+    p: Palette,
+    on_change: (move str) -> Msg,
+) {
+    let wrap_st = v.style(ui.Style {
+        bg: .Some(p.surface)
+        corners: ui.CornerShape.Squircle
+        radius: 8.0
+        pad: ui.Insets.xy(11.0, 4.0)
+    })
+    v.row(key, ui.Box { align: .Center, gap: 9.0, style: wrap_st }) { mut v =>
+        search_icon(mut v, "ic", p.muted)
+        let field_id = v.scope_id().child("query")
+        let field_st = v.style(ui.Style {
+            bg: .Some(ui.Color.clear())
+            color: .Some(p.text)
+            pad: ui.Insets.xy(2.0, 5.0)
+            font: ui.Font.sized(SIZE_UI, FACE_REGULAR)
+            focus_for: field_id
+        })
+        v.field(
+            "query",
+            props.placeholder_label,
+            props.query,
+            ui.FieldSpec { w: .Fill, h: .Fixed { pt: 28.0 }, style: field_st },
+        ) { move txt =>
+            on_change(move txt)
+        }
+        if !props.count_text.is_empty() {
+            pill(mut v, "count", props.count_text, p.muted, p)
+        }
+    }
+}
+
+/// Schematic, weapon, trap, or defender perk slot row with rarity indicator and special badges.
+pub fn perk_slot_row<Msg>(mut v: ui.View<Msg>, key: str, perk: penny.domain.PerkSlot, p: Palette) {
+    let rc = rarity_color(perk.rarity)
+    let row_st = v.style(ui.Style {
+        bg: .Some(ui.Color.over_srgb(p.surface, rc, 0.07))
+        corners: ui.CornerShape.Squircle
+        radius: 7.0
+        pad: ui.Insets.xy(10.0, 7.0)
+    })
+    let bar_st = v.style(ui.Style { bg: .Some(rc), corners: ui.CornerShape.Capsule, radius: 99.0 })
+    let idx_st = v.style(ui.Style {
+        color: .Some(p.muted)
+        font: figure_font(SIZE_CAPTION)
+    })
+    let name_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font.sized(SIZE_UI, FACE_MEDIUM)
+    })
+    let rar_st = v.style(ui.Style {
+        color: .Some(rc)
+        font: ui.Font.sized(SIZE_CAPTION, FACE_MEDIUM)
+    })
+    let slot_num = perk.index.to_u64() + 1
+
+    v.row(key, ui.Box { align: .Center, gap: 8.0, style: row_st }) { mut v =>
+        v.rect("pip", ui.Box { w: .Fixed { pt: 4.0 }, h: .Fixed { pt: 18.0 }, style: bar_st })
+        v.text("slot", "#${slot_num}", idx_st)
+        v.text("name", perk.name, name_st)
+        v.space()
+        if perk.is_sixth_perk {
+            pill(mut v, "sixth", "6th", p.primary, p)
+        }
+        if perk.is_legacy {
+            pill(mut v, "legacy", "Legacy", p.warning, p)
+        }
+        v.text("rar", perk.rarity.label(), rar_st)
+    }
+}
+
+/// UX-STANDARD §3 AccountResourceGate: renders `body` when an Epic account is linked,
+/// or a clean calm empty-state callout with a themed Link an account action.
+pub fn account_gate<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    has_account: bool,
+    what: str,
+    p: Palette,
+    move link_msg: Msg,
+    body: (mut ui.View<Msg>) -> (),
+) {
+    if has_account {
+        let _ = move link_msg
+        v.col(key, ui.Box { gap: 12.0 }) { mut v =>
+            body(mut v)
+        }
+    } else {
+        let st = v.style(ui.Style {
+            bg: .Some(p.card)
+            border: .Some(ui.Color.with_alpha(p.primary, 0.35))
+            border_w: 1.0
+            corners: ui.CornerShape.Squircle
+            radius: 11.0
+            pad: ui.Insets.xy(20.0, 26.0)
+        })
+        let t_st = v.style(ui.Style {
+            color: .Some(p.text)
+            font: ui.Font.sized(SIZE_TITLE, FACE_SEMIBOLD)
+        })
+        let d_st = v.style(ui.Style {
+            color: .Some(p.muted)
+            font: ui.Font.sized(SIZE_UI, FACE_REGULAR)
+        })
+        v.col(key, ui.Box { align: .Center, gap: 10.0, style: st }) { mut v =>
+            v.text("title", "No Epic account linked", t_st)
+            v.text("detail", "Link an Epic Games account to load ${what}.", d_st)
+            button(mut v, "link", "Link an account", .Primary, .Md, p, move link_msg)
+        }
+    }
+}
+
+/// Compact 2-column Survivor Squad card with F.O.R.T. colour accent, slot progress bar,
+/// lead match badge, and bold F.O.R.T. figure.
+pub fn squad_card<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    squad: penny.domain.SquadId,
+    assigned_count: u64,
+    total_fort: i64,
+    lead_matched: bool,
+    p: Palette,
+) {
+    let stat = squad.fort_stat()
+    let fc = fort_color(stat)
+    let max_slots = penny.domain.SQUAD_SLOT_COUNT
+    let filled = if assigned_count > max_slots { max_slots } else { assigned_count }
+    let ratio = filled.to_f32() / max_slots.to_f32()
+    let fort_text = if total_fort >= 0 {
+        "+${penny.domain.format_signed_commas(total_fort)}"
+    } else {
+        penny.domain.format_signed_commas(total_fort)
+    }
+
+    let card_st = v.style(ui.Style {
+        bg: .Some(ui.Color.over_srgb(p.surface, fc, 0.05))
+        corners: ui.CornerShape.Squircle
+        radius: 10.0
+        pad: ui.Insets.xy(14.0, 12.0)
+    })
+    let rail_st = v.style(ui.Style { bg: .Some(fc), corners: ui.CornerShape.Capsule, radius: 99.0 })
+    let name_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(SIZE_UI, FACE_SEMIBOLD) })
+    let sub_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(SIZE_CAPTION, FACE_REGULAR) })
+    let fort_st = v.style(ui.Style { color: .Some(fc), font: figure_font(16.0) })
+
+    v.col(key, ui.Box { w: .Fill, gap: 9.0, style: card_st }) { mut v =>
+        v.row("top", ui.Box { align: .Center, gap: 9.0 }) { mut v =>
+            v.rect("rail", ui.Box { w: .Fixed { pt: 3.5 }, h: .Fixed { pt: 28.0 }, style: rail_st })
+            v.col("meta", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                v.text("name", squad.label(), name_st)
+                v.text("stat", stat.label(), sub_st)
+            }
+            v.text("fort", fort_text, fort_st)
+        }
+        progress_bar(mut v, "bar", ratio, fc, p)
+        v.row("foot", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            v.text("slots", "${filled}/${max_slots} slots", sub_st)
+            v.space()
+            if lead_matched {
+                pill(mut v, "lead", "Lead match", p.success, p)
+            } else {
+                pill(mut v, "lead", "No lead", p.warning, p)
+            }
+        }
+    }
+}
+
+/// Survivor Squad summary row (kept for API compatibility and list views).
+pub fn squad_summary_row<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    squad: penny.domain.SquadId,
+    assigned_count: u64,
+    total_fort: i64,
+    lead_matched: bool,
+    p: Palette,
+) {
+    squad_card(mut v, key, squad, assigned_count, total_fort, lead_matched, p)
+}
+
+priv fn outpost_piece_visible(kind: penny.domain.OutpostPieceKind, layers: penny.domain.OutpostLayers) -> bool {
+    match kind {
+        .Wall => layers.walls
+        .Floor => layers.floors
+        .Stair => layers.stairs
+        .Roof => layers.roofs
+        .Trap => layers.traps
+        .Amplifier => layers.amplifiers
+        .Homebase => true
+    }
+}
+
+/// Interactive camera-projected Storm Shield Outpost tactical map rendered on GPU `ui.canvas`,
+/// with layered isometric blueprint grid, glowing Homebase shield rings, filled Amplifier diamonds,
+/// trap indicators, build geometry, and a sleek telemetry footer.
+pub fn outpost_canvas_camera<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    report: penny.domain.OutpostReport,
+    cam: penny.domain.OutpostCamera,
+    layers: penny.domain.OutpostLayers,
+    p: Palette,
+) {
+    let map_w: f32 = 760.0
+    let map_h: f32 = 300.0
+    let zc = zone_color(report.zone)
+    let grid_ink = ui.Color.with_alpha(p.border, 0.50)
+    let axis_ink = ui.Color.with_alpha(zc, 0.42)
+    let hb_ink = p.primary
+    let hb_halo = ui.Color.with_alpha(p.primary, 0.25)
+    let hb_mid = ui.Color.with_alpha(p.primary, 0.55)
+    let amp_ink = p.teal
+    let amp_fill = ui.Color.with_alpha(p.teal, 0.28)
+    let trap_ink = p.warning
+    let floor_ink = ui.Color.with_alpha(zc, 0.65)
+    let stair_ink = p.accent_fg
+    let roof_ink = ui.Color.over_srgb(zc, p.text, 0.25)
+
+    let safe_zoom: f32 = if !std.f32.is_finite(cam.zoom) || cam.zoom <= 0.0 { 1.0 } else { cam.zoom }
+    let z_scale: f32 = if safe_zoom < 0.5 { 0.5 } else if safe_zoom > 2.5 { 2.5 } else { safe_zoom }
+    let zoom_pct: u64 = (safe_zoom * 100.0 + 0.5).to_u64()
+
+    let bg_top = ui.Color.over_srgb(p.bg, zc, if p.dark { 0.08 } else { 0.04 })
+    let bg_bot = p.surface
+    let wrap_st = v.style(ui.Style {
+        bg: .Some(bg_top)
+        gradient: .Some(ui.Gradient { from: bg_top, to: bg_bot, vertical: true })
+        border: .Some(ui.Color.with_alpha(zc, 0.35))
+        border_w: 1.0
+        corners: ui.CornerShape.Squircle
+        radius: 12.0
+        pad: ui.Insets.all(14.0)
+        clip_children: true
+    })
+    let cam_st = v.style(ui.Style {
+        color: .Some(p.muted)
+        font: figure_font(SIZE_CAPTION)
+    })
+    let mode_lbl = if cam.isometric { "Isometric" } else { "Top-down" }
+    let yaw_deg: u64 = (cam.yaw_quarter_turns.to_u64() % 4) * 90
+
+    v.col(key, ui.Box { gap: 10.0, style: wrap_st }) { mut v =>
+        v.row("canvas_center", ui.Box { justify: .Center }) { mut v =>
+            v.canvas("map", ui.Size { w: map_w, h: map_h }) { mut c, _ =>
+                // Projected 9x9 tactical blueprint grid (18 strokes total).
+                for gi in 0..9u64 {
+                    let coord: i64 = (gi.to_i64() - 4i64) * 3i64
+                    let st = ui.canvas.StrokeStyle {
+                        width: if coord == 0 { 1.5 } else { 0.95 }
+                        ink: if coord == 0 { axis_ink } else { grid_ink }
+                    }
+                    let (ax, ay) = cam.project(coord, -12, 0, map_w, map_h)
+                    let (bx, by) = cam.project(coord, 12, 0, map_w, map_h)
+                    c.line(ui.canvas.Pt.new(ax, ay), ui.canvas.Pt.new(bx, by), st)
+                    let (cx, cy) = cam.project(-12, coord, 0, map_w, map_h)
+                    let (dx, dy) = cam.project(12, coord, 0, map_w, map_h)
+                    c.line(ui.canvas.Pt.new(cx, cy), ui.canvas.Pt.new(dx, dy), st)
+                }
+
+                // Cap emitted strokes strictly below CTX_STROKES (256).
+                let strokes: u64 = 18
+                for piece in report.pieces {
+                    if strokes >= 220 { break }
+                    if !outpost_piece_visible(piece.kind, layers) { continue }
+                    let (px, py) = cam.project(piece.x, piece.y, piece.z, map_w, map_h)
+                    if px < -16.0 || px > map_w + 16.0 || py < -16.0 || py > map_h + 16.0 {
+                        continue
+                    }
+                    let pt = ui.canvas.Pt.new(px, py)
+                    let tier_w: f32 = if piece.tier >= 3 { 2.6 } else if piece.tier == 2 { 2.1 } else { 1.7 }
+                    match piece.kind {
+                        .Homebase => {
+                            let outer = ui.canvas.StrokeStyle { width: 1.8, ink: hb_halo, caps: ui.CAP_ROUND }
+                            let mid = ui.canvas.StrokeStyle { width: 2.2, ink: hb_mid, caps: ui.CAP_ROUND }
+                            let inner = ui.canvas.StrokeStyle { width: 3.2, ink: hb_ink, caps: ui.CAP_ROUND }
+                            let r = 9.0 * z_scale
+                            c.tri_solid(
+                                ui.canvas.Pt.new(px, py - r),
+                                ui.canvas.Pt.new(px + r, py),
+                                ui.canvas.Pt.new(px, py + r),
+                                hb_halo,
+                                0u32,
+                            )
+                            c.tri_solid(
+                                ui.canvas.Pt.new(px, py - r),
+                                ui.canvas.Pt.new(px, py + r),
+                                ui.canvas.Pt.new(px - r, py),
+                                hb_halo,
+                                0u32,
+                            )
+                            c.arc(pt, 24.0 * z_scale, 0.0, 6.28, outer)
+                            c.arc(pt, 14.0 * z_scale, 0.0, 6.28, mid)
+                            c.arc(pt, 6.0 * z_scale, 0.0, 6.28, inner)
+                            strokes += 3
+                        }
+                        .Amplifier => {
+                            let r = 8.5 * z_scale
+                            let t_pt = ui.canvas.Pt.new(px, py - r)
+                            let r_pt = ui.canvas.Pt.new(px + r, py)
+                            let b_pt = ui.canvas.Pt.new(px, py + r)
+                            let l_pt = ui.canvas.Pt.new(px - r, py)
+                            c.tri_solid(t_pt, r_pt, b_pt, amp_fill, 0u32)
+                            c.tri_solid(t_pt, b_pt, l_pt, amp_fill, 0u32)
+                            let st = ui.canvas.StrokeStyle { width: 2.0, ink: amp_ink, caps: ui.CAP_ROUND }
+                            c.line(t_pt, r_pt, st)
+                            c.line(r_pt, b_pt, st)
+                            c.line(b_pt, l_pt, st)
+                            c.line(l_pt, t_pt, st)
+                            strokes += 4
+                        }
+                        .Trap => {
+                            let r = 4.6 * z_scale
+                            let st = ui.canvas.StrokeStyle { width: 2.2, ink: trap_ink, caps: ui.CAP_ROUND }
+                            c.arc(pt, r, 0.0, 6.28, st)
+                            strokes += 1
+                        }
+                        .Wall => {
+                            let half = 7.0 * z_scale
+                            let st = ui.canvas.StrokeStyle { width: tier_w, ink: zc, caps: ui.CAP_ROUND }
+                            c.line(ui.canvas.Pt.new(px - half, py), ui.canvas.Pt.new(px + half, py), st)
+                            strokes += 1
+                        }
+                        .Stair => {
+                            let half = 6.5 * z_scale
+                            let st = ui.canvas.StrokeStyle { width: tier_w, ink: stair_ink, caps: ui.CAP_ROUND }
+                            c.line(ui.canvas.Pt.new(px - half, py + half * 0.6), ui.canvas.Pt.new(px + half, py - half * 0.6), st)
+                            strokes += 1
+                        }
+                        .Roof => {
+                            let st = ui.canvas.StrokeStyle { width: tier_w, ink: roof_ink, caps: ui.CAP_ROUND }
+                            c.arc(pt, 5.5 * z_scale, 0.0, 6.28, st)
+                            strokes += 1
+                        }
+                        .Floor => {
+                            let half = 5.0 * z_scale
+                            c.tri_solid(
+                                ui.canvas.Pt.new(px, py - half),
+                                ui.canvas.Pt.new(px + half * 1.4, py),
+                                ui.canvas.Pt.new(px, py + half),
+                                ui.Color.with_alpha(floor_ink, 0.35),
+                                0u32,
+                            )
+                            let st = ui.canvas.StrokeStyle { width: 1.6, ink: floor_ink, caps: ui.CAP_ROUND }
+                            c.arc(pt, 4.0 * z_scale, 0.0, 6.28, st)
+                            strokes += 1
+                        }
+                    }
+                }
+            }
+        }
+        v.row("legend", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            pill(mut v, "hb", "Homebase", p.primary, p)
+            if layers.amplifiers {
+                pill(mut v, "amp", "Amplifiers ${report.amplifier_count}", p.teal, p)
+            }
+            if layers.traps {
+                pill(mut v, "trap", "Traps ${report.trap_count}", p.warning, p)
+            }
+            if layers.walls || layers.floors || layers.stairs || layers.roofs {
+                pill(mut v, "builds", "Builds ${report.build_count}/${report.build_limit}", zc, p)
+            }
+            v.space()
+            v.text("cam", "${mode_lbl} · ${yaw_deg}° · ${zoom_pct}%", cam_st)
+        }
+    }
+}
+
+/// Visual rarity-coloured Battle Royale Locker showcase grid rendered on GPU `ui.canvas`
+/// (up to 18 tiles = 36 triangles and <= 72 strokes, well within GPU canvas budgets).
+pub fn locker_showcase_canvas<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    items: [penny.domain.LockerItem],
+    p: Palette,
+) {
+    let grid_w: f32 = 640.0
+    let grid_h: f32 = 216.0
+    let max_cards: u64 = 18
+    let pad_x: f32 = 12.0
+    let pad_y: f32 = 12.0
+    let gap_x: f32 = 10.0
+    let gap_y: f32 = 10.0
+    let card_w: f32 = (grid_w - pad_x * 2.0 - gap_x * 5.0) / 6.0
+    let card_h: f32 = (grid_h - pad_y * 2.0 - gap_y * 2.0) / 3.0
+
+    let card_bg = p.card
+    let surface_bg = p.surface
+    let border_ink = p.border
+    let fav_ink = p.warning
+
+    let fav_count: u64 = 0
+    let mythic_count: u64 = 0
+    let legendary_count: u64 = 0
+    let epic_count: u64 = 0
+    let rare_count: u64 = 0
+    for item in items {
+        if item.favourite { fav_count += 1 }
+        match item.rarity {
+            .Mythic => mythic_count += 1
+            .Legendary => legendary_count += 1
+            .Epic => epic_count += 1
+            .Rare => rare_count += 1
+            _ => {}
+        }
+    }
+
+    let wrap_st = v.style(ui.Style {
+        bg: .Some(p.surface)
+        corners: ui.CornerShape.Squircle
+        radius: 10.0
+        pad: ui.Insets.all(12.0)
+        clip_children: true
+    })
+    let meta_st = v.style(ui.Style {
+        color: .Some(p.muted)
+        font: ui.Font.sized(SIZE_CAPTION, FACE_REGULAR)
+    })
+
+    v.col(key, ui.Box { gap: 8.0, style: wrap_st }) { mut v =>
+        v.canvas("grid", ui.Size { w: grid_w, h: grid_h }) { mut c, _ =>
+            if items.is_empty() {
+                let rail_st = ui.canvas.StrokeStyle { width: 2.0, ink: border_ink, caps: ui.CAP_ROUND }
+                for col in 0..6u64 {
+                    let x0 = pad_x + col.to_f32() * (card_w + gap_x)
+                    let y0 = pad_y
+                    let x1 = x0 + card_w
+                    let y1 = y0 + card_h
+                    let tl = ui.canvas.Pt.new(x0, y0)
+                    let tr = ui.canvas.Pt.new(x1, y0)
+                    let br = ui.canvas.Pt.new(x1, y1)
+                    let bl = ui.canvas.Pt.new(x0, y1)
+                    c.tri_solid(tl, tr, br, surface_bg, 0u32)
+                    c.tri_solid(tl, br, bl, surface_bg, 0u32)
+                    c.line(tl, tr, rail_st)
+                }
+            } else {
+                let count = if items.len() > max_cards { max_cards } else { items.len() }
+                for i in 0..count {
+                    let item = items[i]
+                    let col = i % 6
+                    let row = i / 6
+                    let x0 = pad_x + col.to_f32() * (card_w + gap_x)
+                    let y0 = pad_y + row.to_f32() * (card_h + gap_y)
+                    let x1 = x0 + card_w
+                    let y1 = y0 + card_h
+                    let tl = ui.canvas.Pt.new(x0, y0)
+                    let tr = ui.canvas.Pt.new(x1, y0)
+                    let br = ui.canvas.Pt.new(x1, y1)
+                    let bl = ui.canvas.Pt.new(x0, y1)
+
+                    let rc = rarity_color(item.rarity)
+                    let top_fill = ui.Color.over_srgb(card_bg, rc, 0.34)
+                    let bot_fill = ui.Color.over_srgb(surface_bg, rc, 0.12)
+                    c.tri(tl, tr, br, top_fill, top_fill, bot_fill, 0u32)
+                    c.tri(tl, br, bl, top_fill, bot_fill, bot_fill, 0u32)
+
+                    let top_rail = ui.canvas.StrokeStyle { width: 3.0, ink: rc, caps: ui.CAP_ROUND }
+                    c.line(ui.canvas.Pt.new(x0 + 2.0, y0 + 2.0), ui.canvas.Pt.new(x1 - 2.0, y0 + 2.0), top_rail)
+
+                    let bot_rail = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.with_alpha(rc, 0.4), caps: ui.CAP_ROUND }
+                    c.line(ui.canvas.Pt.new(x0 + 2.0, y1 - 1.5), ui.canvas.Pt.new(x1 - 2.0, y1 - 1.5), bot_rail)
+
+                    if item.favourite {
+                        let star_st = ui.canvas.StrokeStyle { width: 2.2, ink: fav_ink, caps: ui.CAP_ROUND }
+                        c.arc(ui.canvas.Pt.new(x1 - 10.0, y0 + 11.0), 3.6, 0.0, 6.28, star_st)
+                    }
+                }
+            }
+        }
+        v.row("summary", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            pill(mut v, "tot", "${items.len()} cosmetics", p.primary, p)
+            if mythic_count > 0 {
+                pill(mut v, "my", "${mythic_count} Mythic", rarity_color(.Mythic), p)
+            }
+            if legendary_count > 0 {
+                pill(mut v, "lg", "${legendary_count} Legendary", rarity_color(.Legendary), p)
+            }
+            if epic_count > 0 {
+                pill(mut v, "ep", "${epic_count} Epic", rarity_color(.Epic), p)
+            }
+            if rare_count > 0 {
+                pill(mut v, "ra", "${rare_count} Rare", rarity_color(.Rare), p)
+            }
+            if fav_count > 0 {
+                pill(mut v, "fv", "${fav_count} Fav", p.warning, p)
+            }
+            v.space()
+            let shown = if items.len() > max_cards { max_cards } else { items.len() }
+            v.text("cap", "Showing ${shown} of ${items.len()}", meta_st)
+        }
+    }
+}

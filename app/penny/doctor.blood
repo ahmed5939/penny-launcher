@@ -1,0 +1,48 @@
+namespace penny
+
+/// `penny doctor [url...]`: checks the two things signing in depends on, the system keyring and
+/// a verified connection to Epic. Prints no secrets.
+pub fn run_doctor(urls: [str]) -> u8 needs { std.sys.Stdio, http.Client, penny.secrets.Store, std.sys.Random } {
+    let ok = true
+    match try penny.secrets.master_key() {
+        .Ok(_) => std.sys.Stdio.eprintln("Keyring: ready")
+        .Err(e) => {
+            std.sys.Stdio.eprintln("Keyring: ${e.describe()}")
+            ok = false
+        }
+    }
+    let epic: [str; 3] = [
+        "https://account-public-service-prod.ol.epicgames.com/account/api/oauth/verify",
+        "https://account-public-service-prod03.ol.epicgames.com/account/api/oauth/verify",
+        "https://fngw-mcp-gc-livefn.ol.epicgames.com/fortnite/api/game/v2/world/info",
+    ]
+    for url in epic { if !reach(url) { ok = false } }
+    // Opens a Quick Login and asks about it once, without sending anyone to a browser. It expires unused.
+    match try penny.epic.begin_quick_login() {
+        .Ok(login) => {
+            let waiting = (try penny.epic.check_quick_login(login.device_code)) is .Ok(.Waiting)
+            std.sys.Stdio.eprintln(if waiting { "Quick login: ready" } else { "Quick login: Epic gave an unexpected answer" })
+            if !waiting { ok = false }
+        }
+        .Err(e) => {
+            std.sys.Stdio.eprintln("Quick login: ${e.describe()}")
+            ok = false
+        }
+    }
+    for url in urls { let _ = reach(url) }
+    if ok { 0 } else { 1 }
+}
+
+/// Any HTTP answer counts: without a token Epic replies 401, which still proves the connection.
+priv fn reach(url: str) -> bool needs { std.sys.Stdio, http.Client } {
+    match try http.Client.execute(http.ClientRequest.get(url)) {
+        .Ok(r) => {
+            std.sys.Stdio.eprintln("Reached $url (${r.status})")
+            true
+        }
+        .Err(e) => {
+            std.sys.Stdio.eprintln("Refused $url: ${e.describe()}")
+            false
+        }
+    }
+}

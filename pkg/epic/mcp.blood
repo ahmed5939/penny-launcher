@@ -1,0 +1,214 @@
+namespace penny.epic
+
+/// Fortnite MCP profile identifiers.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum McpProfile {
+    Campaign
+    Metadata
+    CommonCore
+    Athena
+    Outpost0
+    Theater0
+    CommonPublic
+}
+
+pub fn McpProfile.id(p: McpProfile) -> str {
+    match p {
+        .Campaign => "campaign"
+        .Metadata => "metadata"
+        .CommonCore => "common_core"
+        .Athena => "athena"
+        .Outpost0 => "outpost0"
+        .Theater0 => "theater0"
+        .CommonPublic => "common_public"
+    }
+}
+
+/// Every Save the World & Battle Royale MCP command supported by Penny.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub enum McpCommand {
+    QueryProfile
+    QueryPublicProfile
+    PopulatePrerolledOffers
+    ClientQuestLogin
+    FortRerollDailyQuest
+    ClaimQuestReward
+    ClaimMissionAlertRewards
+    ClaimDifficultyIncreaseRewards
+    PurchaseCatalogEntry
+    OpenCardPackBatch
+    ActivateConsumable
+    RefreshExpeditions
+    ClaimCollectedResources
+    CollectExpedition
+    StartExpedition
+    AbandonExpedition
+    AssignWorkerToSquadBatch
+    PurchaseOrUpgradeHomebaseNode
+    RecordCampaignMatchEnded
+    UpgradeItem
+    UpgradeItemBulk
+    UpgradeItemRarity
+    UpgradeAlteration
+    RespecAlteration
+    AssignHeroToLoadout
+    AssignDefenderToLoadout
+    AssignWeaponToDefender
+    SetActiveHeroLoadout
+    ClearHeroLoadout
+    AssignTeamPerkToLoadout
+    AssignGadgetToLoadout
+    RecycleItemBatch
+    RedeemStwAccoladeTokens
+    ExecuteTerminalCommand
+    SetPinnedQuests
+    SkipTutorial
+    StorageTransfer
+}
+
+pub fn McpCommand.name(c: McpCommand) -> str {
+    match c {
+        .QueryProfile => "QueryProfile"
+        .QueryPublicProfile => "QueryPublicProfile"
+        .PopulatePrerolledOffers => "PopulatePrerolledOffers"
+        .ClientQuestLogin => "ClientQuestLogin"
+        .FortRerollDailyQuest => "FortRerollDailyQuest"
+        .ClaimQuestReward => "ClaimQuestReward"
+        .ClaimMissionAlertRewards => "ClaimMissionAlertRewards"
+        .ClaimDifficultyIncreaseRewards => "ClaimDifficultyIncreaseRewards"
+        .PurchaseCatalogEntry => "PurchaseCatalogEntry"
+        .OpenCardPackBatch => "OpenCardPackBatch"
+        .ActivateConsumable => "ActivateConsumable"
+        .RefreshExpeditions => "RefreshExpeditions"
+        .ClaimCollectedResources => "ClaimCollectedResources"
+        .CollectExpedition => "CollectExpedition"
+        .StartExpedition => "StartExpedition"
+        .AbandonExpedition => "AbandonExpedition"
+        .AssignWorkerToSquadBatch => "AssignWorkerToSquadBatch"
+        .PurchaseOrUpgradeHomebaseNode => "PurchaseOrUpgradeHomebaseNode"
+        .RecordCampaignMatchEnded => "RecordCampaignMatchEnded"
+        .UpgradeItem => "UpgradeItem"
+        .UpgradeItemBulk => "UpgradeItemBulk"
+        .UpgradeItemRarity => "UpgradeItemRarity"
+        .UpgradeAlteration => "UpgradeAlteration"
+        .RespecAlteration => "RespecAlteration"
+        .AssignHeroToLoadout => "AssignHeroToLoadout"
+        .AssignDefenderToLoadout => "AssignDefenderToLoadout"
+        .AssignWeaponToDefender => "AssignWeaponToDefender"
+        .SetActiveHeroLoadout => "SetActiveHeroLoadout"
+        .ClearHeroLoadout => "ClearHeroLoadout"
+        .AssignTeamPerkToLoadout => "AssignTeamPerkToLoadout"
+        .AssignGadgetToLoadout => "AssignGadgetToLoadout"
+        .RecycleItemBatch => "RecycleItemBatch"
+        .RedeemStwAccoladeTokens => "RedeemSTWAccoladeTokens"
+        .ExecuteTerminalCommand => "ExecuteTerminalCommand"
+        .SetPinnedQuests => "SetPinnedQuests"
+        .SkipTutorial => "SkipTutorial"
+        .StorageTransfer => "StorageTransfer"
+    }
+}
+
+pub fn McpCommand.is_mutation(c: McpCommand) -> bool {
+    !(c is .QueryProfile | .QueryPublicProfile)
+}
+
+/// Builds the full MCP endpoint URL for an account, command, and profile.
+pub fn mcp_url(account_id: str, command: McpCommand, profile: McpProfile) -> str {
+    let scope = if command is .QueryPublicProfile { "public" } else { "client" }
+    "$MCP_BASE/profile/$account_id/$scope/${command.name()}?profileId=${profile.id()}&rvn=-1"
+}
+
+/// Executes any Fortnite MCP operation against Epic's live game service.
+pub fn mcp_call(
+    account_id: str,
+    access_token: str,
+    command: McpCommand,
+    profile: McpProfile,
+    json_payload: str,
+) -> str needs { http.Client } fails { Error } {
+    let url = mcp_url(account_id, command, profile)
+    post_json_bearer(url, access_token, json_payload)?
+}
+
+/// Cached MCP profile entry with epoch millisecond expiration.
+@derive(Eq, Show)
+pub struct CachedProfile {
+    pub payload: str
+    pub expires_at_ms: u64
+}
+
+/// TTL cache for `QueryProfile` responses, automatically invalidated on any account mutation.
+pub struct McpCache {
+    priv entries: Map<str, CachedProfile>
+    priv ttl_ms: u64
+}
+
+pub fn McpCache.new(ttl_ms: u64 = 30_000) -> McpCache {
+    McpCache { entries: Map.new(), ttl_ms }
+}
+
+priv fn mcp_cache_key(account_id: str, profile: McpProfile) -> str {
+    "$account_id:${profile.id()}"
+}
+
+pub fn McpCache.get_fresh(cache: McpCache, account_id: str, profile: McpProfile, now_ms: u64) -> Option<str> {
+    let key = mcp_cache_key(account_id, profile)
+    if cache.entries.get_view(key) is .Some(entry) {
+        if entry.expires_at_ms > now_ms {
+            return .Some(entry.payload.clone())
+        }
+    }
+    .None
+}
+
+pub fn McpCache.store(mut cache: McpCache, account_id: str, profile: McpProfile, move payload: str, now_ms: u64) {
+    let key = mcp_cache_key(account_id, profile)
+    cache.entries.insert(move key, CachedProfile { payload, expires_at_ms: now_ms + cache.ttl_ms })
+}
+
+/// Drops all cached profiles for an account whenever a mutating MCP command runs.
+pub fn McpCache.invalidate_account(mut cache: McpCache, account_id: str) {
+    let prefix = "$account_id:"
+    let keys: Vec<str> = []
+    for k in cache.entries.keys_view() {
+        if k.starts_with(prefix) {
+            keys.push(k.clone())
+        }
+    }
+    for k in keys {
+        let _ = cache.entries.remove(k)
+    }
+}
+
+/// Runs a `QueryProfile` using the cache unless `bypass_cache` is true.
+pub fn query_profile_cached(
+    mut cache: McpCache,
+    account_id: str,
+    access_token: str,
+    profile: McpProfile,
+    now_ms: u64,
+    bypass_cache: bool,
+) -> str needs { http.Client } fails { Error } {
+    if !bypass_cache {
+        if cache.get_fresh(account_id, profile, now_ms) is .Some(hit) {
+            return hit
+        }
+    }
+    let body = mcp_call(account_id, access_token, .QueryProfile, profile, "{}")?
+    cache.store(account_id, profile, body.clone(), now_ms)
+    body
+}
+
+/// Runs a mutating MCP command and invalidates the account's cached profiles before and after.
+pub fn mutate_profile(
+    mut cache: McpCache,
+    account_id: str,
+    access_token: str,
+    command: McpCommand,
+    profile: McpProfile,
+    json_payload: str,
+) -> str needs { http.Client } fails { Error } {
+    cache.invalidate_account(account_id)
+    defer cache.invalidate_account(account_id)
+    mcp_call(account_id, access_token, command, profile, json_payload)?
+}

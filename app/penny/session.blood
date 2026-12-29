@@ -1,0 +1,343 @@
+namespace penny
+
+/// A state with nothing in it: no sample accounts, missions or items. What a new install sees.
+pub fn AppState.fresh() -> AppState {
+    let s = AppState {}
+    s.commander = penny.domain.CommanderProfile { account_id: "", display_name: "" }
+    s.collection_book = penny.domain.CollectionBookSummary {
+        level: 0
+        total_slots: 0
+        slotted_count: 0
+        slottable_duplicates: 0
+        next_reward_level: 0
+        next_reward_label: ""
+    }
+    s.ventures = penny.domain.VenturesProgress { season_name: "", level: 0, power_level: 0, xp_current: 0, xp_next: 0, next_reward: "" }
+    s.xp_boost_plan = penny.domain.calculate_xp_boosts(0, 0, 863_560, 0, 0)
+    s.br_stats = penny.domain.BrStats {}
+    s.vbucks = penny.domain.VbucksSummary { account_id: "" }
+    s.gifts = penny.domain.GiftsSummary {}
+    s.server_status = penny.domain.ServerStatusReport { message: "Not checked yet" }
+    s.launch_status = "Welcome"
+    s
+}
+
+/// Forgets everything that belongs to the account on screen, so the next one never shows it.
+pub fn clear_account_data(mut s: AppState) {
+    let blank = AppState.fresh()
+    s.commander = blank.commander.clone()
+    s.collection_book = blank.collection_book.clone()
+    s.ventures = blank.ventures.clone()
+    s.xp_boost_plan = blank.xp_boost_plan
+    s.br_stats = blank.br_stats
+    s.vbucks = blank.vbucks.clone()
+    s.gifts = blank.gifts
+    s.items = []
+    s.survivors = []
+    s.squad_assignments = []
+    s.loadouts = []
+    s.quests = []
+    s.expeditions = []
+    s.owned_llamas = []
+    s.friends = []
+    s.ranked = []
+    s.shop_offers = []
+    s.selected_item_id = ""
+    s.completed_alert_guids = []
+    // Missions are the same for everyone, so they stay.
+    s.loaded = LoadedParts { missions: s.loaded.missions }
+}
+
+/// Queues a sync of the account on screen.
+pub fn request_sync(mut s: AppState) {
+    if s.primary_account() is .Some(account) {
+        s.syncing = true
+        s.missing_parts = []
+        s.launch_status = "Loading your account"
+        s.outbox.push(.Sync { account })
+    }
+}
+
+/// Starts whichever sign-in is selected. Pasted secrets leave the form as they are sent.
+fn submit_sign_in(mut s: AppState) {
+    if s.sign_in is .Working { return }
+    match s.auth_method {
+        .QuickLogin => s.outbox.push(.StartQuickLogin)
+        .AuthorizationCode | .ExchangeCode => {
+            let code = if s.auth_method is .ExchangeCode { s.exchange_code_input.trim() } else { s.auth_code_input.trim() }
+            if code.is_empty() {
+                s.sign_in = .Failed { reason: "Paste the code first." }
+                return
+            }
+            s.outbox.push(.LinkWithCode { method: s.auth_method, code })
+            s.exchange_code_input = ""
+            s.auth_code_input = ""
+        }
+        .DeviceAuth => {
+            let account_id = s.device_account_id_input.trim()
+            let device_id = s.device_id_input.trim()
+            let secret = s.device_secret_input.trim()
+            if account_id.is_empty() || device_id.is_empty() || secret.is_empty() {
+                s.sign_in = .Failed { reason: "Fill in all three fields." }
+                return
+            }
+            s.outbox.push(.LinkWithDevice { account_id, device_id, secret })
+            s.device_account_id_input = ""
+            s.device_id_input = ""
+            s.device_secret_input = ""
+        }
+        .LegacyImport => {
+            let known: Vec<str> = []
+            for a in s.accounts { known.push(a.id.clone()) }
+            // Someone already set up here keeps the settings they chose here.
+            let settings: Option<penny.domain.AppSettings> = if known.is_empty() { .Some(s.settings.clone()) } else { .None }
+            s.outbox.push(.BringOver { known, settings })
+        }
+    }
+    s.sign_in = .Working
+}
+
+/// Puts a finished job on screen.
+pub fn apply_reply(mut s: AppState, move reply: Reply) {
+    match move reply {
+        .Done => {}
+        .Launched { name } => {
+            s.launching = false
+            notify(mut s, .Success, "Fortnite is starting as $name")
+        }
+        .LaunchFailed { reason } => {
+            s.launching = false
+            notify(mut s, .Danger, reason)
+        }
+        .GameNotFound => {
+            s.launching = false
+            if std.os.target() is .Windows {
+                s.route = .GameSettings
+                notify(mut s, .Warning, "Penny could not find Fortnite. Set its folder here.")
+            } else {
+                notify(mut s, .Warning, "Fortnite only runs on Windows, so it cannot start on this computer")
+            }
+        }
+        .QuickLoginOpen { login } => {
+            if s.sign_in is .Working { s.sign_in = .WaitingForBrowser { login } }
+        }
+        .QuickLoginWaiting { slow_down } => {
+            s.checking_login = false
+            if slow_down && s.sign_in is .WaitingForBrowser { login } {
+                s.sign_in = .WaitingForBrowser { login: penny.epic.QuickLogin { interval_secs: login.interval_secs + 5, ..login.clone() } }
+            }
+        }
+        .QuickLoginExpired => {
+            s.checking_login = false
+            if s.sign_in is .WaitingForBrowser { .. } { s.sign_in = .Failed { reason: "The sign-in page expired. Start again." } }
+        }
+        .SignInFailed { reason } => {
+            s.checking_login = false
+            if !(s.sign_in is .Idle) { s.sign_in = .Failed { reason } }
+        }
+        .Linked { account } => {
+            s.checking_login = false
+            // Cancelled while Epic was answering: do not add an account nobody is waiting for.
+            if s.sign_in is .Idle { return }
+            s.sign_in = .Idle
+            add_account(mut s, move account)
+        }
+        .BroughtOver { accounts, locked, settings } => {
+            if s.sign_in is .Idle { return }
+            s.sign_in = .Idle
+            bring_in(mut s, move accounts, locked, move settings)
+        }
+        .Loaded { data } => {
+            if is_on_screen(s, data.account_id) { apply_account_data(mut s, move data) }
+        }
+        .Synced { account_id } => {
+            set_auth_status(mut s, account_id, .Ready)
+            // The account now on screen has its own sync on the way.
+            if !is_on_screen(s, account_id) { return }
+            s.syncing = false
+            s.launch_status = "Ready"
+            if !s.missing_parts.is_empty() {
+                notify(mut s, .Warning, "Epic did not answer for ${std.text.join(s.missing_parts, ", ")}")
+            }
+        }
+        .SyncFailed { account_id, reason, sign_in_again } => {
+            if sign_in_again { set_auth_status(mut s, account_id, .Expired) }
+            if !is_on_screen(s, account_id) { return }
+            s.syncing = false
+            s.launch_status = if sign_in_again { "Sign in again" } else { "Could not load your account" }
+            notify(mut s, .Danger, reason)
+        }
+    }
+}
+
+priv fn is_on_screen(s: AppState, account_id: str) -> bool {
+    if s.primary_account() is .Some(a) { a.id == account_id } else { false }
+}
+
+priv fn set_auth_status(mut s: AppState, account_id: str, status: penny.domain.AuthStatus) {
+    for a in mut s.accounts {
+        if a.id == account_id && a.auth_status != status {
+            a.auth_status = status
+            s.accounts_dirty = true
+        }
+    }
+}
+
+/// Adds a signed-in account, or refreshes the sign-in of one already here and keeps its nickname.
+priv fn add_account(mut s: AppState, move account: penny.domain.Account) {
+    let id = account.id.clone()
+    let known = false
+    for a in mut s.accounts {
+        if a.id == id {
+            a.display_name = account.display_name.clone()
+            a.device_id = account.device_id.clone()
+            a.encrypted_secret = account.encrypted_secret.clone()
+            a.auth_status = .Ready
+            known = true
+        }
+    }
+    let name = account.display_name.clone()
+    if !known {
+        let fresh = move account
+        fresh.order = s.accounts.len()
+        s.accounts.push(move fresh)
+    }
+    s.accounts_dirty = true
+    s.scope.select_primary(id)
+    clear_account_data(mut s)
+    s.route = .Home
+    request_sync(mut s)
+    notify(mut s, .Success, "Signed in as $name")
+}
+
+/// Adds the accounts that came over from the old app and shows the first one.
+priv fn bring_in(mut s: AppState, move accounts: Vec<penny.domain.Account>, locked: u64, move settings: Option<penny.domain.AppSettings>) {
+    s.old_accounts_waiting = locked
+    let count = accounts.len()
+    if count == 0 {
+        s.sign_in = .Failed { reason: "The old sign-ins could not be opened on this computer. Use Quick login." }
+        return
+    }
+    let nobody_here = s.accounts.is_empty()
+    for a in move accounts {
+        if s.accounts.any({ b => b.id == a.id }) { continue }
+        s.accounts.push(penny.domain.Account { order: s.accounts.len(), ..a })
+    }
+    s.accounts_dirty = true
+    if move settings is .Some(next) {
+        s.settings = move next
+        s.settings_dirty = true
+    }
+    if nobody_here && s.accounts.get_cloned(0) is .Some(first) {
+        s.scope.select_primary(first.id)
+        clear_account_data(mut s)
+        request_sync(mut s)
+    }
+    s.route = .Home
+    let word = if count == 1 { "account" } else { "accounts" }
+    if locked == 0 {
+        notify(mut s, .Success, "Brought over $count $word from the old Penny")
+    } else {
+        notify(mut s, .Warning, "Brought over $count $word. Sign in again to add the other $locked.")
+    }
+}
+
+priv fn apply_account_data(mut s: AppState, move data: AccountData) {
+    if data.campaign is .Some(c) {
+        s.loaded.stw = true
+        s.commander = c.commander.clone()
+        s.items = c.items.clone()
+        s.survivors = c.survivors.clone()
+        s.loadouts = c.loadouts.clone()
+        // Strongest first, and dailies before the long campaign list.
+        s.items.sort_by_key { it => std.u64.MAX - it.power_level }
+        s.squad_assignments = assigned_now(s.survivors)
+        s.quests = c.quests.clone()
+        s.quests.sort_by_key { q => if q.is_daily { 0u64 } else { 1u64 } }
+        s.expeditions = c.expeditions.clone()
+        s.owned_llamas = c.owned_llamas.clone()
+        s.completed_alert_guids = c.completed_alert_guids.clone()
+        s.xp_boost_plan = penny.domain.calculate_xp_boosts(0, 0, 863_560, c.personal_xp_boosts, c.teammate_xp_boosts)
+        let squads = penny.domain.exact_squad_fort(s.survivors, s.survivor_curves)
+        if squads.total() > 0.0 {
+            s.commander.power_level = penny.domain.homebase_power(squads, penny.domain.research_fort(s.commander.research))
+        }
+    }
+    if data.common_core is .Some(cc) {
+        s.loaded.wallet = true
+        s.vbucks = cc.vbucks.clone()
+        s.gifts = cc.gifts
+    }
+    if data.alerts is .Some(alerts) {
+        s.loaded.missions = true
+        s.alerts = alerts.clone()
+    }
+    // Missions and the account's finished list arrive separately, in either order.
+    if data.alerts.is_some() || data.campaign.is_some() {
+        for m in mut s.alerts { m.completed = s.completed_alert_guids.contains(m.alert_guid) }
+    }
+    if data.offers is .Some(offers) {
+        s.loaded.shop = true
+        s.shop_offers = offers.clone()
+    }
+    if data.friends is .Some(friends) {
+        s.loaded.friends = true
+        s.friends = friends.clone()
+    }
+    if data.br_stats is .Some(stats) {
+        s.loaded.br_stats = true
+        s.br_stats = stats
+    }
+    if data.ranked is .Some(ranked) { s.ranked = ranked.clone() }
+    for part in data.missing { s.missing_parts.push(part.clone()) }
+    // The account list keeps its own copy, so it can show accounts that are not on screen.
+    let power = s.commander.power_level.to_u64()
+    let founder = s.commander.founder_tier != "Standard"
+    for a in mut s.accounts {
+        if a.id != data.account_id { continue }
+        if data.campaign.is_some() {
+            a.power_level = power
+            a.founder = founder
+            s.accounts_dirty = true
+        }
+        if data.common_core.is_some() {
+            a.vbucks = s.vbucks.total
+            s.accounts_dirty = true
+        }
+    }
+}
+
+/// What a page is still missing: `.None` once its data is here, or when nobody is signed in.
+pub fn page_waits_for(s: AppState) -> Option<str> {
+    if s.primary_account().is_none() { return .None }
+    let (here, what) = match s.route {
+        .Heroes | .Survivors | .Defenders | .Squads | .Loadouts | .Schematics | .BackpackStorage | .CommanderProfile
+        | .Quests | .DailyQuests | .QuestPins | .Expeditions | .Ventures | .XpBoosts | .OpenLlamas | .CollectionBook => (s.loaded.stw, "Save the World")
+        .Missions | .AlertsDone => (s.loaded.missions, "the missions")
+        .Vbucks | .Gifts => (s.loaded.wallet, "your V-Bucks and gifts")
+        .Shop => (s.loaded.shop, "the shop")
+        .Friends => (s.loaded.friends, "your friends")
+        _ => (true, "")
+    }
+    if here { .None } else { .Some(what) }
+}
+
+/// The squads as they stand in the game, from where each survivor is slotted.
+priv fn assigned_now(survivors: Vec<penny.domain.Survivor>) -> Vec<penny.domain.SquadAssignment> {
+    let out: Vec<penny.domain.SquadAssignment> = []
+    for sv in survivors {
+        let .Some(squad) = sv.squad else { continue }
+        let .Some(slot) = sv.slot else { continue }
+        let job = squad.lead_job()
+        let fits = slot == 0 && !job.is_empty() && sv.synergy.ends_with(job)
+        out.push(penny.domain.SquadAssignment {
+            squad
+            slot
+            item_id: sv.item_id.clone()
+            // A lead in their own job counts double.
+            effective_rating: if fits { sv.rating * 2 } else { sv.rating }
+            job_matched: fits
+        })
+    }
+    out
+}

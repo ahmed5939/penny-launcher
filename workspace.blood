@@ -1,0 +1,8 @@
+Workspace {
+    toolchain: "0.0.26"
+    members: ["pkg/*", "app/penny"]
+    grants: [
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

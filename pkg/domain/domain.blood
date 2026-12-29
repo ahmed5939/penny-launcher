@@ -1,0 +1,206 @@
+namespace penny.domain
+
+pub const APP_NAME: str = "Penny"
+pub const APP_VERSION: str = "2.0.0-alpha.1"
+
+/// Item rarity ladder shared across STW vaults, llamas, and recycle ceilings.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum Rarity {
+    Common
+    Uncommon
+    Rare
+    Epic
+    Legendary
+    Mythic
+}
+
+pub fn Rarity.rank(r: Rarity) -> u8 {
+    match r {
+        .Common => 0
+        .Uncommon => 1
+        .Rare => 2
+        .Epic => 3
+        .Legendary => 4
+        .Mythic => 5
+    }
+}
+
+pub fn Rarity.label(r: Rarity) -> str {
+    match r {
+        .Common => "Common"
+        .Uncommon => "Uncommon"
+        .Rare => "Rare"
+        .Epic => "Epic"
+        .Legendary => "Legendary"
+        .Mythic => "Mythic"
+    }
+}
+
+pub fn Rarity.from_code(code: str) -> Option<Rarity> {
+    match code {
+        "c" | "C" => .Some(.Common)
+        "uc" | "UC" => .Some(.Uncommon)
+        "r" | "R" => .Some(.Rare)
+        "vr" | "VR" => .Some(.Epic)
+        "sr" | "SR" => .Some(.Legendary)
+        "ur" | "UR" => .Some(.Mythic)
+        _ => .None
+    }
+}
+
+/// Weapon and trap elemental affinity.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum Element {
+    Physical
+    Energy
+    Fire
+    Water
+    Nature
+}
+
+pub fn Element.label(e: Element) -> str {
+    match e {
+        .Physical => "Physical"
+        .Energy => "Energy"
+        .Fire => "Fire"
+        .Water => "Water"
+        .Nature => "Nature"
+    }
+}
+
+/// The four Save the World F.O.R.T. stats.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum FortStat {
+    Fortitude
+    Offense
+    Resistance
+    Tech
+}
+
+pub fn FortStat.label(stat: FortStat) -> str {
+    match stat {
+        .Fortitude => "Fortitude"
+        .Offense => "Offense"
+        .Resistance => "Resistance"
+        .Tech => "Tech"
+    }
+}
+
+/// Save the World campaign and seasonal zones.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum ZoneId {
+    Stonewood
+    Plankerton
+    CannyValley
+    TwinePeaks
+    Ventures
+}
+
+pub fn ZoneId.label(z: ZoneId) -> str {
+    match z {
+        .Stonewood => "Stonewood"
+        .Plankerton => "Plankerton"
+        .CannyValley => "Canny Valley"
+        .TwinePeaks => "Twine Peaks"
+        .Ventures => "Ventures"
+    }
+}
+
+/// Six colour themes matching Penny's jacket and each STW zone.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum ThemeId {
+    Penny
+    Stonewood
+    Plankerton
+    CannyValley
+    TwinePeaks
+    Ventures
+}
+
+pub fn ThemeId.label(t: ThemeId) -> str {
+    match t {
+        .Penny => "Penny"
+        .Stonewood => "Stonewood"
+        .Plankerton => "Plankerton"
+        .CannyValley => "Canny Valley"
+        .TwinePeaks => "Twine Peaks"
+        .Ventures => "Ventures"
+    }
+}
+
+pub fn ThemeId.all() -> [ThemeId; 6] {
+    [.Penny, .Stonewood, .Plankerton, .CannyValley, .TwinePeaks, .Ventures]
+}
+
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum ColorMode {
+    Dark
+    Light
+    System
+}
+
+pub fn ColorMode.label(m: ColorMode) -> str {
+    match m {
+        .Dark => "Dark"
+        .Light => "Light"
+        .System => "System"
+    }
+}
+
+/// Semantic tone used consistently across badges, callouts, and toasts.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum Tone {
+    Neutral
+    Accent
+    Success
+    Warning
+    Danger
+}
+
+/// Gaming platforms for V-Bucks wallet breakdown and BR stats.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum PlatformKind {
+    Shared
+    Pc
+    PlayStation
+    Xbox
+    Switch
+    Mobile
+}
+
+pub fn PlatformKind.label(p: PlatformKind) -> str {
+    match p {
+        .Shared => "Shared Wallet"
+        .Pc => "PC"
+        .PlayStation => "PlayStation"
+        .Xbox => "Xbox"
+        .Switch => "Nintendo Switch"
+        .Mobile => "Mobile"
+    }
+}
+
+/// Formats an integer with ASCII thousands separators (e.g. `12500` -> `"12,500"`).
+pub fn format_commas(value: u64) -> str {
+    let raw = "${value}"
+    let n = raw.len()
+    if n <= 3 { return raw }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(n + (n / 3))
+    let rem = n % 3
+    for i in 0..n {
+        if i > 0 && (i % 3 == rem) {
+            out.push_byte(',')
+        }
+        out.push_byte(raw.byte(i))
+    }
+    out.to_str() ?? raw
+}
+
+/// Formats a signed integer with commas and optional leading minus sign.
+pub fn format_signed_commas(value: i64) -> str {
+    if value < 0 {
+        let abs = (0i64 - value).to_u64()
+        "-${format_commas(abs)}"
+    } else {
+        format_commas(value.to_u64())
+    }
+}

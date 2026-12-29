@@ -1,0 +1,142 @@
+namespace penny.domain
+
+/// Supported UI language codes (cleaned up from legacy i18n JSON bundles).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum LanguageCode {
+    EnUs
+    Es419
+    ItIt
+    PlPl
+    PtBr
+    RuRu
+    ZhCn
+}
+
+pub fn LanguageCode.code(lang: LanguageCode) -> str {
+    match lang {
+        .EnUs => "en-US"
+        .Es419 => "es-419"
+        .ItIt => "it-IT"
+        .PlPl => "pl-PL"
+        .PtBr => "pt-BR"
+        .RuRu => "ru-RU"
+        .ZhCn => "zh-CN"
+    }
+}
+
+pub fn LanguageCode.label(lang: LanguageCode) -> str {
+    match lang {
+        .EnUs => "English"
+        .Es419 => "Español (Latinoamérica)"
+        .ItIt => "Italiano"
+        .PlPl => "Polski"
+        .PtBr => "Português (Brasil)"
+        .RuRu => "Русский"
+        .ZhCn => "Chinese (zh-CN)"
+    }
+}
+
+/// Rarity ceiling for destructive auto-recycle policies. Default is `.Off` per UX-STANDARD.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum RecycleCeiling {
+    Off
+    Common
+    Uncommon
+    Rare
+    Epic
+}
+
+pub fn RecycleCeiling.label(c: RecycleCeiling) -> str {
+    match c {
+        .Off => "Off — keep everything"
+        .Common => "Common only"
+        .Uncommon => "Uncommon and below"
+        .Rare => "Rare and below"
+        .Epic => "Epic and below"
+    }
+}
+
+pub fn RecycleCeiling.recycles(c: RecycleCeiling, rarity: Rarity) -> bool {
+    match c {
+        .Off => false
+        .Common => rarity.rank() <= Rarity.Common.rank()
+        .Uncommon => rarity.rank() <= Rarity.Uncommon.rank()
+        .Rare => rarity.rank() <= Rarity.Rare.rank()
+        .Epic => rarity.rank() <= Rarity.Epic.rank()
+    }
+}
+
+/// Quest overlay HUD preferences (toggled with `Ctrl+Shift+Q`).
+@derive(Copy, Eq, Show, std.Json)
+pub struct OverlaySettings {
+    pub enabled: bool = false
+    pub opacity_percent: u8 = 88
+    pub scale_percent: u8 = 100
+    pub show_daily_quests: bool = true
+    pub show_ventures: bool = true
+    pub show_mission_alerts: bool = true
+    pub click_through: bool = true
+}
+
+/// Section visibility toggles for the sidebar customiser.
+@derive(Copy, Eq, Show, std.Json)
+pub struct MenuVisibility {
+    pub automate: bool = true
+    pub expeditions: bool = true
+    pub auto_llamas: bool = true
+    pub auto_daily_reroll: bool = true
+    pub quest_pins: bool = true
+    pub mission_watcher: bool = true
+    pub stw: bool = true
+    pub missions: bool = true
+    pub roster: bool = true
+    pub inventory: bool = true
+    pub quests: bool = true
+    pub outpost: bool = true
+    pub shop: bool = true
+    pub timeline: bool = true
+    pub codex: bool = true
+    pub account: bool = true
+    pub tools: bool = true
+    pub addons: bool = true
+}
+
+/// Launch configuration (cleaned up from legacy `fn-launch`).
+@derive(Eq, Show, std.Json)
+pub struct LaunchSettings {
+    pub install_path: str = ""
+    pub custom_process_name: str = "FortniteClient-Win64-Shipping.exe"
+    pub extra_args: str = ""
+    pub island_code: str = ""
+    pub skip_launcher_check: bool = false
+    pub scheduled_kill_minutes: u64 = 0
+}
+
+/// Desktop notification filter settings.
+@derive(Copy, Eq, Show, std.Json)
+pub struct NotificationSettings {
+    pub enabled: bool = true
+    pub vbucks_alerts: bool = true
+    pub mythic_lead_alerts: bool = true
+    pub automation_events: bool = true
+    pub server_outages: bool = true
+}
+
+/// Persisted top-level application settings.
+@derive(Eq, Show, std.Json)
+pub struct AppSettings {
+    /// Moving embers on Home.
+    pub animate: bool = true
+    pub theme: ThemeId = .Penny
+    pub color_mode: ColorMode = .Dark
+    pub language: LanguageCode = .EnUs
+    pub discord_rpc: bool = true
+    pub minimize_to_tray: bool = false
+    pub start_on_login: bool = false
+    pub check_updates: bool = true
+    pub claiming_rewards_delay_secs: u64 = 2
+    pub menu: MenuVisibility = MenuVisibility {}
+    pub overlay: OverlaySettings = OverlaySettings {}
+    pub launch: LaunchSettings = LaunchSettings {}
+    pub notifications: NotificationSettings = NotificationSettings {}
+}

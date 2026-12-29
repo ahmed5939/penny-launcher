@@ -1,0 +1,234 @@
+namespace penny
+
+/// Home: the key art, who you are and one Play button, then what to play today.
+pub fn draw_home(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    draw_hero(s, mut v, p)
+    if s.primary_account().is_none() { return }
+
+    let head_st = v.style(ui.Style { color: .Some(p.text), font: penny.kit.display_font(30.0) })
+    let link_st = v.style(ui.Style { color: .Some(p.text), hover_color: .Some(p.primary), inherit_hover: true, font: ui.Font.sized(penny.kit.SIZE_UI, penny.kit.FACE_SEMIBOLD) })
+    v.row("alerts_head", ui.Box { align: .Center }) { mut v =>
+        v.text("t", "Today's alerts", head_st)
+        v.space()
+        v.row("all", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center }) { mut v =>
+            v.on_click(.Navigate(.Missions))
+            v.text("l", "All missions", link_st)
+        }
+    }
+    if s.alerts.is_empty() {
+        penny.kit.panel(mut v, "no_alerts", p) { mut v =>
+            penny.kit.empty_state(mut v, "empty", if s.syncing { "Loading today's missions" } else { "No missions loaded" }, if s.syncing { "This takes a few seconds." } else { "Refresh from any page to try again." }, p)
+        }
+    }
+    draw_poster_grid(s, mut v, "posters", best_alerts(s.alerts), 268.0, 5, p)
+
+    if !s.loaded.stw { return }
+    v.row("lower", ui.Box { gap: 18.0 }) { mut v =>
+        draw_commander(s, mut v, p, true)
+        draw_dailies(s, mut v, p)
+    }
+}
+
+priv fn draw_hero(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    let soft = penny.kit.dim_text(p, 0.78)
+    let ready_st = v.style(ui.Style { color: .Some(soft), font: ui.Font.sized(penny.kit.SIZE_TITLE, penny.kit.FACE_SEMIBOLD) })
+    let title_st = v.style(ui.Style { color: .Some(p.text), font: penny.kit.display_font(108.0) })
+    let who_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(penny.kit.SIZE_TITLE, penny.kit.FACE_SEMIBOLD) })
+    let num_st = v.style(ui.Style { color: .Some(p.text), font: penny.kit.figure_font(40.0) })
+    let lbl_st = v.style(ui.Style { color: .Some(soft), font: ui.Font.sized(penny.kit.SIZE_XS, penny.kit.FACE_MEDIUM) })
+    let name = if s.primary_account() is .Some(a) { a.visible_name() } else { "Add your Epic account to see your missions, squads and rewards" }
+
+    let dailies: u64 = 0
+    let done: u64 = 0
+    for q in s.quests {
+        if !q.is_daily { continue }
+        dailies += 1
+        if q.progress >= q.target { done += 1 }
+    }
+    let back: u64 = 0
+    for e in s.expeditions { if e.status is .Completed { back += 1 } }
+    let vbucks = penny.domain.summarize_alerts(s.alerts).total_vbucks
+    let tall = std.num.max<f32>(v.height() * 0.50, 400.0)
+
+    v.col("hero", ui.Box { h: .Fixed { pt: tall }, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 22.0, specified: true } }) { mut v =>
+        v.text("ready", s.launch_status, ready_st)
+        // Each line sits in a box shorter than its line height, so the two lines lock together.
+        v.col("title1", ui.Box { h: .Fixed { pt: 90.0 } }) { mut v => v.text("t", "Save the", title_st) }
+        v.col("title2", ui.Box { h: .Fixed { pt: 118.0 } }) { mut v => v.text("t", "World", title_st) }
+        v.spacer("g1", .Fill, .Fixed { pt: 8.0 })
+        let power = s.commander.power_level.to_u64()
+        v.text("who", if power > 1 { "$name  ·  Power $power" } else { name }, who_st)
+        v.spacer("g2", .Fill, .Fixed { pt: 20.0 })
+        v.row("act", ui.Box { align: .Center, gap: 40.0 }) { mut v =>
+            if s.primary_account().is_none() {
+                penny.kit.play_button(mut v, "sign_in", "Sign in", true, p, .Navigate(.AddAccount))
+                if s.old_accounts_waiting > 0 {
+                    penny.kit.button(mut v, "bring", bring_over_label(s.old_accounts_waiting), .Secondary, .Lg, p, .BringOverOldAccounts)
+                }
+                return
+            }
+            penny.kit.play_button(mut v, "play", if s.launching { "Starting…" } else { "Play" }, true, p, .LaunchGame)
+            draw_fact(mut v, "dq", if s.loaded.stw { "$done/$dailies" } else { "–" }, "Daily quests", num_st, lbl_st)
+            draw_fact(mut v, "ex", if s.loaded.stw { "$back" } else { "–" }, "Expeditions back", num_st, lbl_st)
+            draw_fact(mut v, "vb", if s.loaded.missions { "$vbucks" } else { "–" }, "V-Bucks today", num_st, lbl_st)
+        }
+    }
+}
+
+/// Offers the accounts the Electron app saved on this computer.
+pub fn bring_over_label(count: u64) -> str {
+    if count == 1 { "Bring over your account" } else { "Bring over your $count accounts" }
+}
+
+/// Home has room for a few posters, so the best come first: V-Bucks, then mythics, then power.
+pub fn best_alerts(alerts: Vec<penny.domain.MissionAlert>) -> Vec<penny.domain.MissionAlert> {
+    let sorted = alerts.clone()
+    sorted.sort_by_key { a => std.u64.MAX - alert_worth(a) }
+    sorted
+}
+
+priv fn alert_worth(m: penny.domain.MissionAlert) -> u64 {
+    m.vbucks * 1_000_000 + (if m.has_mythic() { 500_000 } else { 0 }) + (if m.has_legendary_survivor() { 100_000 } else { 0 }) + m.power_level
+}
+
+priv fn draw_fact(mut v: ui.View<Msg>, key: str, value: str, label: str, num_st: ui.StyleId, lbl_st: ui.StyleId) {
+    v.col(key, ui.Box { w: .Hug }) { mut v =>
+        v.text("n", value, num_st)
+        v.text("l", label, lbl_st)
+    }
+}
+
+/// Mission posters in even rows of at most `per_row`, sized to fill the page column.
+pub fn draw_poster_grid(
+    s: AppState,
+    mut v: ui.View<Msg>,
+    key: str,
+    alerts: Vec<penny.domain.MissionAlert>,
+    h: f32,
+    most: u64,
+    p: penny.kit.Palette,
+) {
+    let gap: f32 = 14.0
+    let room = content_width(s, mut v) - PAGE_PAD * 2.0
+    let per_row = std.num.max<u64>(std.num.min<u64>(((room + gap) / (208.0 + gap)).to_u64(), 5), 1)
+    let w = (room - gap * (per_row - 1).to_f32()) / per_row.to_f32()
+    let shown = std.num.min<u64>(alerts.len(), if most < 5 { most } else if most == 5 { per_row } else { alerts.len() })
+    v.col(key, ui.Box { gap }) { mut v =>
+        let at: u64 = 0
+        while at < shown {
+            let end = std.num.min<u64>(at + per_row, shown)
+            v.row_ix(at, ui.Box { gap }) { mut v =>
+                for i in at..end {
+                    let m = alerts[i].clone()
+                    let art = penny.kit.PosterArt {
+                        zone: s.art.image("${zone_art_path(m)}#sq").id
+                        icon: s.art.image(mission_icon_path(m)).id
+                        reward: s.art.image(reward_art_path(m)).id
+                    }
+                    penny.kit.mission_poster(mut v, "p_$i", m.clone(), art, w, h, p, .ToggleMissionDone(m.alert_guid))
+                }
+            }
+            at = end
+        }
+    }
+}
+
+/// The commander, standing in their rarity colour, with the four F.O.R.T. bars.
+pub fn draw_commander(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette, with_fort: bool) {
+    let rc = penny.kit.rarity_color(s.commander.active_hero_rarity)
+    let ink = ui.Color.from_rgb(0x140a08, 1.0)
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let card_st = v.style(ui.Style {
+        bg: .Some(ui.Color.over_srgb(ink, rc, 0.45))
+        gradient: .Some(ui.Gradient { from: ui.Color.over_srgb(ink, rc, 0.22), to: ui.Color.over_srgb(ink, rc, 0.88), vertical: false })
+        radius: 12.0
+        clip_children: true
+    })
+    let name_st = v.style(ui.Style { color: .Some(white), font: ui.Font.sized(penny.kit.SIZE_TITLE, penny.kit.FACE_SEMIBOLD) })
+    let pow_st = v.style(ui.Style { color: .Some(white), font: penny.kit.display_font(76.0) })
+    let sub_st = v.style(ui.Style { color: .Some(ui.Color.with_alpha(white, 0.82)), font: ui.Font.sized(penny.kit.SIZE_XS, penny.kit.FACE_MEDIUM) })
+    let f = s.commander.fort
+
+    v.stack("commander", ui.Box { w: .Fill, h: .Fixed { pt: 292.0 }, style: card_st }) { mut v =>
+        v.on_click(.Navigate(.CommanderProfile))
+        v.row("figure", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+            let pic = s.art.image(commander_art_path(s))
+            // Penny's render fills the card; a class icon sits back from the edge.
+            let side: f32 = if commander_art_path(s) == ART_PENNY { 292.0 } else { 188.0 }
+            v.col("lift", ui.Box { w: .Hug, h: .Fill, justify: if side > 200.0 { .End } else { .Center }, pad: ui.Insets.xy(if side > 200.0 { 0.0 } else { 34.0 }, 0.0) }) { mut v =>
+                v.image("hero", ui.Size { w: side, h: side }, pic.id)
+            }
+        }
+        v.col("copy", ui.Box { w: .Fixed { pt: 268.0 }, h: .Fill, pad: ui.Insets.xy(22.0, 18.0) }) { mut v =>
+            v.text("name", s.commander.active_hero_name, name_st)
+            v.text("lvl", "Commander level ${s.commander.commander_level}", sub_st)
+            v.text("pow", "${s.commander.power_level.to_u64()}", pow_st)
+            v.text("pl", "Power level", sub_st)
+            v.spacer("push", .Fill, .Fill)
+            if with_fort { v.row("fort", ui.Box { gap: 16.0 }) { mut v =>
+                draw_fort_stat(mut v, "f", "F", f.fortitude, sub_st, name_st)
+                draw_fort_stat(mut v, "o", "O", f.offense, sub_st, name_st)
+                draw_fort_stat(mut v, "r", "R", f.resistance, sub_st, name_st)
+                draw_fort_stat(mut v, "t", "T", f.tech, sub_st, name_st)
+            } }
+        }
+    }
+}
+
+priv fn draw_fort_stat(mut v: ui.View<Msg>, key: str, letter: str, value: i64, l_st: ui.StyleId, n_st: ui.StyleId) {
+    v.col(key, ui.Box { w: .Hug }) { mut v =>
+        v.text("n", penny.domain.format_signed_commas(value), n_st)
+        v.text("l", letter, l_st)
+    }
+}
+
+priv fn draw_dailies(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    let wrap_st = v.style(ui.Style { bg: .Some(penny.kit.glass(p, 0.86)), radius: 12.0, pad: ui.Insets.xy(22.0, 18.0) })
+    let head_st = v.style(ui.Style { color: .Some(p.text), font: penny.kit.display_font(26.0) })
+    let name_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(penny.kit.SIZE_UI, penny.kit.FACE_SEMIBOLD) })
+    let num_st = v.style(ui.Style { color: .Some(penny.kit.dim_text(p, 0.78)), font: penny.kit.figure_font(penny.kit.SIZE_TITLE) })
+    v.col("dailies", ui.Box { w: .Fill, h: .Fixed { pt: 292.0 }, gap: 16.0, style: wrap_st }) { mut v =>
+        v.text("h", "Quests", head_st)
+        for i in 0..std.num.min<u64>(s.quests.len(), 3) {
+            let q = s.quests[i].clone()
+            let ratio = if q.target == 0 { 0.0 } else { q.progress.to_f32() / q.target.to_f32() }
+            v.row_ix(i, ui.Box { align: .Center, gap: 14.0 }) { mut v =>
+                v.image("ic", ui.Size { w: 46.0, h: 46.0 }, s.art.image(ART_DAILY).id)
+                v.col("body", ui.Box { w: .Fill, gap: 7.0 }) { mut v =>
+                    v.row("top", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                        v.text("n", q.title, name_st)
+                        v.space()
+                        v.text("c", "${q.progress}/${q.target}", num_st)
+                    }
+                    penny.kit.progress_bar(mut v, "bar", ratio, p.primary, p)
+                }
+                v.row("rew", ui.Box { w: .Fixed { pt: 64.0 }, align: .Center, gap: 6.0 }) { mut v =>
+                    if q.vbucks_reward > 0 {
+                        v.image("vb", ui.Size { w: 24.0, h: 24.0 }, s.art.image(ART_VBUCKS).id)
+                        v.text("a", "${q.vbucks_reward}", num_st)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Completed Mission Alerts tracker (`AlertsDone`).
+pub fn draw_alerts_done(s: AppState, mut v: ui.View<Msg>, p: penny.kit.Palette) {
+    penny.kit.page_header(mut v, "hdr", "Alerts done", "Check which mission alerts have already been completed today", penny.kit.HeaderBadges { read_only: true }, p, .Some(.RefreshCurrent))
+    let done_count: u64 = 0
+    for m in s.alerts { if m.completed { done_count += 1 } }
+    penny.kit.panel(mut v, "list", p) { mut v =>
+        penny.kit.panel_header(mut v, "ph", "Completed mission alerts", "$done_count completed", p)
+        if done_count == 0 {
+            penny.kit.empty_state(mut v, "empty", "No alerts marked completed yet", "Click any mission alert on Home or Missions to record completion.", p)
+        } else {
+            for i in 0..s.alerts.len() {
+                let m = s.alerts[i].clone()
+                if m.completed {
+                    penny.kit.mission_row(mut v, "d_$i", m.clone(), p, .ToggleMissionDone(m.alert_guid))
+                }
+            }
+        }
+    }
+}

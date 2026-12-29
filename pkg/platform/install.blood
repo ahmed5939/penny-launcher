@@ -1,0 +1,248 @@
+namespace penny.platform
+
+priv const FORTNITE_CATALOG_NAMESPACE: str = "fn"
+priv const FORTNITE_CATALOG_ITEM_ID: str = "4fe75bbc5a674f4f9b356b5c90567da5"
+
+/// Parsed Epic Games Launcher `.item` manifest record for Fortnite.
+@derive(Eq, Show, std.Json)
+pub struct EpicManifest {
+    pub app_name: str
+    pub display_name: str
+    pub install_location: str
+    pub app_version: str
+}
+
+@derive(std.Json)
+priv struct RawEglManifest {
+    @std.Json(rename: "AppName")
+    app_name: str = ""
+    @std.Json(rename: "DisplayName")
+    display_name: str = ""
+    @std.Json(rename: "InstallLocation")
+    install_location: str = ""
+    @std.Json(rename: "AppVersionString")
+    app_version_string: str = ""
+    @std.Json(rename: "CatalogNamespace")
+    catalog_namespace: str = ""
+    @std.Json(rename: "CatalogItemId")
+    catalog_item_id: str = ""
+}
+
+/// Parses an Epic Games Launcher `.item` JSON manifest and returns `Some` when it describes Fortnite.
+pub fn parse_egl_manifest(raw_json: str) -> Option<EpicManifest> {
+    let raw = match try std.json.decode<RawEglManifest>(raw_json) {
+        .Ok(v) => move v
+        .Err(_) => return .None
+    }
+    let display_lower = penny.domain.to_ascii_lower(raw.display_name.trim())
+    let app_lower = penny.domain.to_ascii_lower(raw.app_name.trim())
+    let ns_lower = penny.domain.to_ascii_lower(raw.catalog_namespace.trim())
+    let item_lower = penny.domain.to_ascii_lower(raw.catalog_item_id.trim())
+
+    let is_fortnite = display_lower == "fortnite"
+        || app_lower == "fortnite"
+        || ns_lower == FORTNITE_CATALOG_NAMESPACE
+        || item_lower == FORTNITE_CATALOG_ITEM_ID
+
+    let location = raw.install_location.trim()
+    if !is_fortnite || location.is_empty() {
+        return .None
+    }
+
+    let app_name = if !raw.app_name.trim().is_empty() { raw.app_name.trim() } else { "Fortnite" }
+    let display_name = if !raw.display_name.trim().is_empty() { raw.display_name.trim() } else { "Fortnite" }
+    .Some(EpicManifest {
+        app_name
+        display_name
+        install_location: location
+        app_version: raw.app_version_string.trim()
+    })
+}
+
+/// Scans an Epic Games Launcher `Manifests` directory for a Fortnite `.item` manifest.
+pub fn scan_fortnite_install(manifests_dir: str) -> Option<EpicManifest> needs { std.sys.Fs } {
+    if manifests_dir.trim().is_empty() {
+        return .None
+    }
+    let entries = match try std.sys.Fs.list(manifests_dir) {
+        .Ok(list) => move list
+        .Err(_) => return .None
+    }
+    for entry in entries {
+        if !(entry.kind is .File) { continue }
+        if !penny.domain.to_ascii_lower(entry.name).ends_with(".item") { continue }
+        let full_path = std.path.join(manifests_dir, entry.name)
+        let text_opt: Option<str> = try std.sys.Fs.read_text(full_path)
+        let .Some(text) = text_opt else { continue }
+        if parse_egl_manifest(text) is .Some(manifest) {
+            return .Some(move manifest)
+        }
+    }
+    .None
+}
+
+priv fn json_field_str(obj: std.json.Value, primary: str, fallback: str) -> str {
+    if obj.get_view(primary) is .Some(v) {
+        if v.as_str() is .Some(s) {
+            return s.trim()
+        }
+    }
+    if obj.get_view(fallback) is .Some(v) {
+        if v.as_str() is .Some(s) {
+            return s.trim()
+        }
+    }
+    ""
+}
+
+priv fn json_field_u64(obj: std.json.Value, primary: str, fallback: str, default_val: u64) -> u64 {
+    if obj.get_view(primary) is .Some(v) {
+        if v.as_u64() is .Some(n) { return n }
+    }
+    if !fallback.is_empty() {
+        if obj.get_view(fallback) is .Some(v) {
+            if v.as_u64() is .Some(n) { return n }
+        }
+    }
+    default_val
+}
+
+priv fn json_field_bool(obj: std.json.Value, key: str) -> bool {
+    if obj.get_view(key) is .Some(v) {
+        return v.as_bool() ?? false
+    }
+    false
+}
+
+priv fn json_field_tags(obj: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(v) = obj.get_view("tags") else { return out }
+    match v {
+        .List { items } => {
+            for i in 0..items.len() {
+                if items.get(i).as_str() is .Some(tag) {
+                    let trimmed = tag.trim()
+                    if !trimmed.is_empty() {
+                        out.push(trimmed)
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Imports accounts from legacy Penny Electron / Aerial Launcher `accounts.json` files
+/// (supports plain arrays, `{ "accounts": [...] }` wrappers, camelCase and snake_case keys).
+pub fn import_legacy_accounts_json(raw_json: str) -> Vec<penny.domain.Account> fails { Error } {
+    let root = try {
+        std.json.Value.parse(raw_json)?
+    } catch {
+        e => fail Error.Decode { detail: "Invalid accounts JSON: $e" }
+    }
+
+    let list_val = if root.is_array() {
+        move root
+    } else if root.is_object() {
+        let inner = try {
+            root.get("accounts")?
+        } catch {
+            _ => fail Error.Decode { detail: "Expected a JSON array or an object with an 'accounts' array" }
+        }
+        if !inner.is_array() {
+            fail Error.Decode { detail: "Expected 'accounts' field to be a JSON array" }
+        }
+        move inner
+    } else {
+        fail Error.Decode { detail: "Expected a JSON array of legacy accounts" }
+    }
+
+    let out: Vec<penny.domain.Account> = []
+    let seen: Set<str> = Set.new()
+    let count = list_val.len()
+    for i in 0..count {
+        let .Some(item) = list_val.at_view(i) else { continue }
+        if !item.is_object() { continue }
+
+        let id = json_field_str(item, "accountId", "id")
+        if id.is_empty() || seen.contains(id) { continue }
+
+        let display_raw = json_field_str(item, "displayName", "display_name")
+        let display_name = if !display_raw.is_empty() { display_raw } else { id.clone() }
+        let custom_name = json_field_str(item, "customDisplayName", "custom_name")
+        let device_id = json_field_str(item, "deviceId", "device_id")
+        let encrypted_secret = json_field_str(item, "encrypted_secret", "secret")
+        let avatar_id = json_field_str(item, "avatar_id", "avatarId")
+        let power_level = json_field_u64(item, "power_level", "powerLevel", 0)
+        let vbucks = json_field_u64(item, "vbucks", "", 0)
+        let founder = json_field_bool(item, "founder")
+        let order = json_field_u64(item, "order", "", out.len())
+        let tags = json_field_tags(item)
+
+        seen.insert(id.clone())
+        out.push(penny.domain.Account {
+            id
+            display_name
+            custom_name
+            device_id
+            encrypted_secret
+            avatar_id
+            tags
+            auth_status: .Ready
+            power_level
+            vbucks
+            founder
+            order
+        })
+    }
+    out
+}
+
+/// Spawns the official Fortnite binary detached via `std.sys.Process` and returns its OS PID.
+pub fn spawn_fortnite(plan: LaunchPlan) -> u64 needs { std.sys.Process, std.sys.Env } fails { Error } {
+    let bin = plan.binary_path.trim()
+    if bin.is_empty() {
+        fail Error.InvalidPath { detail: "Launch plan binary_path cannot be empty" }
+    }
+    let cwd = match try std.path.parent(bin) {
+        .Ok(p) => move p
+        .Err(_) => ""
+    }
+    spawn_detached(bin, plan.args.clone(), cwd)?
+}
+
+/// Starts `program` on its own, so it outlives Penny, and returns its process id.
+pub fn spawn_detached(program: str, move args: Vec<str>, cwd: str) -> u64 needs { std.sys.Process, std.sys.Env } fails { Error } {
+    let cmd = std.sys.Command {
+        program: program.clone()
+        args
+        cwd: cwd.clone()
+        env: penny.graphics.child_env()
+        stdout: std.sys.Stream.Null
+        stderr: std.sys.Stream.Null
+        timeout_ns: 0
+    }
+    let opts = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null
+        stdout: std.sys.Stream.Null
+        stderr: std.sys.Stream.Null
+        own_group: true
+        reset_sigpipe: true
+        detached: true
+    }
+    let child = try {
+        std.sys.spawn_io(cmd, opts)?
+    } catch {
+        e => fail Error.ProcessFailed { command: program.clone(), detail: "$e" }
+    }
+    match child.detach() {
+        .Ok(pid) => pid.to_u64()
+        .Err(detach_err) => {
+            let std.sys.IoDetachError { child: failed_child, error } = move detach_err
+            let detail = "$error"
+            failed_child.abort()
+            fail Error.ProcessFailed { command: program.clone(), detail }
+        }
+    }
+}

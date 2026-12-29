@@ -1,0 +1,156 @@
+namespace penny.domain
+
+/// A single reward granted by a mission alert or mission completion.
+@derive(Eq, Show, std.Json)
+pub struct MissionReward {
+    pub item_id: str
+    pub name: str
+    pub quantity: u64
+    pub rarity: Rarity = .Common
+    pub is_alert: bool = true
+}
+
+/// Active Save the World mission alert.
+@derive(Eq, Show, std.Json)
+pub struct MissionAlert {
+    pub alert_guid: str
+    pub mission_guid: str
+    pub zone: ZoneId
+    pub power_level: u64
+    pub mission_type: str
+    pub tile_index: u64 = 0
+    pub is_group: bool = false
+    pub is_storm: bool = false
+    pub vbucks: u64 = 0
+    pub modifiers: Vec<str> = []
+    pub rewards: Vec<MissionReward> = []
+    pub completed: bool = false
+}
+
+pub fn MissionAlert.has_mythic(m: MissionAlert) -> bool {
+    for r in m.rewards {
+        if r.rarity is .Mythic { return true }
+    }
+    false
+}
+
+pub fn MissionAlert.has_legendary_survivor(m: MissionAlert) -> bool {
+    for r in m.rewards {
+        if (r.rarity is .Legendary) && r.item_id.contains("worker") { return true }
+    }
+    false
+}
+
+pub fn MissionAlert.has_perk_up(m: MissionAlert) -> bool {
+    for r in m.rewards {
+        if r.item_id.contains("reagent_alteration_upgrade") { return true }
+    }
+    false
+}
+
+/// Quick filter preset on the Missions / Alerts view.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum AlertFilterKind {
+    All
+    Vbucks
+    Survivors
+    Mythics
+    PerkUp
+    Endgame
+    Ventures
+}
+
+pub fn AlertFilterKind.label(f: AlertFilterKind) -> str {
+    match f {
+        .All => "All missions"
+        .Vbucks => "V-Bucks"
+        .Survivors => "Legendary survivors"
+        .Mythics => "Mythic leads"
+        .PerkUp => "Perk-Up"
+        .Endgame => "PL 140+ endgame"
+        .Ventures => "Ventures"
+    }
+}
+
+/// Filter criteria for searching mission alerts.
+@derive(Eq, Show)
+pub struct AlertQuery {
+    pub kind: AlertFilterKind = .All
+    pub zone: Option<ZoneId> = .None
+    pub search: str = ""
+    pub hide_completed: bool = false
+    pub group_only: bool = false
+}
+
+/// Returns true if a mission alert satisfies the query.
+pub fn matches_alert_query(m: MissionAlert, q: AlertQuery) -> bool {
+    if q.hide_completed && m.completed { return false }
+    if q.group_only && !m.is_group { return false }
+    if q.zone is .Some(z) && m.zone != z { return false }
+    let kind_ok = match q.kind {
+        .All => true
+        .Vbucks => m.vbucks > 0
+        .Survivors => m.has_legendary_survivor()
+        .Mythics => m.has_mythic()
+        .PerkUp => m.has_perk_up()
+        .Endgame => m.power_level >= 140 && !(m.zone is .Ventures)
+        .Ventures => m.zone is .Ventures
+    }
+    if !kind_ok { return false }
+    let needle = to_ascii_lower(q.search.trim())
+    if needle.is_empty() { return true }
+    if to_ascii_lower(m.mission_type).contains(needle) { return true }
+    if to_ascii_lower(m.zone.label()).contains(needle) { return true }
+    for r in m.rewards {
+        if to_ascii_lower(r.name).contains(needle) { return true }
+    }
+    false
+}
+
+/// Headline summary counts for the Home and Missions KPI strips.
+@derive(Copy, Eq, Show)
+pub struct AlertsSummary {
+    pub total_alerts: u64 = 0
+    pub total_vbucks: u64 = 0
+    pub vbucks_missions: u64 = 0
+    pub mythic_leads: u64 = 0
+    pub legendary_survivors: u64 = 0
+    pub completed_count: u64 = 0
+}
+
+pub fn summarize_alerts(alerts: [MissionAlert]) -> AlertsSummary {
+    let total_alerts = alerts.len()
+    let total_vbucks: u64 = 0
+    let vbucks_missions: u64 = 0
+    let mythic_leads: u64 = 0
+    let legendary_survivors: u64 = 0
+    let completed_count: u64 = 0
+    for m in alerts {
+        if m.vbucks > 0 {
+            total_vbucks += m.vbucks
+            vbucks_missions += 1
+        }
+        if m.has_mythic() { mythic_leads += 1 }
+        if m.has_legendary_survivor() { legendary_survivors += 1 }
+        if m.completed { completed_count += 1 }
+    }
+    AlertsSummary {
+        total_alerts
+        total_vbucks
+        vbucks_missions
+        mythic_leads
+        legendary_survivors
+        completed_count
+    }
+}
+
+/// Record of an alert completed by a player (Alerts Done lookup).
+@derive(Eq, Show, std.Json)
+pub struct AlertCompletion {
+    pub alert_guid: str
+    pub mission_label: str
+    pub zone: ZoneId
+    pub power_level: u64
+    pub reward_summary: str
+    pub completed_at: str
+}

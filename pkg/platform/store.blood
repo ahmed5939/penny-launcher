@@ -1,0 +1,85 @@
+namespace penny.platform
+
+/// Writes a JSON-serializable value safely into `dir/filename`, creating parent directories first.
+pub fn save_json<T: std.Json>(dir: str, filename: str, value: T) needs { std.sys.Fs } fails { Error } {
+    let clean_dir = validate_data_dir(dir)?
+    try {
+        std.sys.Fs.make_dir_all(clean_dir)?
+    } catch {
+        e => fail Error.Io { path: clean_dir, detail: "$e" }
+    }
+    let path = file_in(clean_dir, filename)
+    let raw = std.json.encode(value)
+    let pretty = std.json.format_pretty(raw) ?? raw
+    try {
+        std.sys.write_text(path, pretty)?
+    } catch {
+        e => fail Error.Io { path, detail: "$e" }
+    }
+}
+
+/// Loads a JSON value from `dir/filename`, returning `.None` if the file does not exist yet.
+pub fn load_json<T: std.Json>(dir: str, filename: str) -> Option<T> needs { std.sys.Fs } fails { Error } {
+    let clean_dir = validate_data_dir(dir)?
+    let path = file_in(clean_dir, filename)
+    let exists = try {
+        std.sys.Fs.exists(path)?
+    } catch {
+        e => fail Error.Io { path, detail: "$e" }
+    }
+    if !exists { return .None }
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => fail Error.Io { path, detail: "Could not read file" }
+        std.Malformed { .. } => fail Error.Decode { detail: "File $path is not valid UTF-8" }
+    }
+    let decoded = try {
+        std.json.decode<T>(text)?
+    } catch {
+        e => fail Error.Decode { detail: "$e" }
+    }
+    .Some(move decoded)
+}
+
+pub fn save_settings(dir: str, settings: penny.domain.AppSettings) needs { std.sys.Fs } fails { Error } {
+    save_json(dir, "settings.json", settings)?
+}
+
+pub fn load_settings(dir: str) -> penny.domain.AppSettings needs { std.sys.Fs } fails { Error } {
+    (load_json<penny.domain.AppSettings>(dir, "settings.json")?) ?? penny.domain.AppSettings {}
+}
+
+pub fn save_accounts(dir: str, accounts: Vec<penny.domain.Account>) needs { std.sys.Fs } fails { Error } {
+    save_json(dir, "accounts.json", accounts)?
+}
+
+pub fn load_accounts(dir: str) -> Vec<penny.domain.Account> needs { std.sys.Fs } fails { Error } {
+    (load_json<Vec<penny.domain.Account>>(dir, "accounts.json")?) ?? []
+}
+
+pub fn save_rewards_ledger(dir: str, entries: Vec<penny.domain.RewardLedgerEntry>) needs { std.sys.Fs } fails { Error } {
+    save_json(dir, "rewards-ledger.json", entries)?
+}
+
+pub fn load_rewards_ledger(dir: str) -> Vec<penny.domain.RewardLedgerEntry> needs { std.sys.Fs } fails { Error } {
+    (load_json<Vec<penny.domain.RewardLedgerEntry>>(dir, "rewards-ledger.json")?) ?? []
+}
+
+/// Saves a raw World Info JSON snapshot under `dir/world-info/<filename>`.
+pub fn save_world_info_snapshot(dir: str, filename: str, raw_json: str) -> str needs { std.sys.Fs } fails { Error } {
+    let clean_dir = validate_data_dir(dir)?
+    let snap_dir = snapshots_dir(clean_dir)
+    try {
+        std.sys.Fs.make_dir_all(snap_dir)?
+    } catch {
+        e => fail Error.Io { path: snap_dir, detail: "$e" }
+    }
+    let path = std.path.join(snap_dir, filename)
+    try {
+        std.sys.write_text(path, raw_json)?
+    } catch {
+        e => fail Error.Io { path, detail: "$e" }
+    }
+    path
+}

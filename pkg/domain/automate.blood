@@ -1,0 +1,109 @@
+namespace penny.domain
+
+/// Save the World expedition entry.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum ExpeditionStatus {
+    Available
+    InProgress
+    Completed
+}
+
+pub fn ExpeditionStatus.label(s: ExpeditionStatus) -> str {
+    match s {
+        .Available => "Available"
+        .InProgress => "In progress"
+        .Completed => "Ready to collect"
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Expedition {
+    pub id: str
+    pub name: str
+    pub vehicle: str
+    pub required_power: u64
+    pub assigned_power: u64 = 0
+    pub duration_hours: u64 = 16
+    pub reward_type: str = "Crafting Supplies"
+    pub status: ExpeditionStatus = .Available
+}
+
+/// Computes expedition success percentage (0..=100) from assigned vs required hero power.
+pub fn expedition_success_percent(assigned_power: u64, required_power: u64) -> u8 {
+    if required_power == 0 { return 100 }
+    if assigned_power >= required_power { return 100 }
+    let pct = (assigned_power * 100) / required_power
+    clamp_u64(pct, 0, 100).to_u8()
+}
+
+/// Auto-Expeditions automation config.
+@derive(Copy, Eq, Show, std.Json)
+pub struct AutoExpeditionsConfig {
+    pub enabled: bool = false
+    pub auto_collect: bool = true
+    pub auto_dispatch: bool = false
+    pub min_success_percent: u8 = 80
+    pub reward_filter_crafting: bool = true
+    pub reward_filter_survivors: bool = true
+}
+
+/// Auto-Llamas free llama buyer & recycle ceiling config.
+@derive(Copy, Eq, Show, std.Json)
+pub struct AutoLlamasConfig {
+    pub enabled: bool = false
+    pub buy_free_llamas: bool = true
+    pub recycle_ceiling: RecycleCeiling = .Off
+    pub check_interval_minutes: u64 = 60
+}
+
+/// Quest Pinning automation config (cleaned up from legacy `urns`).
+@derive(Eq, Show, std.Json)
+pub struct QuestPinsConfig {
+    pub enabled: bool = false
+    pub pin_urns: bool = true
+    pub pin_mini_bosses: bool = true
+    pub custom_quest_ids: Vec<str> = []
+}
+
+/// Ledger entry recording an item claimed or recycled by a background automation
+/// (cleaned up from `recycled-rewards`).
+@derive(Eq, Show, std.Json)
+pub struct RewardLedgerEntry {
+    pub timestamp: str
+    pub account_id: str
+    pub source: str
+    pub item_name: str
+    pub rarity: Rarity = .Rare
+    pub quantity: u64 = 1
+    pub recycled: bool = false
+}
+
+/// XMPP Mission Watcher state (cleaned up from legacy `automation`).
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub enum WatcherStatus {
+    Stopped
+    Connecting
+    Watching
+    InMission
+    Error
+}
+
+pub fn WatcherStatus.label(s: WatcherStatus) -> str {
+    match s {
+        .Stopped => "Stopped"
+        .Connecting => "Connecting"
+        .Watching => "Watching"
+        .InMission => "In mission"
+        .Error => "Attention needed"
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MissionWatcherConfig {
+    pub account_id: str
+    pub enabled: bool = false
+    pub auto_claim_rewards: bool = true
+    pub auto_kick: bool = false
+    pub auto_transfer_materials: bool = false
+    pub status: WatcherStatus = .Stopped
+}

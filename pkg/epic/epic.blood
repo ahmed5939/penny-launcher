@@ -1,0 +1,246 @@
+namespace penny.epic
+
+pub const USER_AGENT: str = "Penny/2.0.0"
+
+// ── Base URLs ──────────────────────────────────────────────────────────────
+
+pub const OAUTH_BASE: str = "https://account-public-service-prod.ol.epicgames.com/account/api/oauth"
+pub const OAUTH_PROD03_BASE: str = "https://account-public-service-prod03.ol.epicgames.com/account/api/oauth"
+pub const ACCOUNT_BASE: str = "https://account-public-service-prod.ol.epicgames.com/account/api/public/account"
+pub const MCP_BASE: str = "https://fngw-mcp-gc-livefn.ol.epicgames.com/fortnite/api/game/v2"
+pub const STORE_ACCESS_BASE: str = "https://fngw-mcp-gc-livefn.ol.epicgames.com/fortnite/api/storeaccess/v1"
+pub const CLOUDSTORAGE_BASE: str = "https://fngw-mcp-gc-livefn.ol.epicgames.com/fortnite/api/cloudstorage/user"
+pub const STOREFRONT_BASE: str = "https://fortnite-public-service-prod11.ol.epicgames.com/fortnite/api/storefront/v2"
+pub const WORLD_INFO_URL: str = "https://fngw-mcp-gc-livefn.ol.epicgames.com/fortnite/api/game/v2/world/info"
+pub const MATCHMAKING_BASE: str = "https://fortnite-public-service-prod11.ol.epicgames.com/fortnite/api/matchmaking/session"
+pub const FRIENDS_BASE: str = "https://friends-public-service-prod.ol.epicgames.com/friends/api/v1"
+pub const USER_SEARCH_BASE: str = "https://user-search-service-prod.ol.epicgames.com/api/v1"
+pub const PARTY_BASE: str = "https://party-service-prod.ol.epicgames.com/party/api/v1/Fortnite"
+pub const AVATAR_BASE: str = "https://avatar-service-prod.identity.live.on.epicgames.com/v1"
+pub const SOCIAL_BAN_BASE: str = "https://social-ban-public-service-prod.ol.epicgames.com/socialban/api/public/v1"
+pub const FULFILLMENT_BASE: str = "https://fulfillment-public-service-prod.ol.epicgames.com/fulfillment/api/public"
+pub const CALDERA_BASE: str = "https://caldera-service-prod.ecosec.on.epicgames.com/caldera/api/v1"
+pub const LIGHTSWITCH_BASE: str = "https://lightswitch-public-service-prod.ol.epicgames.com/lightswitch/api/service"
+pub const STATUSPAGE_URL: str = "https://status.epicgames.com/api/v2/summary.json"
+pub const EOS_BASE: str = "https://api.epicgames.dev"
+pub const LOCKER_SVC_BASE: str = "https://fngw-svc-gc-livefn.ol.epicgames.com/api/locker/v4"
+pub const MAGPIE_SVC_BASE: str = "https://fngw-svc-gc-livefn.ol.epicgames.com/api/magpie/v2"
+pub const STATS_BASE: str = "https://statsproxy-public-service-live.ol.epicgames.com/statsproxy/api"
+pub const HABANERO_BASE: str = "https://fn-service-habanero-live-public.ogs.live.on.epicgames.com/api/v1"
+pub const EVENTS_BASE: str = "https://events-public-service-live.ol.epicgames.com/api/v1"
+pub const CONTENT_CMS_BASE: str = "https://fortnitecontent-website-prod07.ol.epicgames.com/content/api/pages/fortnite-game"
+pub const EPIC_GRAPHQL_URL: str = "https://launcher.store.epicgames.com/graphql"
+pub const DISCOVERY_BASE: str = "https://fn-service-discovery-live-public.ogs.live.on.epicgames.com/api/v2"
+pub const LINKS_BASE: str = "https://links-public-service-live.ol.epicgames.com/links/api/fn"
+pub const ECOSYSTEM_BASE: str = "https://api.fortnite.com/ecosystem/v1"
+pub const PENNYDB_BASE: str = "https://pennydb.net/api"
+pub const FORTNITE_API_BASE: str = "https://fortnite-api.com/v2"
+pub const TRELLO_BASE: str = "https://api.trello.com/1/lists"
+pub const GITHUB_RELEASES_URL: str = "https://api.github.com/repos/ahmed5939/penny-launcher/releases/latest"
+
+// ── OAuth Clients ──────────────────────────────────────────────────────────
+
+@derive(Eq, Show)
+pub struct OAuthClient {
+    pub id: str
+    pub basic_auth: str
+}
+
+pub fn android_client() -> OAuthClient {
+    OAuthClient {
+        id: "3f69e56c7649492c8cc29f1af08a8a12"
+        basic_auth: "M2Y2OWU1NmM3NjQ5NDkyYzhjYzI5ZjFhZjA4YThhMTI6YjUxZWU5Y2IxMjIzNGY1MGE2OWVmYTY3ZWY1MzgxMmU="
+    }
+}
+
+pub fn pc_client() -> OAuthClient {
+    OAuthClient {
+        id: "ec684b8c687f479fadea3cb2ad83f5c6"
+        basic_auth: "ZWM2ODRiOGM2ODdmNDc5ZmFkZWEzY2IyYWQ4M2Y1YzY6ZTFmMzFjMjExZjI4NDEzMTg2MjYyZDM3YTEzZmM4NGQ="
+    }
+}
+
+pub fn launcher_client() -> OAuthClient {
+    OAuthClient {
+        id: "34a02cf8f4414e29b15921876da36f9a"
+        basic_auth: "MzRhMDJjZjhmNDQxNGUyOWIxNTkyMTg3NmRhMzZmOWE6ZGFhZmJjY2M3Mzc3NDUwMzlkZmZlNTNkOTRmYzc2Y2Y="
+    }
+}
+
+pub fn switch_quick_login_client() -> OAuthClient {
+    OAuthClient {
+        id: "98f7e42c2e3a4f86a74eb43fbb41ed39"
+        basic_auth: "OThmN2U0MmMyZTNhNGY4NmE3NGViNDNmYmI0MWVkMzk6MGEyNDQ5YTItMDAxYS00NTFlLWFmZWMtM2U4MTI5MDFjNGQ3"
+    }
+}
+
+// ── Errors ─────────────────────────────────────────────────────────────────
+
+@derive(Eq, Show)
+pub enum Error {
+    Network { detail: str }
+    Unauthorized { detail: str }
+    BadStatus { status: u16, body: str }
+    Decode { detail: str }
+    InvalidHeader { detail: str }
+}
+
+/// The shape of every Epic error body.
+@derive(std.Json)
+priv struct EpicErrorBody {
+    @std.Json(rename: "errorCode")
+    code: str = ""
+    @std.Json(rename: "errorMessage")
+    message: str = ""
+}
+
+priv fn error_body(e: Error) -> EpicErrorBody {
+    let raw = match e {
+        .Unauthorized { detail } => detail.clone()
+        .BadStatus { body, .. } => body.clone()
+        _ => ""
+    }
+    std.json.decode<EpicErrorBody>(raw) ?? EpicErrorBody {}
+}
+
+/// Epic's machine-readable reason, such as `errors.com.epicgames.account.invalid_account_credentials`.
+pub fn Error.code(e: Error) -> str { error_body(e).code }
+
+pub fn Error.describe(e: Error) -> str {
+    let told = error_body(e).message
+    if !told.is_empty() { return told }
+    match e {
+        .Network { .. } => "Could not reach Epic. Check your connection and try again."
+        .Unauthorized { .. } => "Epic did not accept this sign-in."
+        .BadStatus { status, .. } => "Epic answered with error $status. Try again in a moment."
+        .Decode { .. } => "Epic sent something Penny could not read."
+        .InvalidHeader { .. } => "That value has characters Epic does not accept."
+    }
+}
+
+/// Big accounts have profiles well past the client's 8 MiB default.
+const MAX_RESPONSE_BYTES: u64 = 67_108_864
+
+// ── Core HTTP helpers over Blood's `http.Client` service ───────────────────
+
+priv fn read_body(resp: http.ClientResponse) -> str fails { Error } {
+    let zipped = penny.domain.to_ascii_lower(resp.header("Content-Encoding") ?? "") == "gzip"
+    if !zipped {
+        return try { resp.text()? } catch { e => fail Error.Decode { detail: e.describe() } }
+    }
+    let plain = try {
+        std.compress.gzip.decompress(resp.bytes(), MAX_RESPONSE_BYTES)?
+    } catch {
+        e => fail Error.Decode { detail: "$e" }
+    }
+    try { std.bytes.Bytes.from_vec(move plain).to_str()? } catch { e => fail Error.Decode { detail: "$e" } }
+}
+
+pub fn send_request(req: http.ClientRequest) -> str needs { http.Client } fails { Error } {
+    // Profiles are megabytes of JSON that shrink to a fraction, and the client does not ask by itself.
+    let packed = try {
+        req.clone().with_header("Accept-Encoding", "gzip")?
+    } catch {
+        e => fail Error.InvalidHeader { detail: "$e" }
+    }
+    let resp = try {
+        http.Client.execute(
+            packed.with_max_response_bytes(MAX_RESPONSE_BYTES).with_timeout(http.ClientTimeout { total_ms: 45_000 }),
+        )?
+    } catch {
+        e => fail Error.Network { detail: e.describe() }
+    }
+    let body = read_body(resp)?
+    if resp.status == 401 {
+        fail Error.Unauthorized { detail: body }
+    }
+    if resp.status < 200 || resp.status >= 300 {
+        fail Error.BadStatus { status: resp.status, body }
+    }
+    body
+}
+
+pub fn get_bearer(url: str, token: str) -> str needs { http.Client } fails { Error } {
+    let req = try {
+        http.ClientRequest.get(url)
+            .with_header("User-Agent", USER_AGENT)?
+            .with_bearer(token)?
+    } catch {
+        e => fail Error.InvalidHeader { detail: "$e" }
+    }
+    send_request(req)?
+}
+
+pub fn get_public(url: str) -> str needs { http.Client } fails { Error } {
+    let req = try {
+        http.ClientRequest.get(url)
+            .with_header("User-Agent", USER_AGENT)?
+    } catch {
+        e => fail Error.InvalidHeader { detail: "$e" }
+    }
+    send_request(req)?
+}
+
+pub fn post_json_bearer(url: str, token: str, json_body: str) -> str needs { http.Client } fails { Error } {
+    let req = try {
+        http.ClientRequest.post(url)
+            .with_header("User-Agent", USER_AGENT)?
+            .with_header("Content-Type", "application/json")?
+            .with_bearer(token)?
+            .with_json_body(json_body)
+    } catch {
+        e => fail Error.InvalidHeader { detail: "$e" }
+    }
+    send_request(req)?
+}
+
+/// Epic's OAuth endpoints take forms, not JSON, even with an empty body.
+pub fn post_form_bearer(url: str, token: str, form_body: str) -> str needs { http.Client } fails { Error } {
+    let req = try {
+        http.ClientRequest.post(url)
+            .with_header("User-Agent", USER_AGENT)?
+            .with_header("Content-Type", "application/x-www-form-urlencoded")?
+            .with_bearer(token)?
+            .with_text_body(form_body)
+    } catch {
+        e => fail Error.InvalidHeader { detail: "$e" }
+    }
+    send_request(req)?
+}
+
+pub fn patch_json_bearer(url: str, token: str, json_body: str) -> str needs { http.Client } fails { Error } {
+    let req = try {
+        http.ClientRequest.patch(url)
+            .with_header("User-Agent", USER_AGENT)?
+            .with_header("Content-Type", "application/json")?
+            .with_bearer(token)?
+            .with_json_body(json_body)
+    } catch {
+        e => fail Error.InvalidHeader { detail: "$e" }
+    }
+    send_request(req)?
+}
+
+pub fn delete_bearer(url: str, token: str) -> str needs { http.Client } fails { Error } {
+    let req = try {
+        http.ClientRequest.delete(url)
+            .with_header("User-Agent", USER_AGENT)?
+            .with_bearer(token)?
+    } catch {
+        e => fail Error.InvalidHeader { detail: "$e" }
+    }
+    send_request(req)?
+}
+
+pub fn post_form_basic(url: str, basic_auth: str, form_body: str) -> str needs { http.Client } fails { Error } {
+    let req = try {
+        http.ClientRequest.post(url)
+            .with_header("User-Agent", USER_AGENT)?
+            .with_header("Content-Type", "application/x-www-form-urlencoded")?
+            .with_header("Authorization", "basic $basic_auth")?
+            .with_text_body(form_body)
+    } catch {
+        e => fail Error.InvalidHeader { detail: "$e" }
+    }
+    send_request(req)?
+}

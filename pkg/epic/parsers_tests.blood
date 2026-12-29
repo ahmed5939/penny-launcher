@@ -1,0 +1,429 @@
+namespace penny.epic
+
+test "parse_world_info parses STW theaters, Ventures Phoenix tag, V-Bucks, 4-player, and modifiers" {
+    let raw = std.text.join([
+        "{",
+        "\"theaters\":[",
+        "{\"uniqueId\":\"D9A801C5444D1C74D1B7DAB5C7C12C5B\",\"bIsTestTheater\":false,\"runtimeInfo\":{\"theaterTags\":{\"gameplayTags\":[]}}},",
+        "{\"uniqueId\":\"AAAABBBBCCCCDDDDEEEEFFFF00001111\",\"bIsTestTheater\":false,\"runtimeInfo\":{\"theaterTags\":{\"gameplayTags\":[\"Theater.Phoenix\"]}}},",
+        "{\"uniqueId\":\"33A2311D4AE64B361CCE27BC9F313C8B\",\"bIsTestTheater\":false,\"runtimeInfo\":{\"theaterTags\":{\"gameplayTags\":[]}}}",
+        "],",
+        "\"missions\":[",
+        "{\"theaterId\":\"D9A801C5444D1C74D1B7DAB5C7C12C5B\",\"availableMissions\":[",
+        "{\"missionGuid\":\"m-twine-160\",\"tileIndex\":12,\"missionGenerator\":\"/Game/World/MissionGens/MissionGen_RetrieveTheData_Group.MissionGen_RetrieveTheData_Group_C\",\"missionDifficultyInfo\":{\"rowName\":\"Endgame_Zone6_4Players\"},\"missionRewards\":{\"items\":[{\"itemType\":\"AccountResource:reagent_alteration_upgrade_sr\",\"quantity\":240}]}}",
+        "]},",
+        "{\"theaterId\":\"33A2311D4AE64B361CCE27BC9F313C8B\",\"availableMissions\":[",
+        "{\"missionGuid\":\"m-sw-1\",\"tileIndex\":4,\"missionGenerator\":\"/Game/World/MissionGens/MissionGen_FightTheStorm.MissionGen_FightTheStorm_C\",\"missionDifficultyInfo\":{\"rowName\":\"Start_Zone5\"},\"missionRewards\":{\"items\":[]}}",
+        "]},",
+        "{\"theaterId\":\"AAAABBBBCCCCDDDDEEEEFFFF00001111\",\"availableMissions\":[",
+        "{\"missionGuid\":\"m-vent-140\",\"tileIndex\":7,\"missionGenerator\":\"/Game/World/MissionGens/MissionGen_DestroyTheEncampments.MissionGen_DestroyTheEncampments_C\",\"missionDifficultyInfo\":{\"rowName\":\"Phoenix_Zone25\"},\"missionRewards\":{\"items\":[]}}",
+        "]}",
+        "],",
+        "\"missionAlerts\":[",
+        "{\"theaterId\":\"D9A801C5444D1C74D1B7DAB5C7C12C5B\",\"availableMissionAlerts\":[",
+        "{\"missionAlertGuid\":\"alert-twine-vbucks\",\"categoryName\":\"MissionAlert_Storm\",\"tileIndex\":12,\"missionAlertRewards\":{\"items\":[{\"itemType\":\"Currency:mtxgiveaway\",\"quantity\":40},{\"itemType\":\"Worker:managerdoctor_ur_kingsly_t05\",\"quantity\":1}]},\"missionAlertModifiers\":{\"items\":[{\"itemType\":\"GameplayModifier:elementalzonefireenableitem\",\"quantity\":1},{\"itemType\":\"GameplayModifier:minibossenableprimarymissionitem\",\"quantity\":1}]}}",
+        "]},",
+        "{\"theaterId\":\"33A2311D4AE64B361CCE27BC9F313C8B\",\"availableMissionAlerts\":[",
+        "{\"missionAlertGuid\":\"alert-sw-vbucks\",\"categoryName\":\"MissionAlert_MiniBoss\",\"tileIndex\":4,\"missionAlertRewards\":{\"items\":[{\"itemType\":\"Currency:mtxgiveaway\",\"quantity\":25}]},\"missionAlertModifiers\":{\"items\":[]}}",
+        "]},",
+        "{\"theaterId\":\"AAAABBBBCCCCDDDDEEEEFFFF00001111\",\"availableMissionAlerts\":[",
+        "{\"missionAlertGuid\":\"alert-ventures-1\",\"categoryName\":\"MissionAlert_Storm\",\"tileIndex\":7,\"missionAlertRewards\":{\"items\":[{\"itemType\":\"AccountResource:reagent_c_t01\",\"quantity\":120}]},\"missionAlertModifiers\":{\"items\":[]}}",
+        "]}",
+        "]",
+        "}",
+    ], "")
+
+    let alerts = try parse_world_info(raw, ItemCatalog {})
+    assert alerts.is_ok()
+    if alerts is .Ok(list) {
+        assert list.len() == 3
+        let twine = list[0]
+        assert twine.alert_guid == "alert-twine-vbucks"
+        assert twine.mission_guid == "m-twine-160"
+        assert twine.zone == .TwinePeaks
+        assert twine.power_level == 160
+        assert twine.mission_type == "Retrieve the Data"
+        assert twine.is_group
+        assert twine.is_storm
+        assert twine.vbucks == 40
+        assert twine.has_mythic()
+        assert twine.has_perk_up()
+        assert twine.modifiers.len() == 2
+        assert twine.modifiers[0] == "Fire Storm"
+        assert twine.modifiers[1] == "Epic Mini-Boss"
+
+        let sw = list[1]
+        assert sw.zone == .Stonewood
+        assert sw.power_level == 15
+        assert sw.vbucks == 25
+        assert !sw.is_group
+
+        let vent = list[2]
+        assert vent.zone == .Ventures
+        assert vent.power_level == 140
+        assert vent.mission_type == "Destroy the Encampments"
+    }
+}
+
+test "parse_campaign_profile extracts commander, survivors, loadouts, quests, expeditions, llamas, boosts" {
+    let raw = std.text.join([
+        "{\"profileChanges\":[{\"profile\":{",
+        "\"stats\":{\"attributes\":{",
+        "\"level\":310,",
+        "\"collection_book\":{\"maxBookXpLevelAchieved\":420},",
+        "\"research_levels\":{\"fortitude\":120,\"offense\":120,\"resistance\":120,\"technology\":120},",
+        "\"selected_hero_loadout\":\"lo-1\",",
+        "\"client_settings\":{\"pinnedQuestInstances\":[\"q-daily-1\"]},",
+        "\"mission_alert_redemption_record\":{\"claimData\":[{\"missionAlertId\":\"alert-done-1\"},{\"missionAlertId\":\"alert-done-2\"}]}",
+        "}},",
+        "\"items\":{",
+        "\"tok-founder\":{\"templateId\":\"Quest:foundersquest_getrewards_4_5\",\"quantity\":1,\"attributes\":{\"quest_state\":\"Claimed\"}},",
+        "\"hero-1\":{\"templateId\":\"Hero:hid_constructor_basekyle_sr_t05\",\"quantity\":1,\"attributes\":{\"level\":50,\"favorite\":true}},",
+        "\"hero-2\":{\"templateId\":\"Hero:hid_constructor_powerbase_sr_t05\",\"quantity\":1,\"attributes\":{\"level\":50}},",
+        "\"tp-1\":{\"templateId\":\"TeamPerk:tp_supercharged_traps\",\"quantity\":1,\"attributes\":{}},",
+        "\"lo-1\":{\"templateId\":\"CampaignHeroLoadout:default\",\"quantity\":1,\"attributes\":{\"loadout_index\":1,\"loadout_name\":\"Twine Endurance\",\"team_perk\":\"tp-1\",\"crew_members\":{\"commanderslot\":\"hero-1\",\"followerslot1\":\"hero-2\"},\"gadgets\":[{\"gadget\":\"Gadget:g_adrenaline_rush\"},{\"gadget\":\"Gadget:g_slow_field\"}]}},",
+        "\"surv-lead\":{\"templateId\":\"Worker:managerdoctor_sr_kingsly_t05\",\"quantity\":1,\"attributes\":{\"level\":50,\"personality\":\"Homebase.Worker.Personality.IsAnalytical\",\"managerSynergy\":\"Homebase.Manager.IsDoctor\",\"squad_id\":\"Squad_Attribute_Medicine_EMTSquad\",\"squad_slot_idx\":0}},",
+        "\"surv-sup\":{\"templateId\":\"Worker:worker_karolina_ur_t05\",\"quantity\":1,\"attributes\":{\"level\":50,\"personality\":\"Homebase.Worker.Personality.IsAnalytical\",\"set_bonus\":\"Homebase.Worker.SetBonus.IsTrapDurability\",\"squad_id\":\"Squad_Attribute_Medicine_EMTSquad\",\"squad_slot_idx\":1}},",
+        "\"schem-1\":{\"templateId\":\"Schematic:sid_assault_xenon_sr_t05\",\"quantity\":1,\"attributes\":{\"level\":50,\"alterations\":[\"Alteration:aid_att_elemental_energy_sr\",\"Alteration:aid_att_critrating_sr\"]}},",
+        "\"q-daily-1\":{\"templateId\":\"Quest:daily_huskextermination_500\",\"quantity\":1,\"attributes\":{\"quest_state\":\"Active\",\"completion_husk\":240,\"objective_target\":500}},",
+        "\"q-claimed\":{\"templateId\":\"Quest:daily_destroy_gnomes\",\"quantity\":1,\"attributes\":{\"quest_state\":\"Claimed\"}},",
+        "\"exp-1\":{\"templateId\":\"Expedition:expedition_land_redtoolbox_large\",\"quantity\":1,\"attributes\":{\"expedition_max_target_power\":685,\"expedition_success_chance\":0.92,\"expedition_end_time\":\"2026-12-28T10:00:00Z\"}},",
+        "\"pack-1\":{\"templateId\":\"CardPack:cardpack_upgrade_sr\",\"quantity\":3,\"attributes\":{}},",
+        "\"pack-2\":{\"templateId\":\"CardPack:cardpack_upgrade_sr\",\"quantity\":2,\"attributes\":{}},",
+        "\"boost-p\":{\"templateId\":\"ConsumableAccountItem:smallxpboost\",\"quantity\":145,\"attributes\":{}},",
+        "\"boost-t\":{\"templateId\":\"ConsumableAccountItem:smallxpboost_gift\",\"quantity\":38,\"attributes\":{}}",
+        "}}}]}",
+    ], "")
+
+    let res = try parse_campaign_profile("acc-1", "PennyBoss", raw, ItemCatalog {})
+    assert res.is_ok()
+    if res is .Ok(c) {
+        assert c.commander.account_id == "acc-1"
+        assert c.commander.display_name == "PennyBoss"
+        assert c.commander.commander_level == 310
+        assert c.commander.collection_book_level == 420
+        assert c.commander.founder_tier == "Ultimate"
+        assert c.commander.research.tech == 120
+        assert c.commander.power_level > 1.0
+        assert c.commander.active_hero_name.contains("Basekyle")
+
+        assert c.survivors.len() == 2
+        assert c.loadouts.len() == 1
+        assert c.loadouts[0].active
+        assert c.loadouts[0].name == "Twine Endurance"
+        assert c.loadouts[0].support.len() == 1
+        assert c.loadouts[0].gadgets.len() == 2
+
+        assert c.quests.len() == 1
+        assert c.quests[0].is_daily
+        assert c.quests[0].pinned
+        assert c.quests[0].progress == 240
+        assert c.quests[0].vbucks_reward == 130
+
+        assert c.expeditions.len() == 1
+        assert c.expeditions[0].vehicle == "Truck"
+        assert c.expeditions[0].required_power == 685
+        assert c.expeditions[0].status == .InProgress
+
+        assert c.owned_llamas.len() == 1
+        assert c.owned_llamas[0].count == 5
+
+        assert c.completed_alert_guids.len() == 2
+        assert c.personal_xp_boosts == 145
+        assert c.teammate_xp_boosts == 38
+    }
+}
+
+test "parse_common_core_profile splits V-Bucks wallets, gifts, and founder token" {
+    let raw = std.text.join([
+        "{\"profileChanges\":[{\"profile\":{",
+        "\"stats\":{\"attributes\":{\"allowed_to_send_gifts\":true,\"gift_history\":{\"num_sent\":14,\"num_received\":9,\"num_gifts_remaining\":3}}},",
+        "\"items\":{",
+        "\"c1\":{\"templateId\":\"Currency:MtxPurchased\",\"quantity\":1000,\"attributes\":{\"platform\":\"EpicPC\"}},",
+        "\"c2\":{\"templateId\":\"Currency:MtxPurchaseBonus\",\"quantity\":200,\"attributes\":{\"platform\":\"PSN\"}},",
+        "\"c3\":{\"templateId\":\"Currency:MtxGiveaway\",\"quantity\":850,\"attributes\":{\"platform\":\"Shared\"}},",
+        "\"c4\":{\"templateId\":\"Currency:MtxComplimentary\",\"quantity\":150,\"attributes\":{\"platform\":\"EpicPC\"}},",
+        "\"f1\":{\"templateId\":\"Token:founderchatadmin\",\"quantity\":1,\"attributes\":{}}",
+        "}}}]}",
+    ], "")
+
+    let res = try parse_common_core_profile("acc-99", raw)
+    assert res.is_ok()
+    if res is .Ok(cc) {
+        assert cc.vbucks.account_id == "acc-99"
+        assert cc.vbucks.total == 2200
+        assert cc.vbucks.wallets.len() == 3
+        assert cc.vbucks.wallets[0].platform == .Shared && cc.vbucks.wallets[0].amount == 1000
+        assert cc.vbucks.wallets[1].platform == .Pc && cc.vbucks.wallets[1].amount == 1000
+        assert cc.vbucks.wallets[2].platform == .PlayStation && cc.vbucks.wallets[2].amount == 200
+        assert cc.gifts.sent_total == 14
+        assert cc.gifts.received_total == 9
+        assert cc.gifts.remaining_today == 3
+        assert cc.gifts.gifting_enabled
+    }
+}
+
+test "parse_storage_profile and parse_outpost_metadata parse items and Storm Shield zones" {
+    let storage_raw = std.text.join([
+        "{\"profileChanges\":[{\"profile\":{\"items\":{",
+        "\"w1\":{\"templateId\":\"Weapon:wid_assault_nocturno_sr_t05\",\"quantity\":1,\"attributes\":{\"level\":50,\"alterations\":[\"Alteration:aid_att_elemental_fire_sr\",\"Alteration:aid_att_damage_sr\"]}},",
+        "\"mat1\":{\"templateId\":\"Ingredient:ingredient_crystal_sunbeam\",\"quantity\":999,\"attributes\":{\"level\":1}}",
+        "}}}]}",
+    ], "")
+
+    let s_res = try parse_storage_profile(storage_raw, true, ItemCatalog {})
+    assert s_res.is_ok()
+    if s_res is .Ok(items) {
+        assert items.len() == 2
+        assert items[0].in_storage
+        assert items[0].kind == .Weapon
+        assert items[0].element == .Some(.Fire)
+        assert items[0].perks.len() == 2
+        assert items[1].kind == .Resource
+        assert items[1].quantity == 999
+    }
+
+    let meta_raw = std.text.join([
+        "{\"profileChanges\":[{\"profile\":{\"items\":{",
+        "\"o4\":{\"templateId\":\"Outpost:outpostcore_pve_04\",\"attributes\":{\"outpost_core_info\":{\"highestEnduranceWaveReached\":30,\"placedBuildings\":[{\"buildingTag\":\"Outpost.BuildingActor.Building.01\",\"placedTag\":\"Outpost.PlacementActor.Placement.02\"},{\"buildingTag\":\"Outpost.BuildingActor.Building.02\",\"placedTag\":\"Outpost.PlacementActor.Placement.05\"}]},\"cloud_save_info\":{\"saveCount\":47}}},",
+        "\"o1\":{\"templateId\":\"Outpost:outpostcore_pve_01\",\"attributes\":{\"outpost_core_info\":{\"highestEnduranceWaveReached\":15,\"placedBuildings\":[{\"buildingTag\":\"Outpost.BuildingActor.Building.01\",\"placedTag\":\"Outpost.PlacementActor.Placement.01\"}]},\"cloud_save_info\":{\"saveCount\":12}}}",
+        "}}}]}",
+    ], "")
+
+    let m_res = try parse_outpost_metadata(meta_raw)
+    assert m_res.is_ok()
+    if m_res is .Ok(reports) {
+        assert reports.len() == 2
+        assert reports[0].zone == .Stonewood
+        assert reports[0].amplifier_count == 1
+        assert reports[0].endurance_wave_record == 15
+        assert reports[0].build_count == 12
+        assert reports[1].zone == .TwinePeaks
+        assert reports[1].amplifier_count == 2
+        assert reports[1].endurance_wave_record == 30
+        assert reports[1].build_count == 47
+    }
+}
+
+test "parse_storefront_catalog, parse_friends_summary, parse_statuspage, and parse_fortnite_news" {
+    let sf_raw = std.text.join([
+        "{\"storefronts\":[",
+        "{\"name\":\"CardPackStorePreroll\",\"catalogEntries\":[{\"offerId\":\"offer-free-llama\",\"title\":\"Upgrade Llama\",\"prices\":[{\"currencyType\":\"GameItem\",\"currencySubType\":\"AccountResource:currency_xrayllama\",\"finalPrice\":0}],\"dailyLimit\":2,\"itemGrants\":[{\"templateId\":\"CardPack:cardpack_upgrade_sr\",\"quantity\":1}]}]},",
+        "{\"name\":\"STWRotationalEventStorefront\",\"catalogEntries\":[{\"offerId\":\"offer-flux\",\"title\":\"Legendary Flux\",\"prices\":[{\"currencyType\":\"GameItem\",\"currencySubType\":\"AccountResource:eventcurrency_scaling\",\"finalPrice\":75}],\"weeklyLimit\":10,\"itemGrants\":[{\"templateId\":\"AccountResource:reagent_evolverarity_sr\",\"quantity\":5}]}]}",
+        "]}",
+    ], "")
+    let sf_res = try parse_storefront_catalog(sf_raw)
+    assert sf_res.is_ok()
+    if sf_res is .Ok(offers) {
+        assert offers.len() == 2
+        assert offers[0].is_free
+        assert offers[0].currency == "X-Ray Tickets"
+        assert offers[0].storefront == "X-Ray Llamas"
+        assert offers[1].price == 75
+        assert offers[1].currency == "Gold"
+        assert offers[1].remaining == 10
+    }
+
+    let friends_raw = std.text.join([
+        "{",
+        "\"friends\":[{\"accountId\":\"f1\",\"displayName\":\"Kyle\",\"alias\":\"Base\",\"mutual\":4}],",
+        "\"incoming\":[{\"accountId\":\"f2\",\"displayName\":\"Ray\"}],",
+        "\"outgoing\":[{\"accountId\":\"f3\",\"displayName\":\"Lars\"}],",
+        "\"blocklist\":[{\"accountId\":\"f4\",\"displayName\":\"Husk\"}]",
+        "}",
+    ], "")
+    let fr_res = try parse_friends_summary(friends_raw)
+    assert fr_res.is_ok()
+    if fr_res is .Ok(friends) {
+        assert friends.len() == 4
+        assert friends[0].relation == .Friend && friends[0].mutual_count == 4
+        assert friends[1].relation == .Incoming
+        assert friends[2].relation == .Outgoing
+        assert friends[3].relation == .Blocked
+    }
+
+    let status_raw = std.text.join([
+        "{\"page\":{\"updated_at\":\"2026-12-27T21:00:00Z\"},",
+        "\"status\":{\"indicator\":\"minor\",\"description\":\"Partially Degraded Service\"},",
+        "\"components\":[",
+        "{\"name\":\"Fortnite\",\"group\":true,\"status\":\"operational\"},",
+        "{\"name\":\"Anchor\",\"group\":false,\"status\":\"operational\"},",
+        "{\"name\":\"Matchmaking\",\"group\":false,\"status\":\"degraded_performance\",\"description\":\"Elevated queue times\"},",
+        "{\"name\":\"Login\",\"group\":false,\"status\":\"operational\"}",
+        "]}",
+    ], "")
+    let st_ok = try parse_statuspage(status_raw, true)
+    assert st_ok.is_ok()
+    if st_ok is .Ok(rep) {
+        assert rep.overall == .Degraded
+        assert rep.lightswitch_up
+        assert rep.components.len() == 2
+        assert rep.components[0].name == "Matchmaking"
+    }
+    let st_down = try parse_statuspage(status_raw, false)
+    assert st_down.is_ok()
+    if st_down is .Ok(rep) {
+        assert !rep.lightswitch_up
+        assert rep.overall == .MajorOutage
+    }
+
+    let news_raw = std.text.join([
+        "{",
+        "\"emergencynoticev2\":{\"emergencynotices\":{\"messages\":[{\"title\":\"Scheduled Downtime\",\"body\":\"v42.30 update at 08:00 UTC\"},{\"title\":\"Draft\",\"body\":\"Hidden\",\"hidden\":true}]}},",
+        "\"savetheworldnews\":{\"news\":{\"messages\":[{\"title\":\"Frozen Fjords Ventures\",\"body\":\"New season live now\"}]}},",
+        "\"battleroyalenewsv2\":{\"news\":{\"messages\":[{\"title\":\"Winterfest\",\"body\":\"Unwrap daily presents\"}]}}",
+        "}",
+    ], "")
+    let news_res = try parse_fortnite_news(news_raw)
+    assert news_res.is_ok()
+    if news_res is .Ok(entries) {
+        assert entries.len() == 3
+        assert entries[0].urgent && entries[0].tag == "Notice"
+        assert !entries[1].urgent && entries[1].tag == "Save the World"
+        assert entries[2].tag == "Battle Royale"
+    }
+}
+
+test "parse_br_stats, parse_ranked_tracks, parse_pennydb_leaderboard, and parse_ecosystem_islands" {
+    let br_raw = std.text.join([
+        "{\"stats\":{",
+        "\"br_placetop1_keyboardmouse_m0_playlist_defaultsolo\":12,",
+        "\"br_matchesplayed_keyboardmouse_m0_playlist_defaultsolo\":100,",
+        "\"br_kills_keyboardmouse_m0_playlist_defaultsolo\":350,",
+        "\"br_minutesplayed_keyboardmouse_m0_playlist_defaultsolo\":1200,",
+        "\"br_placetop1_gamepad_m0_playlist_defaultduo\":8,",
+        "\"br_matchesplayed_gamepad_m0_playlist_defaultduo\":100,",
+        "\"br_kills_gamepad_m0_playlist_defaultduo\":150,",
+        "\"br_minutesplayed_gamepad_m0_playlist_defaultduo\":800,",
+        "\"br_score_keyboardmouse_m0_playlist_defaultsolo\":99999",
+        "}}",
+    ], "")
+    let br_res = try parse_br_stats(br_raw)
+    assert br_res.is_ok()
+    if br_res is .Ok(st) {
+        assert st.wins == 20
+        assert st.matches == 200
+        assert st.eliminations == 500
+        assert st.minutes_played == 2000
+        assert st.win_rate_permille == 100
+    }
+
+    let ranked_raw = std.text.join([
+        "[",
+        "{\"rankingType\":\"ranked-br\",\"currentDivision\":17,\"highestDivision\":17,\"promotionProgress\":1.0,\"currentPlayerRanking\":420},",
+        "{\"rankingType\":\"ranked-zb\",\"currentDivision\":0,\"highestDivision\":0,\"promotionProgress\":0.0},",
+        "{\"rankingType\":\"ranked-zb\",\"currentDivision\":12,\"highestDivision\":14,\"promotionProgress\":0.65},",
+        "{\"rankingType\":\"ranked-feral\",\"currentDivision\":-1,\"highestDivision\":-1,\"promotionProgress\":0.0}",
+        "]",
+    ], "")
+    let rk_res = try parse_ranked_tracks(ranked_raw)
+    assert rk_res.is_ok()
+    if rk_res is .Ok(tracks) {
+        assert tracks.len() == 3
+        assert tracks[0].track_name == "Battle Royale (Build)"
+        assert tracks[0].rank_label == "Unreal #420"
+        assert tracks[1].track_name == "Zero Build"
+        assert tracks[1].rank_label == "Diamond I"
+        assert tracks[1].peak_label == "Diamond III"
+        assert tracks[1].progress_percent == 65
+        assert tracks[2].rank_label == "Unranked"
+    }
+
+    let lb_raw = std.text.join([
+        "{\"rows\":[",
+        "{\"leaderboard_position\":1,\"display_name\":\"CommanderOne\",\"current_value\":145,\"delta_1d\":2},",
+        "{\"leaderboard_position\":2,\"display_name\":\"{broken}\",\"current_value\":\"144\",\"delta_1d\":-1}",
+        "]}",
+    ], "")
+    let lb_res = try parse_pennydb_leaderboard(lb_raw, "power_level")
+    assert lb_res.is_ok()
+    if lb_res is .Ok(rows) {
+        assert rows.len() == 2
+        assert rows[0].rank == 1 && rows[0].display_name == "CommanderOne" && rows[0].value == 145 && rows[0].secondary == "+2"
+        assert rows[1].display_name == "Unknown commander" && rows[1].value == 144 && rows[1].secondary == "-1"
+    }
+
+    let eco_list_raw = "{\"data\":[{\"code\":\"6155-1398-4059\",\"creatorCode\":\"hive\",\"title\":\"1V1 WITH EVERY GUN\",\"tags\":[\"pvp\"],\"concurrentPlayers\":8415,\"peak24h\":14066}]}"
+    let eco_res = try parse_ecosystem_islands(eco_list_raw)
+    assert eco_res.is_ok()
+    if eco_res is .Ok(islands) {
+        assert islands.len() == 1
+        assert islands[0].code == "6155-1398-4059"
+        assert islands[0].creator == "hive"
+        assert islands[0].concurrent_players == 8415
+        assert islands[0].peak_24h == 14066
+    }
+
+    let eco_single_raw = std.text.join([
+        "{\"island\":{\"code\":\"1234-5678-9012\",\"creatorCode\":\"epic\",\"title\":\"Box Fights\",\"createdIn\":\"UEFN\"},",
+        "\"minute\":{\"peakCCU\":[{\"value\":500},{\"value\":750},{\"value\":null}]},",
+        "\"day\":{\"peakCCU\":[{\"value\":1200},{\"value\":2400}]}}",
+    ], "")
+    let eco_s_res = try parse_ecosystem_islands(eco_single_raw)
+    assert eco_s_res.is_ok()
+    if eco_s_res is .Ok(single) {
+        assert single.len() == 1
+        assert single[0].concurrent_players == 750
+        assert single[0].peak_24h == 2400
+    }
+}
+
+test "classify_log_line and Discord JSON payload builders match discord-presence.ts parity" {
+    let sel_island = "[2026.12.27-10.00.00:000][123]MatchmakingLog: Link id changing from [Mnemonic=[playlist_defaultsolo]] to [Mnemonic=[6155-1398-4059]]"
+    assert classify_log_line(sel_island) == .Some(.CreativeIsland { code: "6155-1398-4059" })
+
+    let sel_stw = "[2026.12.27-10.01.00:000][124]LogMatchmakingUtility: LinkId: 'Mnemonic=[campaign]'"
+    assert classify_log_line(sel_stw) == .Some(.SaveTheWorld { zone: "" })
+
+    let sel_br = "[2026.12.27-10.02.00:000][125]MatchmakingLog: Link id changing from [Mnemonic=[campaign]] to [Mnemonic=[playlist_defaultsolo]]"
+    assert classify_log_line(sel_br) == .Some(.BattleRoyale)
+
+    // Indented party member matchmaking block must not trigger selection.
+    let indented = "    MatchmakingLog: Link id changing from [Mnemonic=[none]] to [Mnemonic=[1111-2222-3333]]"
+    assert classify_log_line(indented).is_none()
+
+    assert classify_log_line("Loading Zone_Outpost_TwinePeaks") == .Some(.SaveTheWorld { zone: "Twine Peaks" })
+    assert classify_log_line("LogAthena: entering lobby") == .Some(.BattleRoyale)
+    assert classify_log_line("Playlist_ShowdownAlt_Solo ready") == .Some(.BattleRoyale)
+    assert classify_log_line("Playlist_Campaign_Outpost loaded") == .Some(.SaveTheWorld { zone: "" })
+
+    let hs = build_discord_handshake_json("1234567890")
+    assert hs.contains("\"v\":1")
+    assert hs.contains("\"client_id\":\"1234567890\"")
+
+    let act_stw = build_discord_activity_json(4242, .SaveTheWorld { zone: "Twine Peaks" }, "PennyMain")
+    assert act_stw.contains("\"cmd\":\"SET_ACTIVITY\"")
+    assert act_stw.contains("\"pid\":4242")
+    assert act_stw.contains("Save the World — Twine Peaks")
+    assert act_stw.contains("PennyMain")
+
+    let act_isl = build_discord_activity_json(9001, .CreativeIsland { code: "6155-1398-4059" }, "PennyMain")
+    assert act_isl.contains("Island 6155-1398-4059")
+    assert act_isl.contains("https://www.fortnite.com/creative/island-codes/6155-1398-4059")
+    assert act_isl.contains("View island")
+}
+
+test "live alert ids: mtxswap counts as V-Bucks and generator names become mission names" {
+    let raw = r#"{"theaters":[{"uniqueId":"D9A801C5444D1C74D1B7DAB5C7C12C5B","displayName":"Twine Peaks"}],"missions":[{"theaterId":"D9A801C5444D1C74D1B7DAB5C7C12C5B","availableMissions":[{"missionGuid":"m1","missionRewards":{"items":[]},"missionGenerator":"/Game/X/MissionGen_T3_R5_EtShelter.MissionGen_T3_R5_EtShelter_C","missionDifficultyInfo":{"dataTable":"x","rowName":"Endgame_Zone5"},"tileIndex":4}]}],"missionAlerts":[{"theaterId":"D9A801C5444D1C74D1B7DAB5C7C12C5B","availableMissionAlerts":[{"missionAlertGuid":"a1","tileIndex":4,"missionAlertRewards":{"items":[{"itemType":"AccountResource:currency_mtxswap","quantity":40}]}}]}]}"#
+    let alerts = parse_world_info(raw, ItemCatalog {})?
+    assert alerts.len() == 1
+    assert alerts[0].vbucks == 40 && alerts[0].mission_type == "Evacuate the Shelter"
+    assert alerts[0].power_level == 140
+}
+
+test "the item catalogue names things and hides what the game hides" {
+    let names = ItemCatalog {}
+    names.entries.insert("hero:hid_x_sr_t05", "Power B.A.S.E. Penny|Legendary|")
+    names.entries.insert("quest:q1", "Story|/|12")
+    assert names.name("Hero:HID_X_SR_T05") == "Power B.A.S.E. Penny"
+    assert names.quest_target("Quest:q1") == 12
+    assert names.name("Hero:hid_unknown_hero_sr_t05") == "Unknown Hero"
+}
+
+test "a compressed answer is unpacked, and a damaged one is refused" {
+    let zipped = http.ClientResponse { status: 200, body: std.compress.gzip.compress(std.bytes.of_str("{\"a\":1}")) }
+    zipped.headers.set("Content-Encoding", "gzip")?
+    assert read_body(zipped)? == "{\"a\":1}"
+    zipped.body = std.bytes.of_str("not gzip")
+    assert (try read_body(zipped)) is .Err(.Decode { .. })
+}

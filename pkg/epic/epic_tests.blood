@@ -1,0 +1,51 @@
+namespace penny.epic
+
+test "mcp_url constructs client and public profile URLs accurately" {
+    let client_url = mcp_url("acc123", .QueryProfile, .Campaign)
+    assert client_url.contains("/profile/acc123/client/QueryProfile?profileId=campaign&rvn=-1")
+
+    let pub_url = mcp_url("acc123", .QueryPublicProfile, .Campaign)
+    assert pub_url.contains("/profile/acc123/public/QueryPublicProfile?profileId=campaign&rvn=-1")
+
+    assert !McpCommand.QueryProfile.is_mutation()
+    assert McpCommand.FortRerollDailyQuest.is_mutation()
+}
+
+test "McpCache serves fresh entries and invalidates all profiles on account mutation" {
+    let cache = McpCache.new(30_000)
+    cache.store("acc1", .Campaign, "{\"ok\":true}", 1_000)
+    cache.store("acc1", .CommonCore, "{\"vbucks\":500}", 1_000)
+    cache.store("acc2", .Campaign, "{\"other\":true}", 1_000)
+
+    assert cache.get_fresh("acc1", .Campaign, 5_000) == .Some("{\"ok\":true}")
+    assert cache.get_fresh("acc1", .Campaign, 35_000).is_none()
+
+    cache.invalidate_account("acc1")
+    assert cache.get_fresh("acc1", .Campaign, 5_000).is_none()
+    assert cache.get_fresh("acc1", .CommonCore, 5_000).is_none()
+    assert cache.get_fresh("acc2", .Campaign, 5_000) == .Some("{\"other\":true}")
+}
+
+test "TokenCache respects expiration skew and invalidation" {
+    let cache = TokenCache.new()
+    cache.put("acc1", "eg1~token", 100_000)
+    assert cache.get_valid("acc1", 50_000, 10_000) == .Some("eg1~token")
+    assert cache.get_valid("acc1", 95_000, 10_000).is_none()
+    cache.invalidate("acc1")
+    assert cache.get_valid("acc1", 50_000, 10_000).is_none()
+}
+
+test "STOMP, XMPP, Discord IPC, and Fortnite log parsers work cleanly" {
+    let frame = stomp_connect_frame("tok123")
+    assert frame.contains("Authorization:Bearer tok123")
+    assert stomp_extract_connection_id("CONNECTED\nconnection-id:conn-42\n\n") == .Some("conn-42")
+
+    assert xmpp_is_party_event("<message from='xmpp-admin@prod.ol.epicgames.com'/>")
+    assert !xmpp_is_party_event("<iq type='result'/>")
+
+    let pkt = encode_discord_ipc_frame(DISCORD_OP_HANDSHAKE, "{\"v\":1}")
+    assert decode_discord_ipc_header(pkt) == .Some((0u32, 7u32))
+
+    assert parse_fortnite_log_line("Loading map Zone_Outpost_TwinePeaks") == .Some(.SaveTheWorld { zone: "Twine Peaks" })
+    assert parse_fortnite_log_line("Travel Mnemonic=1234-5678-9012 ok") == .Some(.CreativeIsland { code: "1234-5678-9012" })
+}

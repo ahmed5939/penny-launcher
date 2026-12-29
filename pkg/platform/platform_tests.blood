@@ -1,0 +1,136 @@
+namespace penny.platform
+
+test "validate_data_dir rejects undefined and blank paths" {
+    assert (try validate_data_dir("undefined/penny-launcher-data")).is_err()
+    assert (try validate_data_dir("")).is_err()
+    assert (try validate_data_dir("/home/player/.local/share/penny-native")).is_ok()
+}
+
+test "a sealed secret opens only with its own key and account" {
+    provide { std.sys.Random.Live } {
+        let key = std.sys.Random.bytes(32)?
+        let other = std.sys.Random.bytes(32)?
+        let sealed = seal_secret(key, "acc-1", "device secret")?
+        assert is_sealed(sealed) && !sealed.contains("device secret")
+        assert open_secret(key, "acc-1", sealed) == .Some("device secret")
+        assert open_secret(other, "acc-1", sealed) == .None
+        assert open_secret(key, "acc-2", sealed) == .None
+        // Sealing twice never repeats: the nonce is fresh each time.
+        assert seal_secret(key, "acc-1", "device secret")? != sealed
+    }
+}
+
+test "changed, plain and older values do not open" {
+    provide { std.sys.Random.Live } {
+        let key = std.sys.Random.bytes(32)?
+        let sealed = seal_secret(key, "acc-1", "device secret")?
+        let cut = sealed[..sealed.len() - 8].clone()
+        assert open_secret(key, "acc-1", cut) == .None
+        assert open_secret(key, "acc-1", "device secret") == .None
+        assert open_secret(key, "acc-1", "enc:v1:0011") == .None
+        assert open_secret(key, "acc-1", "enc:v2:") == .None
+    }
+}
+
+test "store saves and loads settings, accounts, and snapshots under MemFs" {
+    provide { std.sys.MemFs } {
+        let root = "/data/penny"
+        let settings = penny.domain.AppSettings {
+            theme: .TwinePeaks
+            discord_rpc: false
+        }
+        save_settings(root, settings)?
+        let loaded = load_settings(root)?
+        assert loaded.theme is .TwinePeaks
+        assert !loaded.discord_rpc
+
+        let accounts: Vec<penny.domain.Account> = [
+            penny.domain.Account { id: "acc-1", display_name: "CommanderPenny", power_level: 145, vbucks: 3200, founder: true },
+        ]
+        save_accounts(root, accounts)?
+        let loaded_accounts = load_accounts(root)?
+        assert loaded_accounts.len() == 1
+        assert loaded_accounts[0].display_name == "CommanderPenny"
+
+        let snap_path = save_world_info_snapshot(root, "2026-12-27.json", "{\"missions\":[]}")?
+        assert std.sys.Fs.exists(snap_path)?
+    }
+}
+
+test "GameUserSettings backup, update, and restore work under MemFs" {
+    provide { std.sys.MemFs } {
+        let ini = "/cfg/GameUserSettings.ini"
+        std.sys.Fs.make_dir_all("/cfg")?
+        std.sys.write_text(ini, "[/Script/FortniteGame.FortGameUserSettings]\nResolutionSizeX=1920\nResolutionSizeY=1080\nFrameRateLimit=120.000000\n")?
+
+        let edited = penny.domain.GameUserSettings { resolution_x: 2560, resolution_y: 1440, frame_rate_limit: 240 }
+        save_game_settings(ini, edited)?
+        let after = load_game_settings(ini)?
+        assert after.resolution_x == 2560
+        assert after.frame_rate_limit == 240
+
+        assert restore_game_settings_backup(ini)?
+        let restored = load_game_settings(ini)?
+        assert restored.resolution_x == 1920
+        assert restored.frame_rate_limit == 120
+    }
+}
+
+test "scheduler detects due jobs accurately" {
+    let jobs: Vec<ScheduledJob> = [
+        ScheduledJob { kind: .AutoLlamas, enabled: true, interval_secs: 3600, last_run_secs: 1000 },
+        ScheduledJob { kind: .DailyQuestReroll, enabled: true, interval_secs: 3600, last_run_secs: 0 },
+        ScheduledJob { kind: .AutoExpeditions, enabled: false, interval_secs: 60, last_run_secs: 0 },
+    ]
+    let due1 = due_jobs(jobs, 2000)
+    assert due1.len() == 1 && (due1[0] is .DailyQuestReroll)
+    let due2 = due_jobs(jobs, 5000)
+    assert due2.len() == 2
+}
+
+test "AES-128-CBC opens the NIST sample" {
+    // SP 800-38A F.2.2, first block. The vector there is 00..0f and Chromium's is spaces, so undo one and
+    // apply the other to compare the block cipher itself.
+    let key = std.enc.hex_decode_vec("2b7e151628aed2a6abf7158809cf4f3c")?
+    let block = std.enc.hex_decode_vec("7649abac8119b246cee98e9b12e9197d")?
+    let plain = std.enc.hex_decode_vec("6bc1bee22e409f96e93d7e117393172a")?
+    let inverse = std.Vec.zeroed_u8(256)
+    let sbox = aes_sbox()
+    for i in 0..256u64 { inverse[sbox[i].to_u64()] = i.to_u8() }
+    aes128_decrypt_block(mut block, aes128_round_keys(key), inverse)
+    for i in 0..16u64 { assert block[i] ^ i.to_u8() == plain[i] }
+}
+
+test "a wrong key or damaged value from the old app does not open" {
+    let zero = std.Vec.zeroed_u8(16)
+    let sealed = "enc:v1:djExrqmY84i4ZUoog2PWLsb5384gDJOrg7K/3dCjBusvUeU="
+    assert open_old_value(sealed, zero) == .None
+    assert open_old_value(sealed, []) == .None
+    assert open_old_value("enc:v1:", zero) == .None
+    assert open_old_value("enc:v1:not base64!", zero) == .None
+    assert open_old_value("enc:v2:AAAA", zero) == .None
+    assert open_old_value("", zero) == .None
+    // Kept in the clear by the old app when the computer had no keyring.
+    assert open_old_value("plain-secret", []) == .Some("plain-secret")
+}
+
+test "settings come over from the old app, and the rest stays" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/old")?
+        std.sys.write_text("/old/settings.json", "{\"customProcess\":\"Game.exe\",\"systemTray\":true,\"discordRichPresence\":false}")?
+        std.sys.write_text("/old/fn-launch.json", "{\"launchArgs\":\"-d3d12\"}")?
+        std.sys.write_text("/old/i18n.json", "not json")?
+        let old = OldApp { data: "/old", profile: "/none" }
+        let got = old_settings(old, penny.domain.AppSettings { language: .PlPl })
+        assert got.launch.custom_process_name == "Game.exe" && got.launch.extra_args == "-d3d12"
+        assert got.minimize_to_tray && !got.discord_rpc
+        assert got.language is .PlPl
+    }
+    assert install_folder("D:\\Epic\\Fortnite\\FortniteGame\\Binaries\\Win64") == "D:\\Epic\\Fortnite"
+    assert install_folder("D:\\Epic\\Fortnite") == "D:\\Epic\\Fortnite"
+}
+
+test "Penny never shares a folder with the old app" {
+    let ours = penny.domain.to_ascii_lower(APP_DIR_NAME)
+    assert ours != penny.domain.to_ascii_lower(OLD_PROFILE_DIR) && ours != LEGACY_PENNY_DIR
+}
