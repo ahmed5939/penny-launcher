@@ -1,19 +1,7 @@
 namespace penny
 
-/// The folder Penny's program is in, or empty when the system does not say.
-priv fn program_dir() -> str needs { std.sys.Env, std.sys.Fs } {
-    let first = if std.os.argv0_bytes() is .Some(raw) { std.text.from_utf8_lossy(raw.view_of()) } else { "" }
-    // Started by name from a menu or a shell, only the kernel knows where it really is.
-    let program = if std.os.target() is .Linux { std.sys.Fs.read_link("/proc/self/exe") ?? first } else { first }
-    match try std.path.parent(program) {
-        .Ok(dir) => move dir
-        .Err(_) => ""
-    }
-}
-
 /// Locates `assets`: beside the program, in a macOS app's `Resources`, or in a source checkout.
-pub fn locate_assets_root() -> str needs { std.sys.Env, std.sys.Fs } {
-    let here = program_dir()
+pub fn locate_assets_root(here: str) -> str needs { std.sys.Fs } {
     let above = std.path.join(here, "..")
     let candidates: [str; 6] = [
         std.path.join(here, "assets"),
@@ -34,11 +22,11 @@ pub fn locate_assets_root() -> str needs { std.sys.Env, std.sys.Fs } {
 
 /// Hydrates `AppState` from real local disk state (`settings.json`, `accounts.json`,
 /// `rewards-ledger.json`, `GameUserSettings.ini`) and real static JSON catalogs in `assets/data/`.
-pub fn bootstrap_state() -> AppState needs { std.sys.Env, std.sys.Fs } {
+pub fn bootstrap_state(program_folder: str) -> AppState needs { std.sys.Env, std.sys.Fs } {
     // `PENNY_SAMPLE=1` fills the screens with made-up data, for screenshots.
     let sample = std.sys.Env.var("PENNY_SAMPLE").is_some()
     let s = if sample { AppState.initial() } else { AppState.fresh() }
-    let assets_root = locate_assets_root()
+    let assets_root = locate_assets_root(program_folder)
     s.assets_root = assets_root.clone()
 
     let cats = penny.platform.load_catalogs(assets_root)

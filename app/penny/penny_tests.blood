@@ -51,7 +51,7 @@ test "Command Palette opens, closes cleanly, and toggles Quest Overlay" {
 
 test "every route in NAV_ITEMS and EXTRA_NAV_ITEMS renders cleanly with real hydrated catalogs" {
     provide { std.sys.Host } {
-        let s = bootstrap_state()
+        let s = bootstrap_state("")
         assert s.survivor_curves.len() >= 60
         assert s.codex.len() >= 300
         assert s.sixth_perks.len() >= 500

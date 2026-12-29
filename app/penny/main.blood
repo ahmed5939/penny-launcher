@@ -15,7 +15,7 @@ priv fn read_cli_text(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Stdi
     }
 }
 
-priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn run_cli(args: Vec<str>, here: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let cmd = args[0].clone()
     match cmd {
         "--version" | "version" => {
@@ -44,7 +44,7 @@ priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
             if args.len() < 3 { return 2 }
             let .Some(raw) = read_cli_text(args[2]) else { return 1 }
             let line = if args[1] == "missions" {
-                match try penny.epic.parse_world_info(raw, load_item_catalog(locate_assets_root())) {
+                match try penny.epic.parse_world_info(raw, load_item_catalog(locate_assets_root(here))) {
                     .Ok(alerts) => {
                         let sum = penny.domain.summarize_alerts(alerts)
                         "${alerts.len()} alerts, ${sum.total_vbucks} V-Bucks, ${sum.mythic_leads} mythic leads, first: ${if alerts.get_view(0) is .Some(a) { "${a.mission_type} ${a.power_level} ${a.zone.label()}" } else { "none" }}"
@@ -52,7 +52,7 @@ priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
                     .Err(e) => "failed: $e"
                 }
             } else {
-                match try penny.epic.parse_campaign_profile("a", "Name", raw, load_item_catalog(locate_assets_root())) {
+                match try penny.epic.parse_campaign_profile("a", "Name", raw, load_item_catalog(locate_assets_root(here))) {
                     .Ok(c) => "level ${c.commander.commander_level}, hero ${c.commander.active_hero_name}, items ${c.items.len()}, survivors ${c.survivors.len()}, loadouts ${c.loadouts.len()}, quests ${c.quests.len()} (${if c.quests.get_view(0) is .Some(q) { "${q.title} ${q.progress}/${q.target}" } else { "none" }}), first item ${if c.items.get_view(0) is .Some(it) { it.name.clone() } else { "none" }}, expeditions ${c.expeditions.len()}, llamas ${c.owned_llamas.len()}, research ${c.commander.research.fortitude}/${c.commander.research.offense}/${c.commander.research.resistance}/${c.commander.research.tech}, book ${c.commander.collection_book_level}"
                     .Err(e) => "failed: $e"
                 }
@@ -61,7 +61,7 @@ priv fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.S
             0
         }
         "catalogs" => {
-            let s = bootstrap_state()
+            let s = bootstrap_state(here)
             std.sys.Stdio.write_out("Assets root: ${s.assets_root}\n")?
             std.sys.Stdio.write_out("  Survivor curves:         ${s.survivor_curves.len()}\n")?
             std.sys.Stdio.write_out("  Item names:              ${s.catalog_item_name_count}\n")?
@@ -180,12 +180,13 @@ priv fn penny_fonts(assets_root: str) -> ui.app.FontSet {
 /// Native GPU desktop entry point (multi-window Main + Quest Overlay, or CLI subcommands).
 pub fn main() -> u8 {
     let words = provide { std.sys.Host } { std.os.args() }
+    let here = provide { std.sys.SystemFs, penny.program.WindowsProgram, penny.program.MacProgram } { penny.program.folder() }
     if words.len() > 0 && words[0] == "doctor" {
         // Its own keyring item, so a check never touches the key real sign-ins use.
         return provide { http.Client.Host, penny.secrets.Store.System("doctor", "") } { run_doctor(words[1..]) }
     }
     if words.len() > 0 && (words[0] == "sign-in" || words[0] == "sync" || words[0] == "play" || words[0] == "bring-over") {
-        let s = provide { std.sys.Host } { bootstrap_state() }
+        let s = provide { std.sys.Host } { bootstrap_state(here) }
         let names = provide { std.sys.Host } { load_item_catalog(s.assets_root) }
         let key_dir = s.data_dir.clone()
         return provide { http.Client.Host, penny.secrets.Store.System(KEY_SLOT, key_dir) } {
@@ -197,14 +198,14 @@ pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
         if !args.is_empty() && !args[0].starts_with("--headless") && args[0] != "--frames" {
-            return try { run_cli(args)? } catch { std.sys.IoError { .. } => 1 }
+            return try { run_cli(args, here)? } catch { std.sys.IoError { .. } => 1 }
         }
     }
     if std.os.target() is .Linux {
         provide { std.sys.SystemFs, std.sys.Env.Snapshot, penny.graphics.Setting } { penny.graphics.skip_idle_card() }
     }
     let state = provide { std.sys.Host } {
-        bootstrap_state()
+        bootstrap_state(here)
     }
     let names = provide { std.sys.Host } { load_item_catalog(state.assets_root) }
     let key_dir = state.data_dir.clone()

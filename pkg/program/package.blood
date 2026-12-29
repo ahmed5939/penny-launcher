@@ -1,0 +1,10 @@
+/// Where Penny itself is installed, so it finds the files beside it however it was started.
+Package {
+    name: "penny.program"
+    version: "2.0.0"
+    caps: [.Fs]
+    ffi: .Some { value: Ffi {
+        symbols: ["GetModuleFileNameA", "_NSGetExecutablePath"]
+        windows: Link { libs: ["kernel32"] }
+    } }
+}

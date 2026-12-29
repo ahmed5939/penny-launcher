@@ -1,0 +1,45 @@
+namespace penny.program
+
+pub extern service WindowsProgram {
+    /// Answers in UTF-8, which Blood's manifest makes the program's own text encoding.
+    fn file_name(module: Option<std.ffi.Ptr<u8>>, @ptr mut path: [u8], size: u32) -> u32 = "GetModuleFileNameA";
+}
+
+pub extern service MacProgram {
+    fn file_name(@ptr mut path: [u8], mut size: u32) -> i32 = "_NSGetExecutablePath";
+}
+
+const LONGEST_PATH: u64 = 4096
+
+/// The folder the running program is in, or empty when the system does not say.
+pub fn folder() -> str needs { std.sys.Fs, WindowsProgram, MacProgram } {
+    match std.os.target() {
+        .Linux => folder_of(std.sys.Fs.read_link("/proc/self/exe") ?? "")
+        .Windows => {
+            let buf = std.Vec.zeroed_u8(LONGEST_PATH)
+            let n = WindowsProgram.file_name(.None, mut buf, LONGEST_PATH.to_u32()).to_u64()
+            if n == 0 || n >= LONGEST_PATH { return "" }
+            folder_of(std.text.from_utf8_lossy(buf[0..n]))
+        }
+        .MacOs => {
+            let buf = std.Vec.zeroed_u8(LONGEST_PATH)
+            let size = LONGEST_PATH.to_u32()
+            if MacProgram.file_name(mut buf, mut size) != 0 { return "" }
+            let n: u64 = 0
+            while n < LONGEST_PATH && buf[n] != 0u8 { n += 1 }
+            folder_of(std.text.from_utf8_lossy(buf[0..n]))
+        }
+        _ => ""
+    }
+}
+
+/// `path` without its last part. Windows uses either slash.
+pub fn folder_of(path: str) -> str {
+    let bytes = std.bytes.of_str(path)
+    let at = bytes.len()
+    while at > 0 {
+        at -= 1
+        if bytes[at] == 0x2fu8 || bytes[at] == 0x5cu8 { return path[..at].clone() }
+    }
+    ""
+}

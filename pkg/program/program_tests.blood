@@ -1,0 +1,11 @@
+namespace penny.program
+
+test "a program's folder is found with either slash" {
+    assert folder_of("/opt/penny/penny") == "/opt/penny"
+    assert folder_of("D:\\Games\\Penny\\penny.exe") == "D:\\Games\\Penny"
+    assert folder_of("penny") == ""
+}
+
+test "the running program knows its folder" {
+    provide { std.sys.SystemFs, WindowsProgram, MacProgram } { assert !folder().is_empty() }
+}
